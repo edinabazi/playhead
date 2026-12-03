@@ -19,6 +19,7 @@ lofty = "0.25.5"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 sha1 = "0.11.0"
 notify = "9.0.0"
+serde_json = "1.0.154"
 
 [dev-dependencies]
 serde_json = { version = "1.0.154", features = ["preserve_order"] }

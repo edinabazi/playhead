@@ -34,6 +34,22 @@ pub fn store_cover(directory: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
+/// Writes a cover under its own key (a track id), replacing any earlier one, and returns its
+/// path. Like `store_cover`, it is stored as a 512-pixel-wide PNG when the image can be decoded.
+pub fn write_artwork(directory: &Path, key: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    if key.is_empty() || key.contains(['/', '\\']) || key == "." || key == ".." {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Artwork keys cannot contain path separators.",
+        ));
+    }
+    let path = directory.join(format!("{key}.png"));
+    let encoded = normalize(bytes).unwrap_or_else(|| bytes.to_vec());
+    fs::create_dir_all(directory)?;
+    write_atomically(&path, &encoded)?;
+    Ok(path)
+}
+
 /// PNG, 512 pixels wide with the aspect ratio kept. `None` when the bytes are not an image we can
 /// decode; those are stored unchanged, as before.
 fn normalize(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -63,8 +79,9 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Writes to a temporary file and renames it, so readers and parallel writers of the same cover
 /// never see a half-written file.
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let temp = path.with_extension(format!(
-        "tmp-{}-{}",
+    // A short name, not derived from the file's own: cache names can be near the length limit.
+    let temp = path.with_file_name(format!(
+        ".playhead-{}-{}.tmp",
         std::process::id(),
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));

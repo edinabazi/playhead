@@ -724,3 +724,225 @@ impl LibraryWatcher {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Tag writing, artwork and caches
+// ---------------------------------------------------------------------------------------------
+
+/// Runs blocking file work on the libuv thread pool.
+pub struct Blocking<T> {
+    work: Option<Box<dyn FnOnce() -> Result<T> + Send>>,
+}
+
+impl<T> Blocking<T> {
+    fn task(work: impl FnOnce() -> Result<T> + Send + 'static) -> AsyncTask<Self>
+    where
+        Self: Task,
+    {
+        AsyncTask::new(Blocking {
+            work: Some(Box::new(work)),
+        })
+    }
+}
+
+impl<T: ToNapiValue + TypeName + Send + 'static> Task for Blocking<T> {
+    type Output = T;
+    type JsValue = T;
+
+    fn compute(&mut self) -> Result<T> {
+        let work = self.work.take().expect("a blocking task runs once");
+        work()
+    }
+
+    fn resolve(&mut self, _env: Env, output: T) -> Result<T> {
+        Ok(output)
+    }
+}
+
+fn io_error(error: std::io::Error) -> Error {
+    Error::new(
+        Status::GenericFailure,
+        format!("{}: {}", playhead_core::tags::io_error_code(&error), error),
+    )
+}
+
+#[napi(object)]
+pub struct TagPictureInput {
+    pub mime_type: String,
+    pub data: Buffer,
+}
+
+/// The fields to change. A missing field is left alone; an empty text or list, or zero, removes it.
+#[napi(object)]
+pub struct TagChangesInput {
+    pub title: Option<String>,
+    pub artists: Option<Vec<String>>,
+    pub album: Option<String>,
+    pub album_artists: Option<Vec<String>>,
+    pub genres: Option<Vec<String>>,
+    pub year: Option<u32>,
+    pub track: Option<u32>,
+    pub disc: Option<u32>,
+    pub composers: Option<Vec<String>>,
+    pub bpm: Option<u32>,
+    pub comment: Option<String>,
+    pub picture: Option<TagPictureInput>,
+}
+
+/// Writes the changed fields to an MP3, FLAC or WAV file's tags. Rejects with "EUNSUPPORTED: …"
+/// for files it cannot safely write, or an errno code for I/O failures.
+#[napi]
+pub fn write_track_tags(path: String, changes: TagChangesInput) -> AsyncTask<Blocking<()>> {
+    use playhead_core::tags::{Picture, TagChanges};
+    let changes = TagChanges {
+        title: changes.title,
+        artists: changes.artists,
+        album: changes.album,
+        album_artists: changes.album_artists,
+        genres: changes.genres,
+        year: changes.year,
+        track: changes.track,
+        disc: changes.disc,
+        composers: changes.composers,
+        bpm: changes.bpm,
+        comment: changes.comment,
+        picture: changes.picture.map(|picture| Picture {
+            mime_type: picture.mime_type,
+            data: picture.data.to_vec(),
+        }),
+    };
+    Blocking::task(move || {
+        playhead_core::tags::write_track_tags(std::path::Path::new(&path), &changes).map_err(
+            |error| {
+                Error::new(
+                    Status::GenericFailure,
+                    format!("{}: {}", error.code(), error),
+                )
+            },
+        )
+    })
+}
+
+/// Stores a cover as `<key>.png` in the directory, replacing any earlier one, and returns its path.
+#[napi]
+pub fn write_artwork(directory: String, key: String, bytes: Buffer) -> AsyncTask<Blocking<String>> {
+    let bytes = bytes.to_vec();
+    Blocking::task(move || {
+        let path =
+            playhead_core::artwork::write_artwork(std::path::Path::new(&directory), &key, &bytes)
+                .map_err(io_error)?;
+        Ok(path.to_string_lossy().into_owned())
+    })
+}
+
+#[napi(object)]
+pub struct BpmCacheValue {
+    pub bpm: f64,
+    pub tempo: f64,
+    pub analyzed_at: String,
+}
+
+#[napi]
+pub fn read_bpm_cache(
+    directory: String,
+    track_id: String,
+    path: String,
+) -> AsyncTask<Blocking<Option<BpmCacheValue>>> {
+    Blocking::task(move || {
+        Ok(
+            playhead_core::cache::read_bpm(std::path::Path::new(&directory), &track_id, &path).map(
+                |entry| BpmCacheValue {
+                    bpm: entry.bpm,
+                    tempo: entry.tempo,
+                    analyzed_at: entry.analyzed_at,
+                },
+            ),
+        )
+    })
+}
+
+#[napi]
+pub fn write_bpm_cache(
+    directory: String,
+    track_id: String,
+    path: String,
+    entry: BpmCacheValue,
+) -> AsyncTask<Blocking<()>> {
+    Blocking::task(move || {
+        let entry = playhead_core::cache::BpmEntry {
+            bpm: entry.bpm,
+            tempo: entry.tempo,
+            analyzed_at: entry.analyzed_at,
+        };
+        playhead_core::cache::write_bpm(std::path::Path::new(&directory), &track_id, &path, &entry)
+            .map_err(io_error)
+    })
+}
+
+#[napi(object)]
+pub struct WaveformCacheValue {
+    pub duration: f64,
+    pub peaks: Vec<Vec<f64>>,
+}
+
+/// The cached peaks, or null when there are none or the file changed since. Marks them as used.
+#[napi]
+pub fn read_waveform_cache(
+    directory: String,
+    track_id: String,
+    path: String,
+) -> AsyncTask<Blocking<Option<WaveformCacheValue>>> {
+    Blocking::task(move || {
+        Ok(
+            playhead_core::cache::read_waveform(std::path::Path::new(&directory), &track_id, &path)
+                .map(|entry| WaveformCacheValue {
+                    duration: entry.duration,
+                    peaks: entry.peaks,
+                }),
+        )
+    })
+}
+
+/// Stores peaks and deletes the least recently used ones over `maxBytes` (256 MB by default).
+#[napi]
+pub fn write_waveform_cache(
+    directory: String,
+    track_id: String,
+    path: String,
+    duration: f64,
+    peaks: Vec<Vec<f64>>,
+    max_bytes: Option<f64>,
+) -> AsyncTask<Blocking<()>> {
+    let max_bytes = max_bytes.map_or(playhead_core::cache::WAVEFORM_MAX_BYTES, |bytes| {
+        bytes.max(0.0) as u64
+    });
+    Blocking::task(move || {
+        playhead_core::cache::write_waveform(
+            std::path::Path::new(&directory),
+            &track_id,
+            &path,
+            duration,
+            &peaks,
+            max_bytes,
+        )
+        .map_err(io_error)
+    })
+}
+
+#[napi]
+pub fn prune_waveform_cache(directory: String, max_bytes: Option<f64>) -> AsyncTask<Blocking<()>> {
+    let max_bytes = max_bytes.map_or(playhead_core::cache::WAVEFORM_MAX_BYTES, |bytes| {
+        bytes.max(0.0) as u64
+    });
+    Blocking::task(move || {
+        playhead_core::cache::prune_waveforms(std::path::Path::new(&directory), max_bytes);
+        Ok(())
+    })
+}
+
+#[napi]
+pub fn clear_waveform_cache(directory: String) -> AsyncTask<Blocking<()>> {
+    Blocking::task(move || {
+        playhead_core::cache::clear_waveforms(std::path::Path::new(&directory)).map_err(io_error)
+    })
+}

@@ -4,6 +4,7 @@ import { ByteVector, File as TagFile, Picture, PictureType } from "node-taglib-s
 import type { EditableTrackMetadata, LibraryTrack, TrackMetadata } from "../../shared/library";
 import { writableMetadataExtensions } from "../library/constants";
 import { buildTrack } from "../library/scanner";
+import { loadNativeModule, nativeErrorCode, type NativeTagChanges } from "../native/native";
 
 function stringifyMetadataValue(value: unknown): string {
   if (value == null) return "";
@@ -130,6 +131,38 @@ function optionalNumber(value: string): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+/** A tag number: zero (which removes the field) unless the text starts with a positive number. */
+function tagNumber(value: string): number {
+  return Math.min(Math.max(optionalNumber(value), 0), 0xffff_ffff);
+}
+
+/**
+ * The fields the user changed, compared with what the file held. Unchanged fields are not
+ * rewritten, so their exact stored form (full dates, separators, encodings) is kept.
+ */
+export function tagChanges(
+  next: EditableTrackMetadata,
+  previous: EditableTrackMetadata,
+  artwork: EditableTrackMetadata["artwork"],
+): NativeTagChanges {
+  const before = cleanEditableMetadata(previous);
+  const changed = (key: keyof Omit<EditableTrackMetadata, "artwork">) => next[key] !== before[key];
+  const changes: NativeTagChanges = {};
+  if (changed("title")) changes.title = next.title;
+  if (changed("artist")) changes.artists = splitList(next.artist);
+  if (changed("album")) changes.album = next.album;
+  if (changed("albumArtist")) changes.albumArtists = splitList(next.albumArtist);
+  if (changed("genre")) changes.genres = splitList(next.genre);
+  if (changed("year")) changes.year = tagNumber(next.year);
+  if (changed("trackNumber")) changes.track = tagNumber(next.trackNumber);
+  if (changed("diskNumber")) changes.disc = tagNumber(next.diskNumber);
+  if (changed("composer")) changes.composers = splitList(next.composer);
+  if (changed("bpm")) changes.bpm = tagNumber(next.bpm);
+  if (changed("comment")) changes.comment = next.comment;
+  if (artwork) changes.picture = { mimeType: artwork.mimeType, data: Buffer.from(artwork.data) };
+  return changes;
+}
+
 export async function saveTrackMetadata(
   filePath: string,
   folderId: string,
@@ -141,6 +174,18 @@ export async function saveTrackMetadata(
 
   const next = cleanEditableMetadata(metadata);
   const previous = await readTrackMetadata(filePath);
+
+  const native = loadNativeModule();
+  if (native) {
+    try {
+      await native.writeTrackTags(filePath, tagChanges(next, previous.editable, metadata.artwork));
+      return buildTrack(filePath, folderId);
+    } catch (error) {
+      // Files the Rust writer refuses (damaged structure) are left to taglib; I/O errors are real.
+      if (nativeErrorCode(error) !== "EUNSUPPORTED") throw error;
+    }
+  }
+
   const file = TagFile.createFromPath(filePath);
 
   try {

@@ -6,6 +6,7 @@ import type {
   WaveformCacheRequest,
   WaveformCacheWrite,
 } from "../../shared/library";
+import { loadNativeModule } from "../native/native";
 
 const cacheVersion = 1;
 const waveformExtension = ".wf";
@@ -146,6 +147,15 @@ export async function readWaveformCache(
   request: WaveformCacheRequest,
   options: WaveformCacheOptions,
 ): Promise<WaveformCacheEntry | null> {
+  const native = loadNativeModule();
+  if (native) {
+    try {
+      return await native.readWaveformCache(options.directory, request.trackId, request.path);
+    } catch {
+      // Fall back to the JavaScript reader below.
+    }
+  }
+
   const filePath = cachePath(options.directory, request.trackId);
 
   try {
@@ -172,6 +182,20 @@ export async function writeWaveformCache(
 ): Promise<void> {
   const duration = sanitizeDuration(write.duration);
   if (duration <= 0 || write.peaks.length === 0) return;
+
+  const native = loadNativeModule();
+  if (native) {
+    // The Rust core keeps its own index of the directory and serializes writes to it.
+    await native.writeWaveformCache(
+      options.directory,
+      write.trackId,
+      write.path,
+      duration,
+      write.peaks,
+      options.maxBytes,
+    );
+    return;
+  }
 
   const source = await stat(write.path);
   const header: WaveformCacheHeader = {
@@ -281,7 +305,23 @@ export function invalidateWaveformCacheIndex(directory: string): void {
   cacheIndexes.delete(directory);
 }
 
+/** Deletes every cached waveform and forgets the directory's index. */
+export async function clearWaveformCache(directory: string): Promise<void> {
+  invalidateWaveformCacheIndex(directory);
+  const native = loadNativeModule();
+  if (native) {
+    await native.clearWaveformCache(directory);
+    return;
+  }
+  await rm(directory, { recursive: true, force: true });
+}
+
 export async function pruneWaveformCache(options: WaveformCacheOptions): Promise<void> {
+  const native = loadNativeModule();
+  if (native) {
+    await native.pruneWaveformCache(options.directory, options.maxBytes);
+    return;
+  }
   invalidateWaveformCacheIndex(options.directory);
   const index = await getWaveformCacheIndex(options.directory);
   await pruneWaveformCacheIndex(index, options.maxBytes ?? waveformCacheMaxBytes);

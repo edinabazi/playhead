@@ -157,7 +157,7 @@ fn parse_frames(
     }
 }
 
-fn remove_unsync_bytes(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn remove_unsync_bytes(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i + 1 < bytes.len() {

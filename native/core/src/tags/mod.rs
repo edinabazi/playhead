@@ -8,6 +8,9 @@ mod collector;
 mod containers;
 mod id3;
 mod text;
+mod write;
+
+pub use write::{write_track_tags, Picture, TagChanges, TagWriteError};
 
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
@@ -69,6 +72,13 @@ pub fn io_error_code(error: &std::io::Error) -> &'static str {
         PermissionDenied => "EACCES",
         IsADirectory => "EISDIR",
         TimedOut => "ETIMEDOUT",
+        AlreadyExists => "EEXIST",
+        NotADirectory => "ENOTDIR",
+        DirectoryNotEmpty => "ENOTEMPTY",
+        ReadOnlyFilesystem => "EROFS",
+        StorageFull => "ENOSPC",
+        InvalidFilename => "ENAMETOOLONG",
+        ResourceBusy => "EBUSY",
         _ => "EIO",
     }
 }

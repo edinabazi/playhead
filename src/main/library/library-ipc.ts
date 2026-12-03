@@ -2,7 +2,7 @@ import { fileResponse } from "../media/file-response";
 import { PlaybackCopies } from "../media/playback-copy";
 import { playbackFailure } from "../../shared/playback";
 import { createReadStream } from "node:fs";
-import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import type {
@@ -34,11 +34,7 @@ import {
   writeLibraryState,
   writeLibraryTrackAnalysis,
 } from "./store";
-import {
-  invalidateWaveformCacheIndex,
-  readWaveformCache,
-  writeWaveformCache,
-} from "./waveform-cache";
+import { clearWaveformCache, readWaveformCache, writeWaveformCache } from "./waveform-cache";
 import { readBpmCache, writeBpmCache } from "./bpm-cache";
 import {
   buildPlaylistExportContent,
@@ -293,9 +289,7 @@ export function registerLibraryIpc(): void {
   });
 
   ipcMain.handle("library:clear-waveform-cache", async () => {
-    const directory = join(app.getPath("userData"), "waveforms");
-    invalidateWaveformCacheIndex(directory);
-    await rm(directory, { recursive: true, force: true });
+    await clearWaveformCache(join(app.getPath("userData"), "waveforms"));
   });
 
   ipcMain.handle("library:export-backup", async (_event, state: LibraryState) => {

@@ -2,6 +2,7 @@
 
 pub mod analysis;
 pub mod artwork;
+pub mod cache;
 pub mod decode;
 pub mod dsp;
 pub mod error;

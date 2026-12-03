@@ -2,6 +2,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Stats } from "node:fs";
 import type { BpmCacheEntry, BpmCacheRequest, BpmCacheWrite } from "../../shared/library";
+import { loadNativeModule } from "../native/native";
 
 const cacheVersion = 1;
 const bpmExtension = ".bpm.json";
@@ -46,6 +47,15 @@ export async function readBpmCache(
   request: BpmCacheRequest,
   options: BpmCacheOptions,
 ): Promise<BpmCacheEntry | null> {
+  const native = loadNativeModule();
+  if (native) {
+    try {
+      return await native.readBpmCache(options.directory, request.trackId, request.path);
+    } catch {
+      // Fall back to the JavaScript reader below.
+    }
+  }
+
   try {
     const [source, raw] = await Promise.all([
       getCacheSourceStats(request.path),
@@ -69,6 +79,16 @@ export async function writeBpmCache(
   options: BpmCacheOptions,
 ): Promise<void> {
   if (!isValidBpm(write.bpm) || !isValidBpm(write.tempo)) return;
+
+  const native = loadNativeModule();
+  if (native) {
+    await native.writeBpmCache(options.directory, write.trackId, write.path, {
+      bpm: write.bpm,
+      tempo: write.tempo,
+      analyzedAt: write.analyzedAt,
+    });
+    return;
+  }
 
   const source = await getCacheSourceStats(write.path);
   const entry: StoredBpmCacheEntry = {

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import type { LibraryArtwork, LibraryState } from "../shared/library";
 import { electron } from "./electron";
+import { loadNativeModule } from "./native/native";
 
 const { app, nativeImage } = electron;
 const artworkMimeType = "image/png";
@@ -35,6 +36,13 @@ function artworkPathFromUrl(src: string): string {
 }
 
 async function writeArtworkFile(key: string, bytes: Uint8Array): Promise<LibraryArtwork> {
+  const native = loadNativeModule();
+  if (native) {
+    // Same output as below: a 512-pixel-wide PNG, or the bytes as they are if not an image.
+    const artworkPath = await native.writeArtwork(getArtworkDirectory(), key, Buffer.from(bytes));
+    return { mimeType: artworkMimeType, src: artworkUrlFromPath(artworkPath) };
+  }
+
   const image = nativeImage.createFromBuffer(Buffer.from(bytes));
   const normalized = image.isEmpty() ? Buffer.from(bytes) : image.resize({ width: 512 }).toPNG();
   const artworkDirectory = getArtworkDirectory();

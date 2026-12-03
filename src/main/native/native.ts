@@ -84,6 +84,25 @@ export type NativeTrackTags = {
 
 export type NativeLibraryWatcher = { close(): void };
 
+/** Fields to change. Missing ones are left alone; an empty text or list, or zero, removes one. */
+export type NativeTagChanges = {
+  title?: string;
+  artists?: string[];
+  album?: string;
+  albumArtists?: string[];
+  genres?: string[];
+  year?: number;
+  track?: number;
+  disc?: number;
+  composers?: string[];
+  bpm?: number;
+  comment?: string;
+  picture?: { mimeType: string; data: Buffer };
+};
+
+export type NativeBpmCacheEntry = { bpm: number; tempo: number; analyzedAt: string };
+export type NativeWaveformCacheEntry = { duration: number; peaks: number[][] };
+
 export type NativeModule = {
   nativeVersion(): string;
   analyzeFile(
@@ -105,6 +124,34 @@ export type NativeModule = {
     quietPeriodMs: number,
     listener: (folderId: string) => void,
   ) => NativeLibraryWatcher;
+  writeTrackTags(path: string, changes: NativeTagChanges): Promise<void>;
+  writeArtwork(directory: string, key: string, bytes: Buffer): Promise<string>;
+  readBpmCache(
+    directory: string,
+    trackId: string,
+    path: string,
+  ): Promise<NativeBpmCacheEntry | null>;
+  writeBpmCache(
+    directory: string,
+    trackId: string,
+    path: string,
+    entry: NativeBpmCacheEntry,
+  ): Promise<void>;
+  readWaveformCache(
+    directory: string,
+    trackId: string,
+    path: string,
+  ): Promise<NativeWaveformCacheEntry | null>;
+  writeWaveformCache(
+    directory: string,
+    trackId: string,
+    path: string,
+    duration: number,
+    peaks: number[][],
+    maxBytes?: number,
+  ): Promise<void>;
+  pruneWaveformCache(directory: string, maxBytes?: number): Promise<void>;
+  clearWaveformCache(directory: string): Promise<void>;
 };
 
 let loaded: NativeModule | null | undefined;
