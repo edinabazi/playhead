@@ -9,7 +9,7 @@ import { loadNativeModule } from "./native/native";
 const { app, nativeImage } = electron;
 const artworkMimeType = "image/png";
 
-function getArtworkDirectory(): string {
+export function getArtworkDirectory(): string {
   return join(app.getPath("userData"), "artwork");
 }
 

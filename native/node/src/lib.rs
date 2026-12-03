@@ -575,6 +575,8 @@ pub struct TrackTagsResult {
     pub album_artist: Option<String>,
     pub genre: Option<String>,
     pub composer: Option<String>,
+    /// Every comment's text, joined with ", ".
+    pub comment: Option<String>,
     pub disc: Option<String>,
     pub track_number: Option<u32>,
     pub disk_number: Option<u32>,
@@ -628,6 +630,7 @@ fn read_one(
                 album_artist: tags.album_artist,
                 genre: tags.genre,
                 composer: tags.composer,
+                comment: tags.comment,
                 disc: tags.disc,
                 track_number: tags.track_number,
                 disk_number: tags.disk_number,
@@ -669,6 +672,18 @@ pub fn read_track_tags_batch(
             .par_iter()
             .map(|request| read_one(request, directory.as_deref()))
             .collect()
+    })
+}
+
+/// Reads one file's tags on the thread pool, so a slow drive does not stall the caller.
+#[napi]
+pub fn read_track_tags(
+    request: TrackTagsRequest,
+    artwork_directory: Option<String>,
+) -> AsyncTask<Blocking<TrackTagsResult>> {
+    Blocking::task(move || {
+        let directory = artwork_directory.map(PathBuf::from);
+        Ok(read_one(&request, directory.as_deref()))
     })
 }
 

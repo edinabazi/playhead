@@ -6,7 +6,7 @@
 //   node scripts/build-native.mjs --debug         # host platform, debug
 //   node scripts/build-native.mjs --target x86_64-apple-darwin --target aarch64-apple-darwin
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import process from "node:process";
@@ -87,6 +87,9 @@ function build(target) {
   if (!existsSync(built)) throw new Error(`Build output not found at ${built}`);
   const outputDir = join(nativeDir, "build", `${platform}-${arch}`);
   mkdirSync(outputDir, { recursive: true });
+  // Replace the file rather than overwrite it: macOS kills any process that loads a signed
+  // binary changed in place, which happens while a running app still has the old one open.
+  rmSync(join(outputDir, "playhead.node"), { force: true });
   copyFileSync(built, join(outputDir, "playhead.node"));
   process.stdout.write(`native: ${join(outputDir, "playhead.node")}\n`);
 }

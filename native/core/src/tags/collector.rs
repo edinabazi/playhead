@@ -96,6 +96,7 @@ enum Field {
     Genre,
     Picture,
     Composer,
+    Comment,
     Bpm,
     ReplayGainTrackGain,
     TotalTracks,
@@ -131,6 +132,7 @@ fn field_for(tag_type: TagType, id: &str) -> Option<Field> {
             "TCON" | "TXXX:STYLE" => Genre,
             "APIC" => Picture,
             "TCOM" => Composer,
+            "COMM" => Comment,
             "TRCK" => Track,
             "TBPM" => Bpm,
             "TYER" => Year,
@@ -148,6 +150,7 @@ fn field_for(tag_type: TagType, id: &str) -> Option<Field> {
             "TCO" => Genre,
             "PIC" => Picture,
             "TCM" => Composer,
+            "COM" => Comment,
             "TDR" => Date,
             "TBP" => Bpm,
             _ => return None,
@@ -163,6 +166,7 @@ fn field_for(tag_type: TagType, id: &str) -> Option<Field> {
             "©GEN" | "GNRE" => Genre,
             "COVR" => Picture,
             "©WRT" => Composer,
+            "©CMT" | "©COM" | "----:COM.APPLE.ITUNES:NOTES" => Comment,
             "TMPO" => Bpm,
             "----:COM.APPLE.ITUNES:REPLAYGAIN_TRACK_GAIN" => ReplayGainTrackGain,
             "----:COM.APPLE.ITUNES:ARTISTS" => Artists,
@@ -180,6 +184,7 @@ fn field_for(tag_type: TagType, id: &str) -> Option<Field> {
             "GENRE" | "STYLE" => Genre,
             "METADATA_BLOCK_PICTURE" => Picture,
             "COMPOSER" => Composer,
+            "COMMENT" | "DESCRIPTION" => Comment,
             "TRACKTOTAL" | "TOTALTRACKS" => TotalTracks,
             "DISCTOTAL" | "TOTALDISCS" => TotalDiscs,
             "BPM" => Bpm,
@@ -198,6 +203,7 @@ fn field_for(tag_type: TagType, id: &str) -> Option<Field> {
             "GENRE" => Genre,
             "COVER ART (FRONT)" | "COVER ART (BACK)" => Picture,
             "COMPOSER" => Composer,
+            "COMMENT" => Comment,
             "BPM" => Bpm,
             "REPLAYGAIN_TRACK_GAIN" => ReplayGainTrackGain,
             _ => return None,
@@ -210,11 +216,13 @@ fn field_for(tag_type: TagType, id: &str) -> Option<Field> {
             "ITRK" | "IPRT" => Track,
             "GNRE" | "IGNR" => Genre,
             "YEAR" => Year,
+            "COMM" | "ICMT" => Comment,
             _ => return None,
         },
         TagType::Aiff => match id {
             "NAME" => Title,
             "AUTH" => Artist,
+            "ANNO" => Comment,
             _ => return None,
         },
         TagType::Id3v1 => match id {
@@ -224,6 +232,7 @@ fn field_for(tag_type: TagType, id: &str) -> Option<Field> {
             "year" => Year,
             "track" => Track,
             "genre" => Genre,
+            "comment" => Comment,
             _ => return None,
         },
     };
@@ -240,6 +249,8 @@ pub struct Collected {
     /// All genres, joined with ", ".
     pub genre: Option<String>,
     pub composer: Option<String>,
+    /// Every comment's text, joined with ", " (as the tag editor shows them).
+    pub comment: Option<String>,
     pub disc: Option<String>,
     pub track_number: Option<u32>,
     pub disk_number: Option<u32>,
@@ -261,6 +272,7 @@ pub struct Collector {
     album: Option<String>,
     genre: Option<Vec<String>>,
     composer: Option<Vec<String>>,
+    comment: Option<Vec<String>>,
     picture: Option<Vec<u8>>,
     track: Option<f64>,
     disk: Option<f64>,
@@ -403,6 +415,17 @@ impl Collector {
                     self.origin.insert(field, priority);
                 }
             }
+            Field::Comment => {
+                // Unlike genres, repeated comments are all kept.
+                let Some(text) = value.as_text() else { return };
+                let current = self.origin_of(field);
+                if priority == current {
+                    self.comment.get_or_insert_with(Vec::new).push(text);
+                } else if priority < current {
+                    self.comment = Some(vec![text]);
+                    self.origin.insert(field, priority);
+                }
+            }
         }
     }
 
@@ -491,6 +514,13 @@ impl Collector {
             album_artist: self.album_artist,
             genre: self.genre.map(|genres| genres.join(", ")),
             composer: self.composer.map(|composers| composers.join(", ")),
+            comment: self.comment.and_then(|comments| {
+                let texts: Vec<String> = comments
+                    .into_iter()
+                    .filter(|text| !text.is_empty())
+                    .collect();
+                (!texts.is_empty()).then(|| texts.join(", "))
+            }),
             disc,
             track_number: positive(self.track),
             disk_number: positive(self.disk),
@@ -584,6 +614,17 @@ mod tests {
         collector.add(TagType::Id3v23, "TPE1", text("Id3"));
         collector.add(TagType::Ape, "Artist", text("Ape"));
         assert_eq!(collector.finish().artist.as_deref(), Some("Ape"));
+    }
+
+    #[test]
+    fn comments_keep_repeats_from_the_highest_ranked_format_only() {
+        let mut collector = Collector::new();
+        collector.add(TagType::Id3v1, "comment", text("Old"));
+        collector.add(TagType::Id3v23, "COMM", text("Note"));
+        collector.add(TagType::Id3v23, "COMM:iTunNORM", text(" 000003CE"));
+        collector.add(TagType::Id3v23, "COMM", text(""));
+        collector.add(TagType::Id3v23, "COMM", text("Note"));
+        assert_eq!(collector.finish().comment.as_deref(), Some("Note, Note"));
     }
 
     #[test]

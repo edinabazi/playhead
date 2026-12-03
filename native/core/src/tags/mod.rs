@@ -41,6 +41,8 @@ pub struct TrackTags {
     /// Every genre, joined with ", ".
     pub genre: Option<String>,
     pub composer: Option<String>,
+    /// Every comment's text, joined with ", ".
+    pub comment: Option<String>,
     /// The Disc tag as written, or the disc number when there is no such tag.
     pub disc: Option<String>,
     pub track_number: Option<u32>,
@@ -204,6 +206,7 @@ pub fn read_track_tags(path: &Path, include_picture: bool) -> Result<TrackTags, 
         album_artist: collected.album_artist,
         genre: collected.genre,
         composer: collected.composer,
+        comment: collected.comment,
         disc: collected.disc,
         track_number: collected.track_number,
         disk_number: collected.disk_number,

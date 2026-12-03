@@ -69,6 +69,7 @@ export type NativeTrackTags = {
   albumArtist?: string | null;
   genre?: string | null;
   composer?: string | null;
+  comment?: string | null;
   disc?: string | null;
   trackNumber?: number | null;
   diskNumber?: number | null;
@@ -118,6 +119,10 @@ export type NativeModule = {
     requests: { path: string; includePicture: boolean }[],
     artworkDirectory?: string | null,
   ): NativeTrackTags[];
+  readTrackTags(
+    request: { path: string; includePicture: boolean },
+    artworkDirectory?: string | null,
+  ): Promise<NativeTrackTags>;
   LibraryWatcher: new (
     folders: { id: string; path: string }[],
     extensions: string[],

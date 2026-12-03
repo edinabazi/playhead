@@ -237,6 +237,27 @@ fn read_frame(
                 add(&key, value);
             }
         }
+        "COM" | "COMM" => {
+            // Encoding, a three-letter language, a description, then the text.
+            let Some(rest) = data.get(4..) else {
+                return;
+            };
+            let (description, rest) = read_identifier_and_data(rest, encoding);
+            let zero = find_zero(rest, encoding);
+            let Some(text) = decode_string(&rest[..zero.min(rest.len())], encoding) else {
+                return;
+            };
+            // Only comments without a description are the user's; others hold data such as
+            // iTunes' gapless and volume values, which the tag editor must not show as text.
+            let plain = description
+                .trim_matches(|c: char| c == '\u{feff}' || c.is_whitespace())
+                .is_empty();
+            if plain {
+                add(id, text);
+            } else {
+                add(&format!("{id}:{description}"), text);
+            }
+        }
         "PIC" | "APIC" if include_picture => {
             let mut rest = &data[1..];
             let format = if major == 2 {

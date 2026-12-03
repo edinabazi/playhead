@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -5,8 +8,12 @@ const mocks = vi.hoisted(() => ({
   disc: vi.fn(),
   save: vi.fn(),
   dispose: vi.fn(),
-  native: null as null | { writeTrackTags: ReturnType<typeof vi.fn> },
+  native: null as null | {
+    writeTrackTags: ReturnType<typeof vi.fn>;
+    readTrackTags?: ReturnType<typeof vi.fn>;
+  },
 }));
+vi.mock("../../artwork", () => ({ getArtworkDirectory: () => "/artwork" }));
 vi.mock("../../native/native", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../native/native")>()),
   loadNativeModule: () => mocks.native,
@@ -100,4 +107,67 @@ it("falls back to taglib for files the Rust core refuses", async () => {
     saveTrackMetadata("track.mp3", "folder", { ...metadata.editable, title: "New" }),
   ).rejects.toThrow("EACCES");
   expect(mocks.save).toHaveBeenCalledOnce();
+});
+
+it("reads the editor fields and rebuilds the saved track with the Rust reader", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "playhead-metadata-"));
+  const path = join(directory, "track.mp3");
+  await writeFile(path, "audio");
+  const tags = {
+    ok: true,
+    title: "Rust Title",
+    artist: "A",
+    genre: "House, Disco",
+    year: 2001,
+    trackNumber: 4,
+    bpm: Number.NaN,
+    comment: "Note",
+    duration: 3,
+    container: "MPEG",
+    artworkPath: "/artwork/cover-abc.png",
+  };
+  mocks.native = {
+    writeTrackTags: vi.fn().mockResolvedValue(undefined),
+    readTrackTags: vi.fn().mockResolvedValue(tags),
+  };
+  mocks.parseFile.mockResolvedValue({
+    common: { title: "music-metadata title", track: {}, disk: {} },
+    format: {},
+    native: {},
+  });
+  try {
+    const metadata = await readTrackMetadata(path);
+    expect(metadata.editable).toEqual({
+      title: "Rust Title",
+      artist: "A",
+      album: "",
+      albumArtist: "",
+      genre: "House, Disco",
+      year: "2001",
+      trackNumber: "4",
+      diskNumber: "",
+      composer: "",
+      bpm: "",
+      comment: "Note",
+    });
+
+    const track = await saveTrackMetadata(path, "folder", { ...metadata.editable, album: "New" });
+    expect(mocks.native.writeTrackTags).toHaveBeenCalledWith(path, { album: "New" });
+    expect(mocks.native.readTrackTags).toHaveBeenLastCalledWith(
+      { path, includePicture: true },
+      "/artwork",
+    );
+    expect(track).toMatchObject({
+      path,
+      folderId: "folder",
+      title: "Rust Title",
+      genre: "House, Disco",
+      trackNumber: 4,
+      audioFormat: "MPEG",
+      fileSize: 5,
+    });
+    expect(track.artwork?.src).toMatch(/^playhead-artwork:\/\/image\//);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

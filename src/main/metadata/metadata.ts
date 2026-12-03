@@ -1,10 +1,17 @@
+import { stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { parseFile } from "music-metadata";
 import { ByteVector, File as TagFile, Picture, PictureType } from "node-taglib-sharp";
 import type { EditableTrackMetadata, LibraryTrack, TrackMetadata } from "../../shared/library";
 import { writableMetadataExtensions } from "../library/constants";
+import { trackFromTags } from "../library/native-scanner";
 import { buildTrack } from "../library/scanner";
-import { loadNativeModule, nativeErrorCode, type NativeTagChanges } from "../native/native";
+import {
+  loadNativeModule,
+  nativeErrorCode,
+  type NativeTagChanges,
+  type NativeTrackTags,
+} from "../native/native";
 
 function stringifyMetadataValue(value: unknown): string {
   if (value == null) return "";
@@ -83,12 +90,78 @@ function editableFromCommon(common: Record<string, unknown>): EditableTrackMetad
   };
 }
 
+function numberText(value: number | null | undefined): string {
+  return value != null && Number.isFinite(value) ? String(value) : "";
+}
+
+/** The editor's fields from the Rust reader, which the library list reads tags with too. */
+function editableFromNativeTags(tags: NativeTrackTags): EditableTrackMetadata {
+  return {
+    title: tags.title ?? "",
+    artist: tags.artist ?? "",
+    album: tags.album ?? "",
+    albumArtist: tags.albumArtist ?? "",
+    genre: tags.genre ?? "",
+    year: numberText(tags.year),
+    trackNumber: numberText(tags.trackNumber),
+    diskNumber: numberText(tags.diskNumber),
+    composer: tags.composer ?? "",
+    bpm: numberText(tags.bpm),
+    comment: tags.comment ?? "",
+  };
+}
+
+/** The file's tags from the Rust reader, or null when it is not loaded or cannot read the file. */
+async function readNativeTags(
+  filePath: string,
+  artworkDirectory?: string,
+): Promise<NativeTrackTags | null> {
+  const native = loadNativeModule();
+  if (!native?.readTrackTags) return null;
+  try {
+    const tags = await native.readTrackTags(
+      { path: filePath, includePicture: Boolean(artworkDirectory) },
+      artworkDirectory,
+    );
+    return tags.ok ? tags : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readEditableMetadata(filePath: string): Promise<EditableTrackMetadata> {
+  const tags = await readNativeTags(filePath);
+  return tags ? editableFromNativeTags(tags) : (await readTrackMetadata(filePath)).editable;
+}
+
+/** The library track for a file just saved, read the same way a scan reads it. */
+async function buildSavedTrack(filePath: string, folderId: string): Promise<LibraryTrack> {
+  if (loadNativeModule()?.readTrackTags) {
+    const { getArtworkDirectory } = await import("../artwork");
+    const [tags, fileInfo] = await Promise.all([
+      readNativeTags(filePath, getArtworkDirectory()),
+      stat(filePath),
+    ]);
+    if (tags) {
+      const file = { path: filePath, size: fileInfo.size, mtimeMs: fileInfo.mtimeMs };
+      return trackFromTags(file, tags, folderId, undefined, undefined);
+    }
+  }
+  return buildTrack(filePath, folderId);
+}
+
 export async function readTrackMetadata(filePath: string): Promise<TrackMetadata> {
-  const metadata = await parseFile(filePath, { duration: true });
+  // The Format, Common Tags and Native sections still show music-metadata's own output.
+  const [metadata, tags] = await Promise.all([
+    parseFile(filePath, { duration: true }),
+    readNativeTags(filePath),
+  ]);
   const canSave = writableMetadataExtensions.has(extname(filePath).toLowerCase());
 
   return {
-    editable: editableFromCommon(metadata.common as unknown as Record<string, unknown>),
+    editable: tags
+      ? editableFromNativeTags(tags)
+      : editableFromCommon(metadata.common as unknown as Record<string, unknown>),
     format: metadataRecord(metadata.format as unknown as Record<string, unknown>),
     common: metadataRecord(metadata.common as unknown as Record<string, unknown>),
     native: Object.values(metadata.native)
@@ -173,13 +246,13 @@ export async function saveTrackMetadata(
   }
 
   const next = cleanEditableMetadata(metadata);
-  const previous = await readTrackMetadata(filePath);
+  const previous = await readEditableMetadata(filePath);
 
   const native = loadNativeModule();
   if (native) {
     try {
-      await native.writeTrackTags(filePath, tagChanges(next, previous.editable, metadata.artwork));
-      return buildTrack(filePath, folderId);
+      await native.writeTrackTags(filePath, tagChanges(next, previous, metadata.artwork));
+      return buildSavedTrack(filePath, folderId);
     } catch (error) {
       // Files the Rust writer refuses (damaged structure) are left to taglib; I/O errors are real.
       if (nativeErrorCode(error) !== "EUNSUPPORTED") throw error;
@@ -198,7 +271,7 @@ export async function saveTrackMetadata(
     file.tag.track = optionalNumber(next.trackNumber);
     // Leave the native Disc tag untouched when this field was not edited.
     // Its parsed numeric value may be empty even though the original tag contains a mood.
-    if (next.diskNumber !== previous.editable.diskNumber) {
+    if (next.diskNumber !== previous.diskNumber) {
       file.tag.disc = optionalNumber(next.diskNumber);
     }
     file.tag.composers = splitList(next.composer);
@@ -221,5 +294,5 @@ export async function saveTrackMetadata(
     file.dispose();
   }
 
-  return buildTrack(filePath, folderId);
+  return buildSavedTrack(filePath, folderId);
 }
