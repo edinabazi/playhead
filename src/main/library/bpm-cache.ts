@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Stats } from "node:fs";
 import type { BpmCacheEntry, BpmCacheRequest, BpmCacheWrite } from "../../shared/library";
 import { loadNativeModule } from "../native/native";
+import { cacheFileName } from "./cache-file-name";
 
 const cacheVersion = 1;
 const bpmExtension = ".bpm.json";
@@ -20,7 +21,7 @@ type StoredBpmCacheEntry = BpmCacheEntry & {
 type CacheSourceStats = Pick<Stats, "size" | "mtimeMs">;
 
 function cachePath(directory: string, trackId: string): string {
-  return join(directory, `${encodeURIComponent(trackId)}${bpmExtension}`);
+  return join(directory, cacheFileName(trackId, bpmExtension));
 }
 
 async function getCacheSourceStats(path: string): Promise<CacheSourceStats> {

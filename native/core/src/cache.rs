@@ -5,6 +5,9 @@
 //! - Waveform: `<encodeURIComponent(trackId)>.wf`: "PHWF1\n", a JSON header and a newline, then one
 //!   signed byte per peak. The directory is kept under a size limit by deleting the files used
 //!   least recently; reading a file marks it as used.
+//!
+//! A name that would pass the 255-byte file name limit is `sha1-<hex of the track id>` instead,
+//! with the same extension.
 
 use std::collections::HashMap;
 use std::fs;
@@ -14,6 +17,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
+use sha1::{Digest, Sha1};
 
 use crate::artwork::write_atomically;
 
@@ -35,6 +39,24 @@ pub fn encode_uri_component(text: &str) -> String {
         }
     }
     encoded
+}
+
+/// The longest file name most file systems accept, in bytes.
+const MAX_FILE_NAME_BYTES: usize = 255;
+
+/// The cache file name for a track. Track ids are usually file paths, and a long path encodes to
+/// a name the file system refuses, so those are named by a hash of the id instead. Shorter names
+/// stay as they were, so existing caches keep working.
+pub fn cache_file_name(track_id: &str, extension: &str) -> String {
+    let encoded = encode_uri_component(track_id);
+    if encoded.len() + extension.len() <= MAX_FILE_NAME_BYTES {
+        return format!("{encoded}{extension}");
+    }
+    let hash: String = Sha1::digest(track_id.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("sha1-{hash}{extension}")
 }
 
 /// A number the way `JSON.stringify` writes it.
@@ -90,7 +112,7 @@ pub struct BpmEntry {
 }
 
 fn bpm_path(directory: &Path, track_id: &str) -> PathBuf {
-    directory.join(format!("{}.bpm.json", encode_uri_component(track_id)))
+    directory.join(cache_file_name(track_id, ".bpm.json"))
 }
 
 fn bpm_source_stats(path: &str) -> io::Result<SourceStats> {
@@ -150,7 +172,7 @@ pub struct WaveformEntry {
 }
 
 fn waveform_path(directory: &Path, track_id: &str) -> PathBuf {
-    directory.join(format!("{}.wf", encode_uri_component(track_id)))
+    directory.join(cache_file_name(track_id, ".wf"))
 }
 
 fn sanitize_duration(duration: f64) -> f64 {
@@ -404,6 +426,21 @@ mod tests {
         assert_eq!(quantize(-0.5), -63);
         assert_eq!(quantize(f64::NAN), 0);
         assert_eq!(quantize(5.0), 127);
+    }
+
+    #[test]
+    fn names_long_track_ids_by_their_hash() {
+        let short = "a".repeat(246);
+        assert_eq!(cache_file_name(&short, ".wf"), format!("{short}.wf"));
+        let long = format!("/Music/{}é.mp3", "a".repeat(240));
+        let name = cache_file_name(&long, ".bpm.json");
+        assert!(name.starts_with("sha1-") && name.ends_with(".bpm.json"));
+        assert_eq!(name.len(), 5 + 40 + 9);
+        // The same hash Node's crypto gives, so either version finds the other's files.
+        assert_eq!(
+            cache_file_name(&"x".repeat(300), ".wf"),
+            "sha1-02fd68253071f895718c8d41f7ff665abe1a6290.wf"
+        );
     }
 
     #[test]

@@ -7,6 +7,7 @@ import type {
   WaveformCacheWrite,
 } from "../../shared/library";
 import { loadNativeModule } from "../native/native";
+import { cacheFileName } from "./cache-file-name";
 
 const cacheVersion = 1;
 const waveformExtension = ".wf";
@@ -43,7 +44,7 @@ type WaveformCacheHeader = {
 };
 
 function cachePath(directory: string, trackId: string): string {
-  return join(directory, `${encodeURIComponent(trackId)}${waveformExtension}`);
+  return join(directory, cacheFileName(trackId, waveformExtension));
 }
 
 function sanitizeDuration(duration: number): number {

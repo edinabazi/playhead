@@ -1,8 +1,9 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadNativeModule } from "../../native/native";
+import { cacheFileName } from "../cache-file-name";
 import {
   decodeWaveformCache,
   encodeWaveformCache,
@@ -89,5 +90,18 @@ describe.skipIf(!native)("native caches", () => {
     await native!.writeArtwork(directory, "b".repeat(251), Buffer.from("not an image"));
     expect(await native!.readBpmCache(directory, trackId, source)).not.toBeNull();
     expect(await native!.readWaveformCache(directory, trackId, source)).not.toBeNull();
+  });
+
+  it("writes caches for track ids too long to name a file after", async () => {
+    const { directory, source } = await setup();
+    const trackId = `/Volumes/Music/${"Some Artist - Some Very Long Title ".repeat(8)}.mp3`;
+    const entry = { bpm: 128, tempo: 128, analyzedAt: "2026-12-03T00:00:00.000Z" };
+    await native!.writeBpmCache(directory, trackId, source, entry);
+    await native!.writeWaveformCache(directory, trackId, source, 1, [[0.5]]);
+    expect(await native!.readBpmCache(directory, trackId, source)).toEqual(entry);
+    expect(await native!.readWaveformCache(directory, trackId, source)).not.toBeNull();
+    const files = await readdir(directory);
+    expect(files).toContain(cacheFileName(trackId, ".bpm.json"));
+    expect(files).toContain(cacheFileName(trackId, ".wf"));
   });
 });
