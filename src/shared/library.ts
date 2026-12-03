@@ -1,4 +1,13 @@
-import type { NativeAnalysisRequest, NativeAnalysisResult, NativePlaybackApi } from "./native";
+import type {
+  NativeAlbumPage,
+  NativeAnalysisRequest,
+  NativeAnalysisResult,
+  NativeArtistPage,
+  NativeLibrarySummary,
+  NativePlaybackApi,
+  NativeTrackPage,
+  NativeTrackQuery,
+} from "./native";
 import type { LibraryScanProgress, LibraryScanRequest, LibraryScanResult } from "./library-scan";
 import type { PlaybackCopyResult } from "./playback";
 import type { TrackLyrics } from "./lyrics";
@@ -469,6 +478,20 @@ export type PlayheadApi = {
   getLibraryState: () => Promise<LibraryState>;
   saveLibraryState: (state: LibraryState) => Promise<void>;
   saveLibraryPatch: (patch: LibraryStatePatch) => Promise<void>;
+  queryLibraryTracks: (query: NativeTrackQuery) => Promise<NativeTrackPage<LibraryTrack> | null>;
+  queryLibraryTrackIds: (query: NativeTrackQuery) => Promise<string[] | null>;
+  getLibraryTracksByIds: (ids: string[]) => Promise<LibraryTrack[] | null>;
+  listLibraryArtists: (
+    search?: string,
+    offset?: number,
+    limit?: number,
+  ) => Promise<NativeArtistPage | null>;
+  listLibraryAlbums: (
+    search?: string,
+    offset?: number,
+    limit?: number,
+  ) => Promise<NativeAlbumPage | null>;
+  getLibrarySummary: () => Promise<NativeLibrarySummary | null>;
   /** Decodes a local file once in the native core. Null when the core cannot handle it. */
   analyzeAudioFile: (
     path: string,
@@ -570,6 +593,14 @@ export type PlayheadApi = {
     transcodings?: SoundCloudTranscoding[],
     trackAuthorization?: string,
   ) => Promise<ArrayBuffer | null>;
+  analyzeSoundCloudAudio: (
+    trackId: number,
+    durationSeconds: number,
+    transcodings: SoundCloudTranscoding[] | undefined,
+    trackAuthorization: string | undefined,
+    request: NativeAnalysisRequest,
+    jobId?: number,
+  ) => Promise<NativeAnalysisResult | null>;
   getSoundCloudImageUrl: (url: string) => Promise<string>;
   getSoundCloudWaveformPeaks: (trackId: number, url?: string) => Promise<number[][] | null>;
   onSoundCloudStateChanged: (callback: (state: SoundCloudState) => void) => () => void;

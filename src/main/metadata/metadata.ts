@@ -151,12 +151,32 @@ async function buildSavedTrack(filePath: string, folderId: string): Promise<Libr
 }
 
 export async function readTrackMetadata(filePath: string): Promise<TrackMetadata> {
-  // The Format, Common Tags and Native sections still show music-metadata's own output.
+  const canSave = writableMetadataExtensions.has(extname(filePath).toLowerCase());
+  const saveUnsupportedReason = canSave
+    ? undefined
+    : "Saving is currently supported for MP3, FLAC, and WAV files.";
+
+  const native = loadNativeModule();
+  if (native?.inspectTrackMetadata) {
+    try {
+      const inspected = await native.inspectTrackMetadata(filePath);
+      return {
+        editable: editableFromNativeTags(inspected.tags),
+        format: Object.fromEntries(inspected.format.map(({ id, value }) => [id, value])),
+        common: Object.fromEntries(inspected.common.map(({ id, value }) => [id, value])),
+        native: inspected.native.map(({ id, value }) => ({ id, value })),
+        canSave,
+        saveUnsupportedReason,
+      };
+    } catch {
+      // Fall back to music-metadata for damaged files the native reader refuses.
+    }
+  }
+
   const [metadata, tags] = await Promise.all([
     parseFile(filePath, { duration: true }),
     readNativeTags(filePath),
   ]);
-  const canSave = writableMetadataExtensions.has(extname(filePath).toLowerCase());
 
   return {
     editable: tags
@@ -170,9 +190,7 @@ export async function readTrackMetadata(filePath: string): Promise<TrackMetadata
       .map((tag) => ({ id: tag.id, value: stringifyMetadataValue(tag.value) }))
       .filter((tag) => tag.value),
     canSave,
-    saveUnsupportedReason: canSave
-      ? undefined
-      : "Saving is currently supported for MP3, FLAC, and WAV files.",
+    saveUnsupportedReason,
   };
 }
 

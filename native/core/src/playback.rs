@@ -413,7 +413,7 @@ impl DspChain {
         let frames = samples.len() / CHANNELS;
         let mut deepest = 0.0f64;
         if !self.settings.processing_enabled {
-            for frame in samples.chunks_exact_mut(CHANNELS) {
+            for frame in samples.as_chunks_mut::<CHANNELS>().0 {
                 let volume = self.volume.next() as f32;
                 frame[0] *= volume;
                 frame[1] *= volume;
@@ -422,7 +422,7 @@ impl DspChain {
         }
         // EQ gains glide per block (a few ms), which is inaudible and keeps the callback cheap.
         self.update_coefficients(frames);
-        for frame in samples.chunks_exact_mut(CHANNELS) {
+        for frame in samples.as_chunks_mut::<CHANNELS>().0 {
             let input_gain = self.volume.next() * self.preamp.next();
             let boost = self.boost.next();
             for channel in 0..CHANNELS {
@@ -558,7 +558,7 @@ impl CallbackState {
         let target = if playing { 1.0 } else { 0.0 };
         let mut peak_left = 0.0f32;
         let mut peak_right = 0.0f32;
-        for frame in block.chunks_exact_mut(CHANNELS) {
+        for frame in block.as_chunks_mut::<CHANNELS>().0 {
             if self.transport != target {
                 self.transport = if target > self.transport {
                     (self.transport + self.transport_step).min(1.0)
@@ -1274,11 +1274,12 @@ impl Engine {
                 let resume = self.track.as_ref().map(|_| self.consumed_position());
                 self.rebuild_output(resume);
             }
-        } else if self.output.is_none() && self.track.is_some() {
-            if self.output_retry_at.map(|at| now >= at).unwrap_or(true) {
-                let resume = Some(self.consumed_position());
-                self.rebuild_output(resume);
-            }
+        } else if self.output.is_none()
+            && self.track.is_some()
+            && self.output_retry_at.map(|at| now >= at).unwrap_or(true)
+        {
+            let resume = Some(self.consumed_position());
+            self.rebuild_output(resume);
         }
 
         let playing = self.shared.playing.load(Ordering::Relaxed);
@@ -1337,14 +1338,14 @@ fn to_stereo(input: &[f32], channels: usize, out: &mut Vec<f32>) {
         }
         2 => out.extend_from_slice(&input[..frames * 2]),
         4 => {
-            for frame in input.chunks_exact(4) {
+            for frame in input.as_chunks::<4>().0 {
                 out.push(0.5 * (frame[0] + frame[2]));
                 out.push(0.5 * (frame[1] + frame[3]));
             }
         }
         6 => {
             const HALF_POWER: f32 = std::f32::consts::FRAC_1_SQRT_2;
-            for frame in input.chunks_exact(6) {
+            for frame in input.as_chunks::<6>().0 {
                 out.push(frame[0] + HALF_POWER * (frame[2] + frame[4]));
                 out.push(frame[1] + HALF_POWER * (frame[2] + frame[5]));
             }

@@ -13,6 +13,12 @@ vi.mock("../../electron", () => ({
 }));
 
 import {
+  getLibrarySummary,
+  getLibraryTracksByIds,
+  listLibraryAlbums,
+  listLibraryArtists,
+  queryLibraryTrackIds,
+  queryLibraryTracks,
   readLibraryState,
   resetLibraryStoreCache,
   writeLibraryPatch,
@@ -124,5 +130,171 @@ describe.skipIf(!loadNativeModule())("library database store", () => {
     const restored = await restart();
     expect(restored.selectedSource).toEqual({ type: "playlist", id: "p1" });
     expect(restored.settings.playback.playbackRate).toBe(1.25);
+  });
+
+  it("queries paged tracks, smart playlists, search, sorting, artists, albums, and summary via SQLite", async () => {
+    const state: LibraryState = {
+      ...emptyLibraryState(),
+      folders: [
+        { id: "f1", name: "Music", path: "/music", trackIds: ["t3", "t1", "t2"] },
+      ],
+      playlists: [
+        {
+          id: "pl1",
+          name: "Warmup",
+          trackIds: ["t2", "t1"],
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+      tags: [
+        {
+          id: "tag1",
+          name: "Club",
+          trackIds: ["t1", "t3"],
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+      favoriteTrackIds: ["t3", "t1"],
+      trackKeys: { t1: "8A · Am", t2: "10B · D" },
+      smartPlaylists: [
+        {
+          id: "sp1",
+          name: "Club Techno",
+          match: "all",
+          rules: [
+            { id: "r1", field: "genre", operator: "contains", value: "techno" },
+            { id: "r2", field: "bpm", operator: "greaterThan", value: "125" },
+            { id: "r3", field: "tag", operator: "is", value: "tag1" },
+          ],
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+      tracks: {
+        t1: track("t1", {
+          folderId: "f1",
+          path: "/music/sub/alpha.flac",
+          fileName: "alpha.flac",
+          title: "Alpha",
+          artist: "DJ Nova",
+          album: "Night",
+          genre: "Deep Techno",
+          bpm: 132,
+          year: 2025,
+          trackNumber: 2,
+          diskNumber: 1,
+          duration: 300,
+          audioFormat: "FLAC",
+        }),
+        t2: track("t2", {
+          folderId: "f1",
+          path: "/music/beta.mp3",
+          fileName: "beta.mp3",
+          title: "Beta",
+          artist: "DJ Nova",
+          album: "Night",
+          genre: "House",
+          bpm: 122,
+          year: 2023,
+          trackNumber: 1,
+          diskNumber: 1,
+          duration: 240,
+          audioFormat: "MPEG",
+        }),
+        t3: track("t3", {
+          folderId: "f1",
+          path: "/music/gamma.opus",
+          fileName: "gamma.opus",
+          title: "Gamma",
+          artist: "Sol",
+          album: "Dawn",
+          genre: "Techno",
+          duration: 180,
+          audioFormat: "Ogg",
+        }),
+      },
+    };
+    await writeLibraryState(state);
+
+    const summary = await getLibrarySummary();
+    expect(summary).toEqual({
+      trackCount: 3,
+      artistCount: 2,
+      albumCount: 2,
+      favoriteCount: 2,
+      totalDuration: 720,
+    });
+
+    const page = await queryLibraryTracks({
+      sourceType: "library-tracks",
+      sortColumn: "bpm",
+      sortDirection: "desc",
+      offset: 0,
+      limit: 2,
+    });
+    expect(page?.total).toBe(3);
+    expect(page?.totalDuration).toBe(720);
+    expect(page?.tracks.map((t) => t.id)).toEqual(["t1", "t2"]);
+
+    // Missing BPM stays at end in ascending order too.
+    const bpmAscIds = await queryLibraryTrackIds({
+      sourceType: "library-tracks",
+      sortColumn: "bpm",
+      sortDirection: "asc",
+    });
+    expect(bpmAscIds).toEqual(["t2", "t1", "t3"]);
+
+    // Key column sort via track_keys index table (missing key t3 sorts last).
+    const keyDescIds = await queryLibraryTrackIds({
+      sourceType: "library-tracks",
+      sortColumn: "key",
+      sortDirection: "desc",
+    });
+    expect(keyDescIds).toEqual(["t1", "t2", "t3"]);
+
+    // Album default order sorts by diskNumber, trackNumber, title.
+    const albumIds = await queryLibraryTrackIds({
+      sourceType: "library-album",
+      sourceId: "dj nova::night",
+    });
+    expect(albumIds).toEqual(["t2", "t1"]);
+
+    // Smart playlist + playlist order + subfolder filter + search.
+    expect(
+      await queryLibraryTrackIds({ sourceType: "smart-playlist", sourceId: "sp1" }),
+    ).toEqual(["t1"]);
+    expect(
+      await queryLibraryTrackIds({ sourceType: "playlist", sourceId: "pl1" }),
+    ).toEqual(["t2", "t1"]);
+    expect(
+      await queryLibraryTrackIds({
+        sourceType: "folder",
+        sourceId: "f1",
+        subfolderPath: "/music",
+        includeSubfolders: false,
+      }),
+    ).toEqual(["t3", "t2"]);
+    expect(
+      await queryLibraryTrackIds({
+        sourceType: "library-tracks",
+        search: "nova deep",
+      }),
+    ).toEqual(["t1"]);
+
+    const artists = await listLibraryArtists(undefined, 0, 10);
+    expect(artists?.total).toBe(2);
+    expect(artists?.items.map((a) => [a.name, a.trackCount])).toEqual([
+      ["DJ Nova", 2],
+      ["Sol", 1],
+    ]);
+
+    const albums = await listLibraryAlbums("night", 0, 10);
+    expect(albums?.total).toBe(1);
+    expect(albums?.items[0]).toMatchObject({ title: "Night", artist: "DJ Nova", trackCount: 2 });
+
+    const fetched = await getLibraryTracksByIds(["t3", "t1"]);
+    expect(fetched?.map((t) => t.id)).toEqual(["t3", "t1"]);
   });
 });

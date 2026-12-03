@@ -141,6 +141,133 @@ impl Drop for LibraryWatcher {
     }
 }
 
+/// Watches a small set of directories (non-recursively) and reports when any of the target files
+/// (exact paths or a case-insensitive sidecar filename in the primary directory) changes. Used to
+/// live-reload lyrics without chokidar.
+pub struct FileWatcher {
+    _watcher: RecommendedWatcher,
+    sender: Sender<Message>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl FileWatcher {
+    pub fn start(
+        directories: Vec<PathBuf>,
+        exact_paths: Vec<PathBuf>,
+        sidecar_dir: Option<PathBuf>,
+        sidecar_name_lower: Option<String>,
+        quiet_period: Duration,
+        on_change: ChangeHandler,
+    ) -> Result<Self, String> {
+        let (sender, receiver) = mpsc::channel::<Message>();
+        let event_sender = sender.clone();
+        let normalized_exact: Vec<PathBuf> = exact_paths
+            .into_iter()
+            .map(|p| normalize_watch_path(&p))
+            .collect();
+        let normalized_sidecar_dir = sidecar_dir.map(|p| normalize_watch_path(&p));
+        let mut watcher =
+            notify::recommended_watcher(move |result: notify::Result<Event>| match result {
+                Ok(event) => {
+                    if matches!(event.kind, EventKind::Access(_)) {
+                        return;
+                    }
+                    let matched = event.paths.iter().any(|path| {
+                        let candidate = normalize_watch_path(path);
+                        if normalized_exact.contains(&candidate) {
+                            return true;
+                        }
+                        if let (Some(dir), Some(expected)) =
+                            (&normalized_sidecar_dir, &sidecar_name_lower)
+                        {
+                            let parent_matches = candidate
+                                .parent()
+                                .map(normalize_watch_path)
+                                .is_some_and(|parent| parent == *dir);
+                            let name_matches = candidate
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|n| n.to_lowercase() == *expected);
+                            return parent_matches && name_matches;
+                        }
+                        false
+                    });
+                    if matched {
+                        let _ = event_sender.send(Message::Changed(String::new()));
+                    }
+                }
+                Err(_) => {
+                    // Explicit refresh remains available if a volume stops being watchable.
+                }
+            })
+            .map_err(|error| error.to_string())?;
+
+        for directory in &directories {
+            watcher
+                .watch(directory, RecursiveMode::NonRecursive)
+                .map_err(|error| format!("{}: {error}", directory.display()))?;
+        }
+
+        let thread = std::thread::Builder::new()
+            .name("playhead-file-watch".into())
+            .spawn(move || {
+                let mut deadline: Option<Instant> = None;
+                loop {
+                    let timeout = deadline
+                        .map(|d| d.saturating_duration_since(Instant::now()))
+                        .unwrap_or(Duration::from_secs(3600));
+                    match receiver.recv_timeout(timeout) {
+                        Ok(Message::Changed(_)) => {
+                            deadline = Some(Instant::now() + quiet_period);
+                        }
+                        Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                        Err(RecvTimeoutError::Timeout) => {}
+                    }
+                    if let Some(d) = deadline {
+                        if d <= Instant::now() {
+                            deadline = None;
+                            on_change(String::new());
+                        }
+                    }
+                }
+            })
+            .map_err(|error| error.to_string())?;
+
+        Ok(Self {
+            _watcher: watcher,
+            sender,
+            thread: Some(thread),
+        })
+    }
+
+    pub fn close(&mut self) {
+        let _ = self.sender.send(Message::Stop);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for FileWatcher {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+fn normalize_watch_path(path: &Path) -> PathBuf {
+    // Canonicalize the parent directory when the file itself may not exist yet (e.g. a newly
+    // created or deleted sidecar .lrc), so symlinks like /var -> /private/var match.
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        if let Ok(canon_parent) = std::fs::canonicalize(parent) {
+            return canon_parent.join(name);
+        }
+    }
+    path.to_path_buf()
+}
+
 fn has_audio_extension(path: &Path, extensions: &[String]) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())

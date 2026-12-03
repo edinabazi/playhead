@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   native: null as null | {
     writeTrackTags: ReturnType<typeof vi.fn>;
     readTrackTags?: ReturnType<typeof vi.fn>;
+    inspectTrackMetadata?: ReturnType<typeof vi.fn>;
   },
 }));
 vi.mock("../../artwork", () => ({ getArtworkDirectory: () => "/artwork" }));
@@ -170,4 +171,50 @@ it("reads the editor fields and rebuilds the saved track with the Rust reader", 
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+it("reads full inspector metadata with the Rust core without calling music-metadata", async () => {
+  mocks.native = {
+    writeTrackTags: vi.fn(),
+    inspectTrackMetadata: vi.fn().mockResolvedValue({
+      tags: {
+        ok: true,
+        title: "Native Inspector Title",
+        artist: "DJ Rust",
+        album: "Core",
+        genre: "Techno",
+        year: 2026,
+        trackNumber: 2,
+        diskNumber: 1,
+        bpm: 132,
+        comment: "Clean",
+        duration: 180,
+        container: "FLAC",
+      },
+      format: [
+        { id: "container", value: "FLAC" },
+        { id: "codec", value: "FLAC" },
+        { id: "lossless", value: "true" },
+      ],
+      common: [
+        { id: "title", value: "Native Inspector Title" },
+        { id: "artist", value: "DJ Rust" },
+      ],
+      native: [
+        { id: "TITLE", value: "Native Inspector Title" },
+        { id: "BPM", value: "132" },
+      ],
+    }),
+  };
+  const metadata = await readTrackMetadata("track.flac");
+  expect(mocks.parseFile).not.toHaveBeenCalled();
+  expect(metadata.editable.title).toBe("Native Inspector Title");
+  expect(metadata.editable.bpm).toBe("132");
+  expect(metadata.format).toEqual({ container: "FLAC", codec: "FLAC", lossless: "true" });
+  expect(metadata.common).toEqual({ title: "Native Inspector Title", artist: "DJ Rust" });
+  expect(metadata.native).toEqual([
+    { id: "TITLE", value: "Native Inspector Title" },
+    { id: "BPM", value: "132" },
+  ]);
+  expect(metadata.canSave).toBe(true);
 });

@@ -15,6 +15,13 @@ import {
 import { electron } from "../electron";
 import { materializeStoredArtwork } from "../artwork";
 import { normalizeTrackListSettings } from "../../shared/track-list";
+import type {
+  NativeAlbumPage,
+  NativeArtistPage,
+  NativeLibrarySummary,
+  NativeTrackPage,
+  NativeTrackQuery,
+} from "../../shared/native";
 import {
   loadNativeModule,
   type NativeKeyedJson,
@@ -324,6 +331,69 @@ export function resetLibraryStoreCache(): void {
   libraryDatabase?.close();
   libraryDatabase = undefined;
   libraryDatabaseFilePath = "";
+}
+
+/** Ensures the SQLite database has been initialized (migrating library.json once if needed). */
+async function ensureQueryDatabase(): Promise<NativeLibraryDatabase | null> {
+  await operationQueue.catch(() => undefined);
+  const database = getLibraryDatabase();
+  if (!database) return null;
+  if (!database.isInitialized()) {
+    await loadLibraryState();
+  }
+  return getLibraryDatabase();
+}
+
+export async function queryLibraryTracks(
+  query: NativeTrackQuery,
+): Promise<NativeTrackPage<LibraryTrack> | null> {
+  const database = await ensureQueryDatabase();
+  if (!database?.queryTracks) return null;
+  const page = await database.queryTracks(query);
+  return {
+    total: page.total,
+    totalDuration: page.totalDuration,
+    tracks: page.tracks.map((raw) => JSON.parse(raw) as LibraryTrack),
+  };
+}
+
+export async function queryLibraryTrackIds(query: NativeTrackQuery): Promise<string[] | null> {
+  const database = await ensureQueryDatabase();
+  if (!database?.queryTrackIds) return null;
+  return database.queryTrackIds(query);
+}
+
+export async function getLibraryTracksByIds(ids: string[]): Promise<LibraryTrack[] | null> {
+  const database = await ensureQueryDatabase();
+  if (!database?.getTracksByIds) return null;
+  const rows = await database.getTracksByIds(ids);
+  return rows.map((raw) => JSON.parse(raw) as LibraryTrack);
+}
+
+export async function listLibraryArtists(
+  search?: string,
+  offset = 0,
+  limit = 200,
+): Promise<NativeArtistPage | null> {
+  const database = await ensureQueryDatabase();
+  if (!database?.listArtists) return null;
+  return database.listArtists(search ?? null, offset, limit);
+}
+
+export async function listLibraryAlbums(
+  search?: string,
+  offset = 0,
+  limit = 200,
+): Promise<NativeAlbumPage | null> {
+  const database = await ensureQueryDatabase();
+  if (!database?.listAlbums) return null;
+  return database.listAlbums(search ?? null, offset, limit);
+}
+
+export async function getLibrarySummary(): Promise<NativeLibrarySummary | null> {
+  const database = await ensureQueryDatabase();
+  if (!database?.librarySummary) return null;
+  return database.librarySummary();
 }
 
 async function writeLibraryStateFile(state: LibraryState): Promise<void> {

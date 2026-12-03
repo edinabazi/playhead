@@ -10,6 +10,7 @@ mod id3;
 mod text;
 mod write;
 
+pub use collector::{SyncLyricsLine, SyncLyricsTag};
 pub use write::{write_track_tags, Picture, TagChanges, TagWriteError};
 
 use std::fs::File;
@@ -65,6 +66,24 @@ struct AudioProperties {
     sample_rate: Option<u32>,
     /// Bits per second.
     bit_rate: Option<f64>,
+    channels: Option<u8>,
+    bits_per_sample: Option<u8>,
+    lossless: Option<bool>,
+    codec: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EmbeddedLyricsData {
+    pub text_lyrics: Vec<String>,
+    pub sync_lyrics: Vec<SyncLyricsTag>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InspectedMetadata {
+    pub tags: TrackTags,
+    pub format: Vec<(String, String)>,
+    pub common: Vec<(String, String)>,
+    pub native: Vec<(String, String)>,
 }
 
 pub fn io_error_code(error: &std::io::Error) -> &'static str {
@@ -109,6 +128,129 @@ fn parse_error(error: lofty::error::FileParseError) -> TagReadError {
 }
 
 pub fn read_track_tags(path: &Path, include_picture: bool) -> Result<TrackTags, TagReadError> {
+    let mut collector = Collector::new();
+    let (tags, _, _) = read_tags_internal(path, include_picture, &mut collector, false)?;
+    Ok(tags)
+}
+
+/// Reads embedded lyrics (unsynchronized text tags + ID3v2 SYLT) from an audio file without
+/// parsing audio frames except where needed for Ogg Vorbis comments.
+pub fn read_embedded_lyrics(path: &Path) -> Result<EmbeddedLyricsData, TagReadError> {
+    let file = File::open(path).map_err(|error| io_error(&error))?;
+    let file_size = file.metadata().map_err(|error| io_error(&error))?.len();
+    let mut reader = BufReader::new(file);
+    let Some(file_type) = detect_file_type(path, &mut reader).map_err(|error| io_error(&error))?
+    else {
+        return Ok(EmbeddedLyricsData::default());
+    };
+    let mut collector = Collector::with_extras(true, false);
+    match file_type {
+        FileType::Mpeg | FileType::Aac => {
+            containers::read_mpeg(&mut reader, file_size, false, &mut collector)?;
+        }
+        FileType::Flac => {
+            containers::read_flac(&mut reader, file_size, false, &mut collector)?;
+        }
+        FileType::Wav => {
+            containers::read_wave(&mut reader, file_size, false, &mut collector)?;
+        }
+        FileType::Aiff => {
+            containers::read_aiff(&mut reader, file_size, false, &mut collector)?;
+        }
+        FileType::Mp4 => {
+            containers::read_mp4(&mut reader, file_size, false, &mut collector)?;
+        }
+        FileType::Vorbis | FileType::Opus | FileType::Speex => {
+            let _ = read_properties(&mut reader, file_type, false, &mut collector);
+        }
+        _ => {}
+    }
+    let collected = collector.finish();
+    Ok(EmbeddedLyricsData {
+        text_lyrics: collected.raw_lyrics,
+        sync_lyrics: collected.sync_lyrics,
+    })
+}
+
+/// Full track metadata for the inspector: editable fields, format info, common map and native tags.
+pub fn inspect_track_metadata(path: &Path) -> Result<InspectedMetadata, TagReadError> {
+    let mut collector = Collector::with_extras(false, true);
+    let (tags, properties, collected) =
+        read_tags_internal(path, false, &mut collector, true)?;
+
+    let mut format = Vec::new();
+    if let Some(container) = &tags.container {
+        format.push(("container".to_string(), container.clone()));
+    }
+    if let Some(codec) = &properties.codec {
+        format.push(("codec".to_string(), codec.clone()));
+    }
+    if let Some(lossless) = properties.lossless {
+        format.push(("lossless".to_string(), lossless.to_string()));
+    }
+    if let Some(channels) = properties.channels {
+        format.push(("numberOfChannels".to_string(), channels.to_string()));
+    }
+    if let Some(sample_rate) = tags.sample_rate {
+        format.push(("sampleRate".to_string(), sample_rate.to_string()));
+    }
+    if let Some(bits) = properties.bits_per_sample {
+        format.push(("bitsPerSample".to_string(), bits.to_string()));
+    }
+    if let Some(bit_rate) = tags.bit_rate {
+        format.push(("bitrate".to_string(), (bit_rate.round() as u64).to_string()));
+    }
+    if tags.duration > 0.0 && tags.duration.is_finite() {
+        format.push(("duration".to_string(), format!("{:.3}", tags.duration)));
+    }
+    if !collected.tag_types.is_empty() {
+        let names: Vec<&str> = collected.tag_types.iter().map(|t| t.name()).collect();
+        format.push(("tagTypes".to_string(), names.join(", ")));
+    }
+
+    let mut common = Vec::new();
+    let mut push_opt = |key: &str, value: Option<String>| {
+        if let Some(value) = value.filter(|v| !v.is_empty()) {
+            common.push((key.to_string(), value));
+        }
+    };
+    push_opt("title", tags.title.clone());
+    push_opt("artist", tags.artist.clone());
+    push_opt(
+        "artists",
+        collected
+            .artists
+            .as_ref()
+            .filter(|a| !a.is_empty())
+            .map(|a| a.join(", ")),
+    );
+    push_opt("albumartist", tags.album_artist.clone());
+    push_opt("album", tags.album.clone());
+    push_opt("genre", tags.genre.clone());
+    push_opt("composer", tags.composer.clone());
+    push_opt("year", tags.year.map(|y| y.to_string()));
+    push_opt("track", tags.track_number.map(|n| n.to_string()));
+    push_opt("disk", tags.disk_number.map(|n| n.to_string()));
+    push_opt("bpm", tags.bpm.map(|b| b.to_string()));
+    push_opt("comment", tags.comment.clone());
+    if let Some(rg) = tags.replay_gain_track_db {
+        common.push(("replaygain_track_gain".to_string(), format!("{rg:.2} dB")));
+    }
+
+    Ok(InspectedMetadata {
+        tags,
+        format,
+        common,
+        native: collected.native_tags,
+    })
+}
+
+fn read_tags_internal(
+    path: &Path,
+    include_picture: bool,
+    collector: &mut Collector,
+    full_properties: bool,
+) -> Result<(TrackTags, AudioProperties, collector::Collected), TagReadError> {
     let file = File::open(path).map_err(|error| io_error(&error))?;
     let file_size = file.metadata().map_err(|error| io_error(&error))?.len();
     let mut reader = BufReader::new(file);
@@ -117,16 +259,15 @@ pub fn read_track_tags(path: &Path, include_picture: bool) -> Result<TrackTags, 
         return Err(TagReadError::Format("Unknown audio format".into()));
     };
 
-    let mut collector = Collector::new();
     // Set where music-metadata read the duration from the stream itself rather than estimating it.
     let mut stream_properties: Option<AudioProperties> = None;
     let container = match file_type {
         FileType::Mpeg => {
-            containers::read_mpeg(&mut reader, file_size, include_picture, &mut collector)?;
+            containers::read_mpeg(&mut reader, file_size, include_picture, collector)?;
             Some("MPEG".to_string())
         }
         FileType::Aac => {
-            containers::read_mpeg(&mut reader, file_size, include_picture, &mut collector)?;
+            containers::read_mpeg(&mut reader, file_size, include_picture, collector)?;
             if let Some((sample_rate, frames, bytes)) =
                 containers::adts_frames(&mut reader, file_size)?
             {
@@ -135,6 +276,10 @@ pub fn read_track_tags(path: &Path, include_picture: bool) -> Result<TrackTags, 
                     duration: frames as f64 * 1024.0 / f64::from(sample_rate),
                     sample_rate: Some(sample_rate),
                     bit_rate: Some(8.0 * (bytes as f64 / frames as f64) * frames_per_second + 0.5),
+                    channels: None,
+                    bits_per_sample: None,
+                    lossless: Some(false),
+                    codec: Some("AAC".to_string()),
                 });
             }
             Some(format!(
@@ -144,7 +289,7 @@ pub fn read_track_tags(path: &Path, include_picture: bool) -> Result<TrackTags, 
         }
         FileType::Flac => {
             let stream =
-                containers::read_flac(&mut reader, file_size, include_picture, &mut collector)?;
+                containers::read_flac(&mut reader, file_size, include_picture, collector)?;
             let duration = if stream.sample_rate > 0 {
                 stream.total_samples as f64 / f64::from(stream.sample_rate)
             } else {
@@ -157,19 +302,23 @@ pub fn read_track_tags(path: &Path, include_picture: bool) -> Result<TrackTags, 
                     .audio_start
                     .filter(|_| duration > 0.0)
                     .map(|start| 8.0 * file_size.saturating_sub(start) as f64 / duration),
+                channels: None,
+                bits_per_sample: None,
+                lossless: Some(true),
+                codec: Some("FLAC".to_string()),
             });
             Some("FLAC".to_string())
         }
         FileType::Wav => {
-            containers::read_wave(&mut reader, file_size, include_picture, &mut collector)?;
+            containers::read_wave(&mut reader, file_size, include_picture, collector)?;
             Some("WAVE".to_string())
         }
         FileType::Aiff => {
-            containers::read_aiff(&mut reader, file_size, include_picture, &mut collector)?;
+            containers::read_aiff(&mut reader, file_size, include_picture, collector)?;
             aiff_container(&mut reader)
         }
         FileType::Mp4 => {
-            containers::read_mp4(&mut reader, file_size, include_picture, &mut collector)?;
+            containers::read_mp4(&mut reader, file_size, include_picture, collector)?;
             mp4_container(&mut reader)
         }
         FileType::Vorbis | FileType::Opus | FileType::Speex => Some("Ogg".to_string()),
@@ -177,17 +326,33 @@ pub fn read_track_tags(path: &Path, include_picture: bool) -> Result<TrackTags, 
     };
 
     let properties = match stream_properties {
-        Some(properties) => properties,
+        Some(mut properties) => {
+            if full_properties {
+                if let Ok(tagged) = read_properties(&mut reader, file_type, false, &mut Collector::new()) {
+                    let lofty_props = tagged.properties();
+                    properties.channels = lofty_props.channels();
+                    properties.bits_per_sample = lofty_props.bit_depth();
+                }
+            }
+            properties
+        }
         None => {
-            let tagged = read_properties(&mut reader, file_type, include_picture, &mut collector)?;
-            let properties = tagged.properties();
+            let tagged = read_properties(&mut reader, file_type, include_picture, collector)?;
+            let lofty_props = tagged.properties();
             let mut properties = AudioProperties {
-                duration: properties.duration().as_secs_f64(),
-                sample_rate: properties.sample_rate().filter(|rate| *rate > 0),
-                bit_rate: properties
+                duration: lofty_props.duration().as_secs_f64(),
+                sample_rate: lofty_props.sample_rate().filter(|rate| *rate > 0),
+                bit_rate: lofty_props
                     .audio_bitrate()
-                    .or_else(|| properties.overall_bitrate())
+                    .or_else(|| lofty_props.overall_bitrate())
                     .map(|kbps| f64::from(kbps) * 1000.0),
+                channels: lofty_props.channels(),
+                bits_per_sample: lofty_props.bit_depth(),
+                lossless: Some(matches!(
+                    file_type,
+                    FileType::Flac | FileType::Wav | FileType::Aiff | FileType::WavPack | FileType::Ape
+                )),
+                codec: Some(codec_label(file_type).to_string()),
             };
             if file_type == FileType::Opus && properties.duration > 0.0 {
                 if let Some(offset) = containers::opus_data_offset(&mut reader)? {
@@ -198,16 +363,16 @@ pub fn read_track_tags(path: &Path, include_picture: bool) -> Result<TrackTags, 
             properties
         }
     };
-    let collected = collector.finish();
-    Ok(TrackTags {
-        title: collected.title,
-        artist: collected.artist,
-        album: collected.album,
-        album_artist: collected.album_artist,
-        genre: collected.genre,
-        composer: collected.composer,
-        comment: collected.comment,
-        disc: collected.disc,
+    let collected = std::mem::take(collector).finish();
+    let tags = TrackTags {
+        title: collected.title.clone(),
+        artist: collected.artist.clone(),
+        album: collected.album.clone(),
+        album_artist: collected.album_artist.clone(),
+        genre: collected.genre.clone(),
+        composer: collected.composer.clone(),
+        comment: collected.comment.clone(),
+        disc: collected.disc.clone(),
         track_number: collected.track_number,
         disk_number: collected.disk_number,
         year: collected.year,
@@ -217,8 +382,24 @@ pub fn read_track_tags(path: &Path, include_picture: bool) -> Result<TrackTags, 
         container: container.or_else(|| Some(format!("{file_type:?}"))),
         sample_rate: properties.sample_rate,
         bit_rate: properties.bit_rate,
-        picture: collected.picture,
-    })
+        picture: collected.picture.clone(),
+    };
+    Ok((tags, properties, collected))
+}
+
+fn codec_label(file_type: FileType) -> &'static str {
+    match file_type {
+        FileType::Mpeg => "MPEG",
+        FileType::Aac => "AAC",
+        FileType::Flac => "FLAC",
+        FileType::Wav => "PCM",
+        FileType::Aiff => "PCM",
+        FileType::Mp4 => "MP4/AAC",
+        FileType::Vorbis => "Vorbis",
+        FileType::Opus => "Opus",
+        FileType::Speex => "Speex",
+        _ => "Unknown",
+    }
 }
 
 /// The audio properties, read by lofty. Lofty is strict by default; a file it rejects gets a

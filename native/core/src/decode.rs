@@ -2,17 +2,33 @@
 //! through `AudioFile`, which yields interleaved `f32` frames and supports sample-accurate seeks.
 
 use std::fs::File;
+use std::io::Cursor;
 use std::path::Path;
+use std::sync::OnceLock;
 
+use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::registry::CodecRegistry;
+use symphonia::core::common::Tier;
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
-use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
+use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, TimeBase, Timestamp};
+use symphonia_opus::OpusDecoder;
 
 use crate::error::{CoreError, Result};
+
+fn codec_registry() -> &'static CodecRegistry {
+    static REGISTRY: OnceLock<CodecRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut codecs = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut codecs);
+        codecs.register_audio_decoder_at_tier::<OpusDecoder>(Tier::Fallback);
+        codecs
+    })
+}
 
 pub struct AudioFile {
     format: Box<dyn FormatReader>,
@@ -34,13 +50,23 @@ pub struct AudioFile {
 impl AudioFile {
     pub fn open(path: &Path) -> Result<Self> {
         let file = File::open(path)?;
+        let extension = path.extension().and_then(|value| value.to_str());
+        Self::open_source(Box::new(file), extension)
+    }
+
+    /// Opens an in-memory audio buffer (e.g. downloaded SoundCloud audio for analysis).
+    pub fn open_bytes(bytes: Vec<u8>, extension: Option<&str>) -> Result<Self> {
+        Self::open_source(Box::new(Cursor::new(bytes)), extension)
+    }
+
+    fn open_source(source: Box<dyn MediaSource>, extension: Option<&str>) -> Result<Self> {
         let mss = MediaSourceStream::new(
-            Box::new(file),
+            source,
             MediaSourceStreamOptions { buffer_len: 256 * 1024 },
         );
         let mut hint = Hint::new();
-        if let Some(extension) = path.extension().and_then(|value| value.to_str()) {
-            hint.with_extension(&extension.to_ascii_lowercase());
+        if let Some(extension) = extension {
+            hint.with_extension(&extension.trim_start_matches('.').to_ascii_lowercase());
         }
         let format = symphonia::default::get_probe()
             .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
@@ -58,12 +84,13 @@ impl AudioFile {
             .and_then(|params| params.audio())
             .ok_or_else(|| CoreError::Unsupported("Unknown audio codec".into()))?
             .clone();
-        let decoder = symphonia::default::get_codecs()
+        let decoder = codec_registry()
             .make_audio_decoder(&params, &AudioDecoderOptions::default())
             .map_err(|error| CoreError::Unsupported(error.to_string()))?;
         let sample_rate = params
             .sample_rate
             .filter(|rate| *rate > 0)
+            .or_else(|| (params.codec == CODEC_ID_OPUS).then_some(48_000))
             .ok_or_else(|| CoreError::Unsupported("Unknown sample rate".into()))?;
         let channels = params.channels.as_ref().map(|channels| channels.count()).unwrap_or(0);
         let time_base = track.time_base;
@@ -241,4 +268,103 @@ pub fn decode_all(
         }
     }
     Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ogg_crc(data: &[u8]) -> u32 {
+        let mut crc = 0u32;
+        for &byte in data {
+            crc ^= u32::from(byte) << 24;
+            for _ in 0..8 {
+                if crc & 0x8000_0000 != 0 {
+                    crc = (crc << 1) ^ 0x04c1_1db7;
+                } else {
+                    crc <<= 1;
+                }
+            }
+        }
+        crc
+    }
+
+    fn ogg_page(header_type: u8, granule: u64, serial: u32, seq: u32, packets: &[&[u8]]) -> Vec<u8> {
+        let mut lacing = Vec::new();
+        let mut payload = Vec::new();
+        for packet in packets {
+            let mut remaining = packet.len();
+            while remaining >= 255 {
+                lacing.push(255u8);
+                remaining -= 255;
+            }
+            lacing.push(remaining as u8);
+            payload.extend_from_slice(packet);
+        }
+        let mut page = Vec::with_capacity(27 + lacing.len() + payload.len());
+        page.extend_from_slice(b"OggS");
+        page.push(0); // version
+        page.push(header_type);
+        page.extend_from_slice(&granule.to_le_bytes());
+        page.extend_from_slice(&serial.to_le_bytes());
+        page.extend_from_slice(&seq.to_le_bytes());
+        page.extend_from_slice(&0u32.to_le_bytes()); // CRC placeholder
+        page.push(lacing.len() as u8);
+        page.extend_from_slice(&lacing);
+        page.extend_from_slice(&payload);
+        let crc = ogg_crc(&page);
+        page[22..26].copy_from_slice(&crc.to_le_bytes());
+        page
+    }
+
+    /// Minimal valid RFC 7845 Ogg/Opus stream (stereo, 48 kHz, 10 x 20ms CELT packets = 200ms).
+    fn minimal_ogg_opus() -> Vec<u8> {
+        let serial = 0x1234_5678;
+        let opus_head: [u8; 19] = [
+            b'O', b'p', b'u', b's', b'H', b'e', b'a', b'd',
+            1,    // version
+            2,    // channels (stereo)
+            0, 0, // pre-skip = 0
+            0x80, 0xBB, 0x00, 0x00, // input sample rate 48000
+            0, 0, // output gain
+            0,    // channel mapping family 0
+        ];
+        let mut opus_tags = Vec::new();
+        opus_tags.extend_from_slice(b"OpusTags");
+        opus_tags.extend_from_slice(&4u32.to_le_bytes());
+        opus_tags.extend_from_slice(b"test");
+        opus_tags.extend_from_slice(&0u32.to_le_bytes());
+
+        // Valid 20 ms Fullband stereo CELT silence packet (TOC 0xFC + 2 bytes).
+        let packet: [u8; 3] = [0xFC, 0xFF, 0xFE];
+        let mut stream = Vec::new();
+        stream.extend_from_slice(&ogg_page(0x02, 0, serial, 0, &[&opus_head]));
+        stream.extend_from_slice(&ogg_page(0x00, 0, serial, 1, &[&opus_tags]));
+        for i in 0..10u64 {
+            let flags = if i == 9 { 0x04 } else { 0x00 };
+            stream.extend_from_slice(&ogg_page(flags, (i + 1) * 960, serial, 2 + i as u32, &[&packet]));
+        }
+        stream
+    }
+
+    #[test]
+    fn decodes_and_seeks_ogg_opus_in_memory() {
+        let bytes = minimal_ogg_opus();
+        let mut file = AudioFile::open_bytes(bytes, Some("opus")).unwrap();
+        assert_eq!(file.sample_rate, 48_000);
+        assert_eq!(file.channels, 2);
+        let mut buffer = Vec::new();
+        let mut total_frames = 0usize;
+        while let Some(frames) = file.next_chunk(&mut buffer).unwrap() {
+            total_frames += frames;
+        }
+        assert_eq!(total_frames, 9_600);
+        let seeked = file.seek(0.1).unwrap();
+        assert!((seeked - 0.1).abs() < 0.03, "seeked to {seeked}");
+        let mut after_seek = 0usize;
+        while let Some(frames) = file.next_chunk(&mut buffer).unwrap() {
+            after_seek += frames;
+        }
+        assert!(after_seek > 0 && after_seek <= 5_760, "after_seek={after_seek}");
+    }
 }

@@ -12,7 +12,10 @@ import type {
 } from "../../shared/library";
 import { electron } from "../electron";
 import { hasIntegrationsBroker, postIntegrationsBroker } from "../integrations-broker";
+import { analyzeAudioBytesNatively } from "../library/library-ipc";
+import { loadNativeModule } from "../native/native";
 import { applySoundCloudPlaylistEdit } from "../../shared/soundcloud-playlist";
+import type { NativeAnalysisRequest, NativeAnalysisResult } from "../../shared/native";
 
 const { app, BrowserWindow, ipcMain, net, protocol, safeStorage, shell } = electron;
 
@@ -1583,6 +1586,32 @@ export async function getSoundCloudAnalysisAudioData(
   return null;
 }
 
+/**
+ * Downloads SoundCloud audio in the main process and analyses it directly in Rust so raw audio
+ * bytes never cross IPC. Returns null only when native analysis is unavailable or cannot decode
+ * the downloaded stream (signalling the caller to fall back to Web Audio).
+ */
+export async function analyzeSoundCloudAudio(
+  trackId: number,
+  fallbackDurationSeconds: number,
+  transcodings: SoundCloudTranscoding[] | undefined,
+  trackAuthorization: string | undefined,
+  request: NativeAnalysisRequest,
+  jobId?: number,
+): Promise<NativeAnalysisResult | null> {
+  if (!loadNativeModule()?.analyzeBytes) return null;
+  const bytes = await getSoundCloudAnalysisAudioData(
+    trackId,
+    fallbackDurationSeconds,
+    transcodings,
+    trackAuthorization,
+  );
+  if (!bytes) {
+    return { duration: 0, sampleRate: 0, channels: 0 };
+  }
+  return analyzeAudioBytesNatively(bytes, null, request, jobId);
+}
+
 export async function getSoundCloudWaveformPeaks(
   trackId: number,
   url?: string,
@@ -1867,6 +1896,26 @@ export function registerSoundCloudIpc(onAuthCallbackUrl: (url: string) => void):
       transcodings?: SoundCloudTranscoding[],
       trackAuthorization?: string,
     ) => getSoundCloudAnalysisAudioData(trackId, durationSeconds, transcodings, trackAuthorization),
+  );
+  ipcMain.handle(
+    "soundcloud:analyze-audio",
+    (
+      _event,
+      trackId: number,
+      durationSeconds: number,
+      transcodings: SoundCloudTranscoding[] | undefined,
+      trackAuthorization: string | undefined,
+      request: NativeAnalysisRequest,
+      jobId?: number,
+    ) =>
+      analyzeSoundCloudAudio(
+        trackId,
+        durationSeconds,
+        transcodings,
+        trackAuthorization,
+        request,
+        jobId,
+      ),
   );
   ipcMain.handle("soundcloud:get-image-url", (_event, url: string) =>
     createSoundCloudImageUrl(url),

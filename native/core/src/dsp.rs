@@ -64,7 +64,7 @@ impl BiquadCoefficients {
     pub fn de_man_high_shelf(sample_rate: f64) -> Self {
         let gain_db = 3.999_843_853_97;
         let quality = 0.707_175_236_955_419_3;
-        let frequency = 1_681.974_450_955_531_9;
+        let frequency = 1_681.974_450_955_532;
         let k = (PI * frequency / sample_rate).tan();
         let high_gain = 10f64.powf(gain_db / 20.0);
         let band_gain = high_gain.powf(0.499_666_774_155);
@@ -155,6 +155,7 @@ impl Smoothed {
     }
 
     #[inline]
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> f64 {
         self.current = self.target + (self.current - self.target) * self.coefficient;
         if (self.current - self.target).abs() < 1e-9 {

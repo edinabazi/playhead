@@ -938,39 +938,56 @@ export function App() {
                 title: track.title,
               });
             }
-            const bytes = await window.playhead.getSoundCloudAnalysisAudioData(
-              soundcloud.id,
-              track.duration,
-              soundcloud.transcodings,
-              soundcloud.trackAuthorization,
-            );
-            if (!bytes) {
+            let bpm: number | undefined;
+            let tempo: number | undefined;
+            const nativeResult = await analyzeTrackNatively(track, { bpm: true });
+            if (nativeResult) {
+              if (!nativeResult.bpm || !nativeResult.tempo) {
+                if (import.meta.env.DEV) {
+                  console.log("[SoundCloud BPM] no BPM detected natively", {
+                    id: track.id,
+                    title: track.title,
+                  });
+                }
+                return;
+              }
+              bpm = nativeResult.bpm;
+              tempo = nativeResult.tempo;
+            } else {
+              const bytes = await window.playhead.getSoundCloudAnalysisAudioData(
+                soundcloud.id,
+                track.duration,
+                soundcloud.transcodings,
+                soundcloud.trackAuthorization,
+              );
+              if (!bytes) {
+                if (import.meta.env.DEV) {
+                  console.log("[SoundCloud BPM] no analysis audio data returned", {
+                    id: track.id,
+                    title: track.title,
+                  });
+                }
+                return;
+              }
+
               if (import.meta.env.DEV) {
-                console.log("[SoundCloud BPM] no analysis audio data returned", {
+                console.log("[SoundCloud BPM] decoding audio data", {
                   id: track.id,
                   title: track.title,
+                  bytes: bytes.byteLength,
                 });
               }
-              return;
+              const buffer = await decodeAudioBytes(bytes);
+              if (import.meta.env.DEV) {
+                console.log("[SoundCloud BPM] analyzing decoded audio", {
+                  id: track.id,
+                  title: track.title,
+                  duration: buffer.duration,
+                  sampleRate: buffer.sampleRate,
+                });
+              }
+              ({ bpm, tempo } = await analyzeBpmFromBuffer(buffer));
             }
-
-            if (import.meta.env.DEV) {
-              console.log("[SoundCloud BPM] decoding audio data", {
-                id: track.id,
-                title: track.title,
-                bytes: bytes.byteLength,
-              });
-            }
-            const buffer = await decodeAudioBytes(bytes);
-            if (import.meta.env.DEV) {
-              console.log("[SoundCloud BPM] analyzing decoded audio", {
-                id: track.id,
-                title: track.title,
-                duration: buffer.duration,
-                sampleRate: buffer.sampleRate,
-              });
-            }
-            const { bpm, tempo } = await analyzeBpmFromBuffer(buffer);
             if (import.meta.env.DEV) {
               console.log("[SoundCloud BPM] analysis complete", {
                 id: track.id,

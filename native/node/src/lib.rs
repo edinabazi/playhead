@@ -10,7 +10,7 @@ use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi_derive::napi;
 
 use playhead_core::analysis::{self, AnalysisOptions, AnalysisResult};
-use playhead_core::library::{LibraryDb, LibraryPatch};
+use playhead_core::library::{LibraryDb, LibraryPatch, TrackQuery};
 use playhead_core::playback::{DspSettings, PlaybackEngine, PlaybackEvent};
 use playhead_core::CoreError;
 
@@ -72,6 +72,41 @@ pub struct AnalyzeTask {
     job_id: Option<u32>,
 }
 
+fn finish_analysis_result(output: AnalysisResult) -> AnalyzeResult {
+    AnalyzeResult {
+        duration: output.duration,
+        sample_rate: output.sample_rate,
+        channels: output.channels,
+        peaks: output.peaks.map(Float32Array::new),
+        tempo: output.tempo,
+        bpm: output.bpm,
+        key: output.key.map(|key| AnalyzedKey {
+            tonic: key.tonic,
+            mode: key.mode.to_string(),
+            camelot: key.camelot,
+            name: key.name,
+        }),
+        loudness_db: output.loudness_db,
+    }
+}
+
+fn build_analysis_options(options: Option<AnalyzeOptions>) -> AnalysisOptions {
+    let options = options.unwrap_or(AnalyzeOptions {
+        peaks: Some(true),
+        bpm: Some(true),
+        key: Some(true),
+        loudness: Some(true),
+        fallback_duration: None,
+    });
+    AnalysisOptions {
+        peaks: options.peaks.unwrap_or(false),
+        bpm: options.bpm.unwrap_or(false),
+        key: options.key.unwrap_or(false),
+        loudness: options.loudness.unwrap_or(false),
+        fallback_duration: options.fallback_duration.unwrap_or(0.0),
+    }
+}
+
 impl Task for AnalyzeTask {
     type Output = AnalysisResult;
     type JsValue = AnalyzeResult;
@@ -81,21 +116,37 @@ impl Task for AnalyzeTask {
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
-        Ok(AnalyzeResult {
-            duration: output.duration,
-            sample_rate: output.sample_rate,
-            channels: output.channels,
-            peaks: output.peaks.map(Float32Array::new),
-            tempo: output.tempo,
-            bpm: output.bpm,
-            key: output.key.map(|key| AnalyzedKey {
-                tonic: key.tonic,
-                mode: key.mode.to_string(),
-                camelot: key.camelot,
-                name: key.name,
-            }),
-            loudness_db: output.loudness_db,
-        })
+        Ok(finish_analysis_result(output))
+    }
+
+    fn finally(self, _env: Env) -> Result<()> {
+        if let Some(job_id) = self.job_id {
+            jobs().lock().unwrap().remove(&job_id);
+        }
+        Ok(())
+    }
+}
+
+pub struct AnalyzeBytesTask {
+    bytes: Vec<u8>,
+    extension: Option<String>,
+    options: AnalysisOptions,
+    cancel: Arc<AtomicBool>,
+    job_id: Option<u32>,
+}
+
+impl Task for AnalyzeBytesTask {
+    type Output = AnalysisResult;
+    type JsValue = AnalyzeResult;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let bytes = std::mem::take(&mut self.bytes);
+        analysis::analyze_bytes(bytes, self.extension.as_deref(), self.options, &self.cancel)
+            .map_err(core_error)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(finish_analysis_result(output))
     }
 
     fn finally(self, _env: Env) -> Result<()> {
@@ -114,26 +165,34 @@ pub fn analyze_file(
     options: Option<AnalyzeOptions>,
     job_id: Option<u32>,
 ) -> AsyncTask<AnalyzeTask> {
-    let options = options.unwrap_or(AnalyzeOptions {
-        peaks: Some(true),
-        bpm: Some(true),
-        key: Some(true),
-        loudness: Some(true),
-        fallback_duration: None,
-    });
     let cancel = Arc::new(AtomicBool::new(false));
     if let Some(job_id) = job_id {
         jobs().lock().unwrap().insert(job_id, cancel.clone());
     }
     AsyncTask::new(AnalyzeTask {
         path: PathBuf::from(path),
-        options: AnalysisOptions {
-            peaks: options.peaks.unwrap_or(false),
-            bpm: options.bpm.unwrap_or(false),
-            key: options.key.unwrap_or(false),
-            loudness: options.loudness.unwrap_or(false),
-            fallback_duration: options.fallback_duration.unwrap_or(0.0),
-        },
+        options: build_analysis_options(options),
+        cancel,
+        job_id,
+    })
+}
+
+/// Decodes an in-memory audio buffer once and returns waveform peaks, tempo, key and loudness.
+#[napi]
+pub fn analyze_bytes(
+    bytes: Buffer,
+    extension: Option<String>,
+    options: Option<AnalyzeOptions>,
+    job_id: Option<u32>,
+) -> AsyncTask<AnalyzeBytesTask> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Some(job_id) = job_id {
+        jobs().lock().unwrap().insert(job_id, cancel.clone());
+    }
+    AsyncTask::new(AnalyzeBytesTask {
+        bytes: bytes.to_vec(),
+        extension,
+        options: build_analysis_options(options),
         cancel,
         job_id,
     })
@@ -407,6 +466,83 @@ pub struct LibraryDatabase {
     db: SharedDb,
 }
 
+#[napi(object)]
+pub struct TrackQueryInput {
+    pub source_type: String,
+    pub source_id: Option<String>,
+    pub subfolder_path: Option<String>,
+    pub include_subfolders: Option<bool>,
+    pub search: Option<String>,
+    pub sort_column: Option<String>,
+    pub sort_direction: Option<String>,
+    pub offset: Option<f64>,
+    pub limit: Option<f64>,
+    pub now_ms: Option<f64>,
+}
+
+impl From<TrackQueryInput> for TrackQuery {
+    fn from(input: TrackQueryInput) -> Self {
+        TrackQuery {
+            source_type: input.source_type,
+            source_id: input.source_id,
+            subfolder_path: input.subfolder_path,
+            include_subfolders: input.include_subfolders,
+            search: input.search,
+            sort_column: input.sort_column,
+            sort_direction: input.sort_direction,
+            offset: input.offset.map(|v| v.max(0.0) as u64),
+            limit: input.limit.map(|v| v.max(0.0) as u64),
+            now_ms: input.now_ms.map(|v| v as i64),
+        }
+    }
+}
+
+#[napi(object)]
+pub struct TrackPageResult {
+    pub total: f64,
+    pub total_duration: f64,
+    pub tracks: Vec<String>,
+}
+
+#[napi(object)]
+pub struct ArtistSummaryResult {
+    pub id: String,
+    pub name: String,
+    pub track_count: f64,
+    pub artwork_src: Option<String>,
+}
+
+#[napi(object)]
+pub struct ArtistPageResult {
+    pub total: f64,
+    pub items: Vec<ArtistSummaryResult>,
+}
+
+#[napi(object)]
+pub struct AlbumSummaryResult {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub year: Option<i64>,
+    pub track_count: f64,
+    pub artwork_src: Option<String>,
+}
+
+#[napi(object)]
+pub struct AlbumPageResult {
+    pub total: f64,
+    pub items: Vec<AlbumSummaryResult>,
+}
+
+#[napi(object)]
+pub struct LibrarySummaryResult {
+    pub track_count: f64,
+    pub artist_count: f64,
+    pub album_count: f64,
+    pub favorite_count: f64,
+    pub total_duration: f64,
+}
+
 #[napi]
 impl LibraryDatabase {
     #[napi(constructor)]
@@ -458,6 +594,106 @@ impl LibraryDatabase {
     #[napi]
     pub fn backup_to(&self, path: String) -> Result<()> {
         with_db(&self.db, |db| db.backup_to(&PathBuf::from(path)))
+    }
+
+    #[napi]
+    pub fn query_tracks(&self, query: TrackQueryInput) -> AsyncTask<Blocking<TrackPageResult>> {
+        let db = self.db.clone();
+        let query: TrackQuery = query.into();
+        Blocking::task(move || {
+            let page = with_db(&db, |db| db.query_tracks(&query))?;
+            Ok(TrackPageResult {
+                total: page.total as f64,
+                total_duration: page.total_duration,
+                tracks: page.tracks,
+            })
+        })
+    }
+
+    #[napi]
+    pub fn query_track_ids(&self, query: TrackQueryInput) -> AsyncTask<Blocking<Vec<String>>> {
+        let db = self.db.clone();
+        let query: TrackQuery = query.into();
+        Blocking::task(move || with_db(&db, |db| db.query_track_ids(&query)))
+    }
+
+    #[napi]
+    pub fn get_tracks_by_ids(&self, ids: Vec<String>) -> AsyncTask<Blocking<Vec<String>>> {
+        let db = self.db.clone();
+        Blocking::task(move || with_db(&db, |db| db.get_tracks_by_ids(&ids)))
+    }
+
+    #[napi]
+    pub fn list_artists(
+        &self,
+        search: Option<String>,
+        offset: Option<f64>,
+        limit: Option<f64>,
+    ) -> AsyncTask<Blocking<ArtistPageResult>> {
+        let db = self.db.clone();
+        let offset = offset.unwrap_or(0.0).max(0.0) as u64;
+        let limit = limit.unwrap_or(200.0).max(0.0) as u64;
+        Blocking::task(move || {
+            let page = with_db(&db, |db| db.list_artists(search.as_deref(), offset, limit))?;
+            Ok(ArtistPageResult {
+                total: page.total as f64,
+                items: page
+                    .items
+                    .into_iter()
+                    .map(|item| ArtistSummaryResult {
+                        id: item.id,
+                        name: item.name,
+                        track_count: item.track_count as f64,
+                        artwork_src: item.artwork_src,
+                    })
+                    .collect(),
+            })
+        })
+    }
+
+    #[napi]
+    pub fn list_albums(
+        &self,
+        search: Option<String>,
+        offset: Option<f64>,
+        limit: Option<f64>,
+    ) -> AsyncTask<Blocking<AlbumPageResult>> {
+        let db = self.db.clone();
+        let offset = offset.unwrap_or(0.0).max(0.0) as u64;
+        let limit = limit.unwrap_or(200.0).max(0.0) as u64;
+        Blocking::task(move || {
+            let page = with_db(&db, |db| db.list_albums(search.as_deref(), offset, limit))?;
+            Ok(AlbumPageResult {
+                total: page.total as f64,
+                items: page
+                    .items
+                    .into_iter()
+                    .map(|item| AlbumSummaryResult {
+                        id: item.id,
+                        title: item.title,
+                        artist: item.artist,
+                        year: item.year,
+                        track_count: item.track_count as f64,
+                        artwork_src: item.artwork_src,
+                    })
+                    .collect(),
+            })
+        })
+    }
+
+    #[napi]
+    pub fn library_summary(&self) -> AsyncTask<Blocking<LibrarySummaryResult>> {
+        let db = self.db.clone();
+        Blocking::task(move || {
+            let summary = with_db(&db, |db| db.library_summary())?;
+            Ok(LibrarySummaryResult {
+                track_count: summary.track_count as f64,
+                artist_count: summary.artist_count as f64,
+                album_count: summary.album_count as f64,
+                favorite_count: summary.favorite_count as f64,
+                total_duration: summary.total_duration,
+            })
+        })
     }
 
     #[napi]
@@ -960,4 +1196,170 @@ pub fn clear_waveform_cache(directory: String) -> AsyncTask<Blocking<()>> {
     Blocking::task(move || {
         playhead_core::cache::clear_waveforms(std::path::Path::new(&directory)).map_err(io_error)
     })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Embedded lyrics, full metadata inspector, and file watcher
+// ---------------------------------------------------------------------------------------------
+
+#[napi(object)]
+pub struct NativeSyncLyricsLine {
+    pub text: String,
+    pub timestamp: u32,
+}
+
+#[napi(object)]
+pub struct NativeSyncLyricsTag {
+    pub time_stamp_format: u32,
+    pub lines: Vec<NativeSyncLyricsLine>,
+}
+
+#[napi(object)]
+pub struct NativeEmbeddedLyrics {
+    pub text_lyrics: Vec<String>,
+    pub sync_lyrics: Vec<NativeSyncLyricsTag>,
+}
+
+#[napi]
+pub fn read_embedded_lyrics(path: String) -> AsyncTask<Blocking<NativeEmbeddedLyrics>> {
+    Blocking::task(move || {
+        let data = playhead_core::tags::read_embedded_lyrics(std::path::Path::new(&path)).map_err(
+            |error| match error {
+                playhead_core::tags::TagReadError::Io { code, message } => {
+                    Error::new(Status::GenericFailure, format!("{code}: {message}"))
+                }
+                playhead_core::tags::TagReadError::Format(message) => {
+                    Error::new(Status::GenericFailure, format!("EFORMAT: {message}"))
+                }
+            },
+        )?;
+        Ok(NativeEmbeddedLyrics {
+            text_lyrics: data.text_lyrics,
+            sync_lyrics: data
+                .sync_lyrics
+                .into_iter()
+                .map(|tag| NativeSyncLyricsTag {
+                    time_stamp_format: u32::from(tag.time_stamp_format),
+                    lines: tag
+                        .lines
+                        .into_iter()
+                        .map(|line| NativeSyncLyricsLine {
+                            text: line.text,
+                            timestamp: line.timestamp,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        })
+    })
+}
+
+#[napi(object)]
+pub struct NativeKeyValue {
+    pub id: String,
+    pub value: String,
+}
+
+#[napi(object)]
+pub struct NativeInspectedMetadata {
+    pub tags: TrackTagsResult,
+    pub format: Vec<NativeKeyValue>,
+    pub common: Vec<NativeKeyValue>,
+    pub native: Vec<NativeKeyValue>,
+}
+
+#[napi]
+pub fn inspect_track_metadata(path: String) -> AsyncTask<Blocking<NativeInspectedMetadata>> {
+    Blocking::task(move || {
+        let inspected =
+            playhead_core::tags::inspect_track_metadata(std::path::Path::new(&path)).map_err(
+                |error| match error {
+                    playhead_core::tags::TagReadError::Io { code, message } => {
+                        Error::new(Status::GenericFailure, format!("{code}: {message}"))
+                    }
+                    playhead_core::tags::TagReadError::Format(message) => {
+                        Error::new(Status::GenericFailure, format!("EFORMAT: {message}"))
+                    }
+                },
+            )?;
+        let tags = inspected.tags;
+        Ok(NativeInspectedMetadata {
+            tags: TrackTagsResult {
+                ok: true,
+                title: tags.title,
+                artist: tags.artist,
+                album: tags.album,
+                album_artist: tags.album_artist,
+                genre: tags.genre,
+                composer: tags.composer,
+                comment: tags.comment,
+                disc: tags.disc,
+                track_number: tags.track_number,
+                disk_number: tags.disk_number,
+                year: tags.year,
+                bpm: tags.bpm,
+                replay_gain_track_db: tags.replay_gain_track_db,
+                duration: tags.duration,
+                container: tags.container,
+                sample_rate: tags.sample_rate,
+                bit_rate: tags.bit_rate,
+                ..Default::default()
+            },
+            format: inspected
+                .format
+                .into_iter()
+                .map(|(id, value)| NativeKeyValue { id, value })
+                .collect(),
+            common: inspected
+                .common
+                .into_iter()
+                .map(|(id, value)| NativeKeyValue { id, value })
+                .collect(),
+            native: inspected
+                .native
+                .into_iter()
+                .map(|(id, value)| NativeKeyValue { id, value })
+                .collect(),
+        })
+    })
+}
+
+/// Non-recursive file watcher for live-reloading sidecar and embedded lyrics without chokidar.
+#[napi]
+pub struct FileWatcher {
+    inner: Option<playhead_core::watch::FileWatcher>,
+}
+
+#[napi]
+impl FileWatcher {
+    #[napi(constructor)]
+    pub fn new(
+        directories: Vec<String>,
+        exact_paths: Vec<String>,
+        sidecar_dir: Option<String>,
+        sidecar_name_lower: Option<String>,
+        quiet_period_ms: u32,
+        listener: FolderChangeListener,
+    ) -> Result<Self> {
+        let listener = Arc::new(listener);
+        let inner = playhead_core::watch::FileWatcher::start(
+            directories.into_iter().map(PathBuf::from).collect(),
+            exact_paths.into_iter().map(PathBuf::from).collect(),
+            sidecar_dir.map(PathBuf::from),
+            sidecar_name_lower,
+            std::time::Duration::from_millis(u64::from(quiet_period_ms)),
+            Arc::new(move |id| {
+                listener.call(id, ThreadsafeFunctionCallMode::NonBlocking);
+            }),
+        )
+        .map_err(|message| Error::new(Status::GenericFailure, message))?;
+        Ok(Self { inner: Some(inner) })
+    }
+
+    #[napi]
+    pub fn close(&mut self) {
+        if let Some(mut inner) = self.inner.take() {
+            inner.close();
+        }
+    }
 }

@@ -85,6 +85,14 @@ const api: PlayheadApi = {
   getLibraryState: () => ipcRenderer.invoke("library:get-state"),
   saveLibraryState: (state: LibraryState) => ipcRenderer.invoke("library:save-state", state),
   saveLibraryPatch: (patch) => ipcRenderer.invoke("library:save-patch", patch),
+  queryLibraryTracks: (query) => ipcRenderer.invoke("library:query-tracks", query),
+  queryLibraryTrackIds: (query) => ipcRenderer.invoke("library:query-track-ids", query),
+  getLibraryTracksByIds: (ids) => ipcRenderer.invoke("library:get-tracks-by-ids", ids),
+  listLibraryArtists: (search, offset, limit) =>
+    ipcRenderer.invoke("library:list-artists", search, offset, limit),
+  listLibraryAlbums: (search, offset, limit) =>
+    ipcRenderer.invoke("library:list-albums", search, offset, limit),
+  getLibrarySummary: () => ipcRenderer.invoke("library:get-summary"),
   analyzeAudioFile: (path, request, jobId) =>
     ipcRenderer.invoke("library:analyze-audio", path, request, jobId),
   cancelAudioAnalysis: (jobId) => ipcRenderer.invoke("library:cancel-audio-analysis", jobId),
@@ -222,6 +230,23 @@ const api: PlayheadApi = {
       durationSeconds,
       transcodings,
       trackAuthorization,
+    ),
+  analyzeSoundCloudAudio: (
+    trackId,
+    durationSeconds,
+    transcodings,
+    trackAuthorization,
+    request,
+    jobId,
+  ) =>
+    ipcRenderer.invoke(
+      "soundcloud:analyze-audio",
+      trackId,
+      durationSeconds,
+      transcodings,
+      trackAuthorization,
+      request,
+      jobId,
     ),
   getSoundCloudImageUrl: (url: string) => ipcRenderer.invoke("soundcloud:get-image-url", url),
   getSoundCloudWaveformPeaks: (trackId: number, url?: string) =>

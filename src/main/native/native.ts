@@ -2,9 +2,14 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+  NativeAlbumPage,
   NativeAnalysisRequest,
+  NativeArtistPage,
   NativeDspSettings,
+  NativeLibrarySummary,
   NativePlaybackStatus,
+  NativeTrackPage,
+  NativeTrackQuery,
 } from "../../shared/native";
 
 export type NativeKeyedJson = { key: string; json: string };
@@ -23,6 +28,12 @@ export type NativeLibraryDatabase = {
   applyPatch(patch: NativeLibraryPatch): Promise<void>;
   applyPatchSync(patch: NativeLibraryPatch): void;
   backupTo(path: string): void;
+  queryTracks?(query: NativeTrackQuery): Promise<NativeTrackPage<string>>;
+  queryTrackIds?(query: NativeTrackQuery): Promise<string[]>;
+  getTracksByIds?(ids: string[]): Promise<string[]>;
+  listArtists?(search?: string | null, offset?: number, limit?: number): Promise<NativeArtistPage>;
+  listAlbums?(search?: string | null, offset?: number, limit?: number): Promise<NativeAlbumPage>;
+  librarySummary?(): Promise<NativeLibrarySummary>;
   close(): void;
 };
 
@@ -84,6 +95,22 @@ export type NativeTrackTags = {
 };
 
 export type NativeLibraryWatcher = { close(): void };
+export type NativeFileWatcher = { close(): void };
+
+export type NativeSyncLyricsLine = { text: string; timestamp: number };
+export type NativeSyncLyricsTag = { timeStampFormat: number; lines: NativeSyncLyricsLine[] };
+export type NativeEmbeddedLyrics = {
+  textLyrics: string[];
+  syncLyrics: NativeSyncLyricsTag[];
+};
+
+export type NativeKeyValue = { id: string; value: string };
+export type NativeInspectedMetadata = {
+  tags: NativeTrackTags;
+  format: NativeKeyValue[];
+  common: NativeKeyValue[];
+  native: NativeKeyValue[];
+};
 
 /** Fields to change. Missing ones are left alone; an empty text or list, or zero, removes one. */
 export type NativeTagChanges = {
@@ -111,6 +138,12 @@ export type NativeModule = {
     options?: NativeAnalysisRequest,
     jobId?: number,
   ): Promise<NativeAnalysisOutput>;
+  analyzeBytes(
+    bytes: Buffer,
+    extension?: string | null,
+    options?: NativeAnalysisRequest,
+    jobId?: number,
+  ): Promise<NativeAnalysisOutput>;
   cancelAnalysis(jobId: number): void;
   NativePlayer: new () => NativePlayer;
   LibraryDatabase: new (path: string) => NativeLibraryDatabase;
@@ -129,6 +162,16 @@ export type NativeModule = {
     quietPeriodMs: number,
     listener: (folderId: string) => void,
   ) => NativeLibraryWatcher;
+  FileWatcher?: new (
+    directories: string[],
+    exactPaths: string[],
+    sidecarDir: string | null | undefined,
+    sidecarNameLower: string | null | undefined,
+    quietPeriodMs: number,
+    listener: (tag: string) => void,
+  ) => NativeFileWatcher;
+  readEmbeddedLyrics?: (path: string) => Promise<NativeEmbeddedLyrics>;
+  inspectTrackMetadata?: (path: string) => Promise<NativeInspectedMetadata>;
   writeTrackTags(path: string, changes: NativeTagChanges): Promise<void>;
   writeArtwork(directory: string, key: string, bytes: Buffer): Promise<string>;
   readBpmCache(

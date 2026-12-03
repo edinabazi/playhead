@@ -60,7 +60,19 @@ pub fn expected_peak_count(duration: f64) -> usize {
 }
 
 pub fn analyze_file(path: &Path, options: AnalysisOptions, cancel: &AtomicBool) -> Result<AnalysisResult> {
-    let mut file = AudioFile::open(path)?;
+    analyze_audio(AudioFile::open(path)?, options, cancel)
+}
+
+pub fn analyze_bytes(
+    bytes: Vec<u8>,
+    extension: Option<&str>,
+    options: AnalysisOptions,
+    cancel: &AtomicBool,
+) -> Result<AnalysisResult> {
+    analyze_audio(AudioFile::open_bytes(bytes, extension)?, options, cancel)
+}
+
+fn analyze_audio(mut file: AudioFile, options: AnalysisOptions, cancel: &AtomicBool) -> Result<AnalysisResult> {
     let channels = file.channels.max(1);
     let source_rate = file.sample_rate;
     let expected_frames = file
@@ -205,10 +217,12 @@ impl PeakAnalyzer {
             let first_bin = start / FINE_BIN_FRAMES;
             let last_bin = end.saturating_sub(1) / FINE_BIN_FRAMES;
             let mut strongest = 0.0f32;
-            for bin in first_bin..=last_bin.min(self.fine.len().saturating_sub(1)) {
-                let value = self.fine[bin];
-                if value.abs() > strongest.abs() {
-                    strongest = value;
+            let last = last_bin.min(self.fine.len().saturating_sub(1));
+            if first_bin <= last {
+                for &value in &self.fine[first_bin..=last] {
+                    if value.abs() > strongest.abs() {
+                        strongest = value;
+                    }
                 }
             }
             largest = largest.max(strongest.abs());
@@ -672,5 +686,46 @@ mod tests {
         let peaks = analyzer.finish(16_000, 1.0);
         assert_eq!(peaks.len(), 20);
         assert!(peaks.iter().any(|peak| (*peak + 1.0).abs() < 1e-6));
+    }
+
+    #[test]
+    fn analyze_bytes_decodes_in_memory_wav() {
+        let sample_rate = 16_000u32;
+        let frames = sample_rate as usize;
+        let data_len = (frames * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_len as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        for i in 0..frames {
+            let sample = (2.0 * std::f64::consts::PI * 440.0 * i as f64 / sample_rate as f64).sin();
+            wav.extend_from_slice(&((sample * 16_000.0) as i16).to_le_bytes());
+        }
+        let cancel = AtomicBool::new(false);
+        let result = analyze_bytes(
+            wav,
+            None,
+            AnalysisOptions {
+                peaks: true,
+                bpm: false,
+                key: false,
+                loudness: true,
+                fallback_duration: 1.0,
+            },
+            &cancel,
+        )
+        .unwrap();
+        assert!((result.duration - 1.0).abs() < 0.05);
+        assert_eq!(result.peaks.as_ref().unwrap().len(), 20);
+        assert!(result.loudness_db.is_some());
     }
 }

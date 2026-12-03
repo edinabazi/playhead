@@ -66,3 +66,64 @@ export type NativePlaybackApi = {
   onEvent: (callback: (event: NativePlaybackEvent) => void) => () => void;
   onStatus: (callback: (status: NativePlaybackStatus) => void) => () => void;
 };
+
+export type NativeTrackQuery = {
+  sourceType:
+    | "library-tracks"
+    | "library-artist"
+    | "library-album"
+    | "loved"
+    | "tag"
+    | "folder"
+    | "playlist"
+    | "smart-playlist";
+  sourceId?: string;
+  subfolderPath?: string;
+  includeSubfolders?: boolean;
+  search?: string;
+  sortColumn?: string;
+  sortDirection?: "asc" | "desc";
+  offset?: number;
+  limit?: number;
+  nowMs?: number;
+};
+
+export type NativeTrackPage<T = unknown> = {
+  total: number;
+  totalDuration: number;
+  tracks: T[];
+};
+
+export type NativeArtistSummary = {
+  id: string;
+  name: string;
+  trackCount: number;
+  artworkSrc?: string | null;
+};
+
+export type NativeArtistPage = {
+  total: number;
+  items: NativeArtistSummary[];
+};
+
+export type NativeAlbumSummary = {
+  id: string;
+  title: string;
+  artist: string;
+  year?: number | null;
+  trackCount: number;
+  artworkSrc?: string | null;
+};
+
+export type NativeAlbumPage = {
+  total: number;
+  items: NativeAlbumSummary[];
+};
+
+export type NativeLibrarySummary = {
+  trackCount: number;
+  artistCount: number;
+  albumCount: number;
+  favoriteCount: number;
+  totalDuration: number;
+};

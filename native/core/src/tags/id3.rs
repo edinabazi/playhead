@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::io::{Read, Seek, SeekFrom};
 
-use super::collector::{Collector, TagType, Value};
+use super::collector::{Collector, SyncLyricsLine, SyncLyricsTag, TagType, Value};
 use super::text::{
     decode_latin1, decode_string, decode_utf8, find_zero, genre_name, js_parse_int, js_trim, tail,
     trim_null_padding, Encoding,
@@ -256,6 +256,74 @@ fn read_frame(
                 add(id, text);
             } else {
                 add(&format!("{id}:{description}"), text);
+            }
+        }
+        "ULT" | "USLT" => {
+            // Encoding (1), language (3), null-terminated description, then lyrics text.
+            let Some(rest) = data.get(4..) else {
+                return;
+            };
+            let (_description, rest) = read_identifier_and_data(rest, encoding);
+            let Some(text) = decode_string(rest, encoding) else {
+                return;
+            };
+            let text = trim_null_padding(&text);
+            if !text.is_empty() {
+                add(id, text.to_string());
+            }
+        }
+        "SLT" | "SYLT" => {
+            // Encoding (1), language (3), timestamp format (1), content type (1),
+            // null-terminated description, then repeating (null-terminated text, u32 BE timestamp).
+            let Some(rest) = data.get(6..) else {
+                return;
+            };
+            let time_stamp_format = data[4];
+            let (_description, mut cursor) = read_identifier_and_data(rest, encoding);
+            let mut lines = Vec::new();
+            while !cursor.is_empty() {
+                let zero = find_zero(cursor, encoding);
+                let text = decode_string(&cursor[..zero.min(cursor.len())], encoding)
+                    .unwrap_or_default();
+                let after_null = zero + encoding.null_length();
+                if after_null + 4 > cursor.len() {
+                    break;
+                }
+                let ts_bytes = &cursor[after_null..after_null + 4];
+                let timestamp =
+                    u32::from_be_bytes([ts_bytes[0], ts_bytes[1], ts_bytes[2], ts_bytes[3]]);
+                lines.push(SyncLyricsLine { text, timestamp });
+                cursor = &cursor[after_null + 4..];
+            }
+            if !lines.is_empty() {
+                collector.add(
+                    tag_type,
+                    id,
+                    Value::SyncLyrics(SyncLyricsTag {
+                        time_stamp_format,
+                        lines,
+                    }),
+                );
+            }
+        }
+        "WXXX" => {
+            let (description, rest) = read_identifier_and_data(&data[1..], encoding);
+            let url = decode_latin1(rest);
+            let url = trim_null_padding(&url);
+            if !url.is_empty() {
+                let key = if description.is_empty() {
+                    "WXXX".to_string()
+                } else {
+                    format!("WXXX:{description}")
+                };
+                add(&key, url.to_string());
+            }
+        }
+        _ if id.starts_with('W') => {
+            let url = decode_latin1(data);
+            let url = trim_null_padding(&url);
+            if !url.is_empty() {
+                add(id, url.to_string());
             }
         }
         "PIC" | "APIC" if include_picture => {

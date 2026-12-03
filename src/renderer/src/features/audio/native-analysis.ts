@@ -8,9 +8,9 @@ function isRemoteTrack(track: LibraryTrack): boolean {
 }
 
 /**
- * Analyses a local track in the native core (one decode for any mix of peaks, BPM, key and
- * loudness). Resolves to null when the core is unavailable or cannot read the file, in which
- * case callers use the Web Audio path.
+ * Analyses a local or SoundCloud track in the native core (one decode for any mix of peaks, BPM,
+ * key and loudness). Resolves to null when the core is unavailable or cannot read the audio, in
+ * which case callers use the Web Audio path.
  */
 export async function analyzeTrackNatively(
   track: LibraryTrack,
@@ -18,14 +18,30 @@ export async function analyzeTrackNatively(
   signal?: AbortSignal,
 ): Promise<NativeAnalysisResult | null> {
   const api = window.playhead;
-  if (isRemoteTrack(track) || !api?.analyzeAudioFile) return null;
+  if (!api) return null;
+  const remote = isRemoteTrack(track);
+  if (remote) {
+    if (!track.soundcloud || !api.analyzeSoundCloudAudio || !track.duration || track.duration > 480)
+      return null;
+  } else if (!api.analyzeAudioFile) {
+    return null;
+  }
   signal?.throwIfAborted();
   const jobId = nextJobId++;
   const cancel = () => void api.cancelAudioAnalysis(jobId).catch(() => undefined);
   signal?.addEventListener("abort", cancel, { once: true });
   try {
     const fallbackDuration = track.duration > 0 ? track.duration : undefined;
-    const result = await api.analyzeAudioFile(track.path, { ...request, fallbackDuration }, jobId);
+    const result = remote
+      ? await api.analyzeSoundCloudAudio(
+          track.soundcloud!.id,
+          track.duration,
+          track.soundcloud!.transcodings,
+          track.soundcloud!.trackAuthorization,
+          { ...request, fallbackDuration },
+          jobId,
+        )
+      : await api.analyzeAudioFile(track.path, { ...request, fallbackDuration }, jobId);
     signal?.throwIfAborted();
     return result;
   } catch (error) {

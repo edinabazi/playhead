@@ -3,6 +3,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import chokidar, { type FSWatcher } from "chokidar";
 import { electron } from "../electron";
 import { readLibraryState } from "../library/store";
+import { loadNativeModule, type NativeFileWatcher } from "../native/native";
 import { loadTrackLyrics, readLyricsFile, sidecarName } from "./lyrics";
 import type { TrackLyrics } from "../../shared/lyrics";
 
@@ -65,7 +66,7 @@ export function registerLyricsIpc() {
   });
   const watches = new Map<
     number,
-    { version: number; watcher?: FSWatcher; timer?: NodeJS.Timeout }
+    { version: number; watcher?: FSWatcher; nativeWatcher?: NativeFileWatcher; timer?: NodeJS.Timeout }
   >();
   ipcMain.handle("lyrics:watch", async (event, id: string | null) => {
     const sender = event.sender;
@@ -76,12 +77,16 @@ export function registerLyricsIpc() {
       sender.once("destroyed", () => {
         state!.version++;
         clearTimeout(state!.timer);
+        state!.nativeWatcher?.close();
         void state!.watcher?.close();
         watches.delete(sender.id);
       });
     }
     const version = ++state.version;
     clearTimeout(state.timer);
+    const previousNative = state.nativeWatcher;
+    state.nativeWatcher = undefined;
+    previousNative?.close();
     const previous = state.watcher;
     state.watcher = undefined;
     await previous?.close();
@@ -93,6 +98,27 @@ export function registerLyricsIpc() {
     const directory = dirname(audioPath);
     const expected = sidecarName(audioPath).toLowerCase();
     const paths = [...new Set([directory, ...(selectedFile ? [dirname(selectedFile)] : [])])];
+    const native = loadNativeModule();
+    if (native?.FileWatcher) {
+      try {
+        const exactPaths = [audioPath, ...(selectedFile ? [resolve(selectedFile)] : [])];
+        state.nativeWatcher = new native.FileWatcher(
+          paths,
+          exactPaths,
+          directory,
+          expected,
+          250,
+          () => {
+            if (version === state!.version && !sender.isDestroyed()) {
+              sender.send("lyrics:changed", id);
+            }
+          },
+        );
+        return;
+      } catch {
+        // Fall back to chokidar if a watched directory does not exist yet or cannot be watched.
+      }
+    }
     const relevant = (path: string) =>
       resolve(path) === audioPath ||
       (selectedFile && resolve(path) === resolve(selectedFile)) ||

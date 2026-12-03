@@ -7,6 +7,7 @@ import {
   type Lyrics,
   type TrackLyrics,
 } from "../../shared/lyrics";
+import { loadNativeModule, type NativeEmbeddedLyrics } from "../native/native";
 
 export function sidecarName(audioPath: string): string {
   return `${basename(audioPath, extname(audioPath))}.lrc`;
@@ -72,6 +73,31 @@ export function embeddedLyrics(metadata: IAudioMetadata): Lyrics | null {
   return candidates.find((item) => item.synced) ?? candidates[0] ?? null;
 }
 
+export function embeddedLyricsFromNative(data: NativeEmbeddedLyrics): Lyrics | null {
+  const candidates: Lyrics[] = [];
+  for (const text of data.textLyrics) {
+    const parsed = parseLyrics(text);
+    if (parsed) candidates.push(parsed);
+  }
+  const rawSynced = candidates.find((item) => item.synced);
+  if (rawSynced) return rawSynced;
+  for (const tag of data.syncLyrics) {
+    if (tag.timeStampFormat === 2 && tag.lines.length) {
+      const parsed = normalizeTimedLyrics(
+        tag.lines.map((line) => ({
+          time: line.timestamp / 1000,
+          text: line.text.trim(),
+        })),
+      );
+      if (parsed.lines.some((line) => line.text)) candidates.push(parsed);
+    } else {
+      const parsed = parseLyrics(tag.lines.map((line) => line.text).join("\n"));
+      if (parsed) candidates.push(parsed);
+    }
+  }
+  return candidates.find((item) => item.synced) ?? candidates[0] ?? null;
+}
+
 export async function loadTrackLyrics(
   audioPath: string,
   selectedFile?: string,
@@ -107,6 +133,16 @@ export async function loadTrackLyrics(
               ? error.message
               : "Couldn't read this lyrics file. Check its permissions or choose another file.",
       };
+    }
+  }
+  const native = loadNativeModule();
+  if (native?.readEmbeddedLyrics) {
+    try {
+      const data = await native.readEmbeddedLyrics(audioPath);
+      const lyrics = embeddedLyricsFromNative(data);
+      return { lyrics, source: lyrics ? "embedded" : null, custom: false };
+    } catch {
+      // Fall back to music-metadata when the native reader rejects or cannot open the file.
     }
   }
   const metadata = await parseFile(audioPath, { skipCovers: true, duration: false });

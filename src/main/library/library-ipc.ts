@@ -18,7 +18,11 @@ import type {
   LibraryStatePatch,
   SelectedSource,
 } from "../../shared/library";
-import type { NativeAnalysisRequest, NativeAnalysisResult } from "../../shared/native";
+import type {
+  NativeAnalysisRequest,
+  NativeAnalysisResult,
+  NativeTrackQuery,
+} from "../../shared/native";
 import { loadNativeModule, nativeErrorCode } from "../native/native";
 import { electron } from "../electron";
 import { decodeArtworkPath } from "../artwork";
@@ -26,7 +30,13 @@ import { readTrackMetadata, saveTrackMetadata } from "../metadata/metadata";
 import { watchLibraryFolders } from "./folder-watcher";
 import { registerScanIpc } from "./scan-ipc";
 import {
+  getLibrarySummary,
+  getLibraryTracksByIds,
+  listLibraryAlbums,
+  listLibraryArtists,
   normalizeLibraryState,
+  queryLibraryTrackIds,
+  queryLibraryTracks,
   readLibraryState,
   writeLibrarySelectedSource,
   writeLibraryPatch,
@@ -78,6 +88,32 @@ async function analyzeAudioNatively(
   if (!native) return null;
   try {
     return await withAnalysisSlot(() => native.analyzeFile(filePath, request, jobId));
+  } catch (error) {
+    const code = nativeErrorCode(error);
+    if (code === "EUNSUPPORTED" || code === "EDECODE") return null;
+    if (code === "ECANCELLED")
+      throw Object.assign(new Error("Analysis aborted"), { name: "AbortError" });
+    throw error;
+  }
+}
+
+/**
+ * Decodes an in-memory audio buffer (e.g. SoundCloud audio) once in Rust. Resolves to null when
+ * the native core is unavailable or cannot decode the format.
+ */
+export async function analyzeAudioBytesNatively(
+  bytes: ArrayBuffer | Uint8Array,
+  extension: string | null | undefined,
+  request: NativeAnalysisRequest,
+  jobId?: number,
+): Promise<NativeAnalysisResult | null> {
+  const native = loadNativeModule();
+  if (!native?.analyzeBytes) return null;
+  const buffer = bytes instanceof Uint8Array ? Buffer.from(bytes) : Buffer.from(bytes);
+  try {
+    return await withAnalysisSlot(() =>
+      native.analyzeBytes(buffer, extension ?? null, request, jobId),
+    );
   } catch (error) {
     const code = nativeErrorCode(error);
     if (code === "EUNSUPPORTED" || code === "EDECODE") return null;
@@ -192,6 +228,27 @@ export function registerLibraryIpc(): void {
   ipcMain.handle("library:save-patch", async (_event, patch: LibraryStatePatch) => {
     await writeLibraryPatch(patch);
   });
+
+  ipcMain.handle("library:query-tracks", (_event, query: NativeTrackQuery) =>
+    queryLibraryTracks(query),
+  );
+  ipcMain.handle("library:query-track-ids", (_event, query: NativeTrackQuery) =>
+    queryLibraryTrackIds(query),
+  );
+  ipcMain.handle("library:get-tracks-by-ids", (_event, ids: string[]) =>
+    getLibraryTracksByIds(ids),
+  );
+  ipcMain.handle(
+    "library:list-artists",
+    (_event, search?: string, offset?: number, limit?: number) =>
+      listLibraryArtists(search, offset, limit),
+  );
+  ipcMain.handle(
+    "library:list-albums",
+    (_event, search?: string, offset?: number, limit?: number) =>
+      listLibraryAlbums(search, offset, limit),
+  );
+  ipcMain.handle("library:get-summary", () => getLibrarySummary());
 
   ipcMain.handle(
     "library:analyze-audio",

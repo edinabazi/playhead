@@ -24,6 +24,21 @@ pub enum TagType {
 }
 
 impl TagType {
+    /// Human-readable tag format label, matching music-metadata's names.
+    pub fn name(self) -> &'static str {
+        match self {
+            TagType::Ape => "APEv2",
+            TagType::Vorbis => "vorbis",
+            TagType::Id3v24 => "ID3v2.4",
+            TagType::Id3v23 => "ID3v2.3",
+            TagType::Id3v22 => "ID3v2.2",
+            TagType::Exif => "exif",
+            TagType::ITunes => "iTunes",
+            TagType::Aiff => "AIFF",
+            TagType::Id3v1 => "ID3v1",
+        }
+    }
+
     /// Lower wins. The numbers are music-metadata's `TagPriority` positions.
     fn priority(self) -> u32 {
         match self {
@@ -55,10 +70,24 @@ const ARTIFICIAL: u32 = 500;
 const UNSET: u32 = 1000;
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct SyncLyricsLine {
+    pub text: String,
+    pub timestamp: u32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SyncLyricsTag {
+    /// 1 = MPEG frames, 2 = milliseconds (ID3v2 SYLT).
+    pub time_stamp_format: u8,
+    pub lines: Vec<SyncLyricsLine>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Text(String),
     Number(f64),
     Picture { format: String, data: Vec<u8> },
+    SyncLyrics(SyncLyricsTag),
 }
 
 impl Value {
@@ -67,7 +96,7 @@ impl Value {
         match self {
             Value::Text(text) => Some(text.clone()),
             Value::Number(number) => Some(js_number_to_string(*number)),
-            Value::Picture { .. } => None,
+            Value::Picture { .. } | Value::SyncLyrics(_) => None,
         }
     }
 }
@@ -244,6 +273,7 @@ fn field_for(tag_type: TagType, id: &str) -> Option<Field> {
 pub struct Collected {
     pub title: Option<String>,
     pub artist: Option<String>,
+    pub artists: Option<Vec<String>>,
     pub album: Option<String>,
     pub album_artist: Option<String>,
     /// All genres, joined with ", ".
@@ -258,10 +288,16 @@ pub struct Collected {
     pub bpm: Option<f64>,
     pub replay_gain_track_db: Option<f64>,
     pub picture: Option<Vec<u8>>,
+    pub tag_types: Vec<TagType>,
+    pub raw_lyrics: Vec<String>,
+    pub sync_lyrics: Vec<SyncLyricsTag>,
+    pub native_tags: Vec<(String, String)>,
 }
 
 #[derive(Default)]
 pub struct Collector {
+    collect_lyrics: bool,
+    collect_raw: bool,
     origin: HashMap<Field, u32>,
     type_order: Vec<TagType>,
     disc_by_type: HashMap<TagType, String>,
@@ -280,11 +316,22 @@ pub struct Collector {
     year: Option<f64>,
     bpm: Option<f64>,
     replay_gain_db: Option<f64>,
+    raw_lyrics: Vec<String>,
+    sync_lyrics: Vec<SyncLyricsTag>,
+    native_tags: Vec<(String, String)>,
 }
 
 impl Collector {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_extras(collect_lyrics: bool, collect_raw: bool) -> Self {
+        Self {
+            collect_lyrics,
+            collect_raw,
+            ..Self::default()
+        }
     }
 
     /// Notes that the file has tags of this format, which fixes where its Disc tag ranks.
@@ -297,6 +344,40 @@ impl Collector {
     /// One native tag, in the order the file stores it.
     pub fn add(&mut self, tag_type: TagType, id: &str, value: Value) {
         self.register(tag_type);
+        if self.collect_lyrics {
+            match &value {
+                Value::Text(text) if is_lyrics_tag_id(id) => {
+                    self.raw_lyrics.push(text.clone());
+                }
+                Value::SyncLyrics(sync) => {
+                    self.sync_lyrics.push(sync.clone());
+                }
+                _ => {}
+            }
+        }
+        if self.collect_raw && !is_artwork_key(id) {
+            match &value {
+                Value::Text(text) if !text.is_empty() => {
+                    self.native_tags.push((id.to_string(), text.clone()));
+                }
+                Value::Number(number) if number.is_finite() => {
+                    self.native_tags
+                        .push((id.to_string(), js_number_to_string(*number)));
+                }
+                Value::SyncLyrics(sync) => {
+                    let joined: Vec<&str> = sync
+                        .lines
+                        .iter()
+                        .map(|line| line.text.trim())
+                        .filter(|text| !text.is_empty())
+                        .collect();
+                    if !joined.is_empty() {
+                        self.native_tags.push((id.to_string(), joined.join("\n")));
+                    }
+                }
+                _ => {}
+            }
+        }
         if !self.disc_by_type.contains_key(&tag_type)
             && DISC_TAG_IDS.contains(&id.to_uppercase().as_str())
         {
@@ -510,6 +591,7 @@ impl Collector {
         Collected {
             title: self.title,
             artist: self.artist,
+            artists: self.artists,
             album: self.album,
             album_artist: self.album_artist,
             genre: self.genre.map(|genres| genres.join(", ")),
@@ -531,8 +613,32 @@ impl Collector {
             bpm: self.bpm.filter(|bpm| bpm.is_finite()),
             replay_gain_track_db: self.replay_gain_db.filter(|db| db.is_finite()),
             picture: self.picture,
+            tag_types: self.type_order,
+            raw_lyrics: self.raw_lyrics,
+            sync_lyrics: self.sync_lyrics,
+            native_tags: self.native_tags,
         }
     }
+}
+
+fn is_lyrics_tag_id(id: &str) -> bool {
+    id.eq_ignore_ascii_case("USLT")
+        || id.eq_ignore_ascii_case("ULT")
+        || id.eq_ignore_ascii_case("LYRICS")
+        || id.eq_ignore_ascii_case("UNSYNCEDLYRICS")
+        || id.eq_ignore_ascii_case("©lyr")
+        || id == "©LYR"
+}
+
+fn is_artwork_key(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    lower == "picture"
+        || lower.contains("picture")
+        || lower.contains("artwork")
+        || lower.contains("cover")
+        || lower == "apic"
+        || lower == "pic"
+        || lower == "covr"
 }
 
 fn join_artists(artists: &[String]) -> String {
