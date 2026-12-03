@@ -15,6 +15,8 @@ on:
       - package-lock.json
       - src/**
       - resources/**
+      - native/**
+      - scripts/build-native.mjs
       - electron.vite.config.ts
       - tsconfig.json
       - vitest.config.ts
@@ -70,8 +72,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Install ALSA headers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - run: npm ci
       - run: npm run lint
+      - run: npm run native:test
+      - run: npm run native:build
       - run: npm test
       - run: npm run typecheck
 
@@ -102,6 +112,14 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: ${{ matrix.artifact }}
+      - name: Install ALSA headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - run: npm ci
       - name: Import macOS signing certificate
         if: runner.os == 'macOS'

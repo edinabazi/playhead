@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["core", "node"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+publish = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+opt-level = 3
+strip = "symbols"
+panic = "unwind"
+
+[profile.dev.package."*"]
+opt-level = 2

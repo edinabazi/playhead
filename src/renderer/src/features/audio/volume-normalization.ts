@@ -6,6 +6,7 @@ import {
   volumeNormalizationTargetLoudnessDb,
 } from "./audio-analysis";
 import { analyzeLoudnessOffThread } from "./loudness-worker-client";
+import { analyzeTrackNatively } from "./native-analysis";
 
 const normalizationCacheStorageKey = "playhead:volume-normalization-cache:v2";
 const normalizationCacheLimit = 2_000;
@@ -177,10 +178,15 @@ export async function analyzeTrackNormalizationGain(
     }
 
     try {
-      const buffer = await decodeTrackForNormalization(track);
-      if (!buffer || signal?.aborted) return 1;
-
-      const loudnessDb = await analyzeLoudnessOffThread(buffer, signal);
+      const native = await analyzeTrackNatively(track, { loudness: true }, signal);
+      let loudnessDb: number | null;
+      if (native) {
+        loudnessDb = native.loudnessDb ?? null;
+      } else {
+        const buffer = await decodeTrackForNormalization(track);
+        if (!buffer || signal?.aborted) return 1;
+        loudnessDb = await analyzeLoudnessOffThread(buffer, signal);
+      }
       if (loudnessDb === null || signal?.aborted) return 1;
 
       const gain = getLoudnessNormalizationGain(loudnessDb);

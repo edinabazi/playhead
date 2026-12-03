@@ -241,7 +241,7 @@ export function SettingsDialog({
     {
       action: "Add marker",
       keys: ["M"],
-      detail: "Drops a marker at the playhead. Double-click a marker to rename it.",
+      detail: "Drops a marker at the playhead. Click a marker's name to rename it.",
     },
     {
       action: "Loop a section",

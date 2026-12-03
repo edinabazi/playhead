@@ -105,6 +105,10 @@ import {
   waveformAnalysisPeakRate,
 } from "@/features/audio/audio-analysis";
 import { PlaybackAudioEngine, type ChannelLevels } from "@/features/audio/audio-engine";
+import { HybridAudioEngine, type AudioEngine } from "@/features/audio/hybrid-audio-engine";
+import { analyzeTrackNatively, nativePeaksToWaveform } from "@/features/audio/native-analysis";
+import { createLibrarySaver } from "@/features/library/library-persistence";
+import { HybridMediaElement } from "@/features/player/native-media-element";
 import { getActiveEqualizerGains, normalizeEqualizerSettings } from "@/features/audio/equalizer";
 import { detectKeyFromBuffer, formatMusicalKey } from "@/features/audio/key-detection";
 import { LevelsPanel } from "@/features/levels/LevelsPanel";
@@ -140,6 +144,20 @@ import { TrackRowMenu } from "@/features/tracks/TrackRowMenu";
 
 const waveformCachePeakRate = waveformAnalysisPeakRate;
 const waveformCacheMaxPeaks = waveformAnalysisMaxPeaks;
+// Saves send only what changed since the last save, so large libraries save quickly.
+const librarySaver = createLibrarySaver(() => window.playhead);
+
+/** Mirrors analyzeBpmFromBuffer: a track without a detectable tempo is an analysis failure. */
+function nativeBpm(bpm: number | null | undefined, tempo: number | null | undefined) {
+  if (!bpm || bpm <= 0) throw new Error("BPM could not be detected.");
+  return { bpm, tempo: tempo && tempo > 0 ? tempo : bpm };
+}
+
+/** The <audio> element to drive directly (HLS needs a real element). */
+function getWebMediaElement(wavesurfer: WaveSurfer): HTMLMediaElement {
+  const media: unknown = wavesurfer.getMediaElement();
+  return media instanceof HybridMediaElement ? media.useWebElement() : (media as HTMLMediaElement);
+}
 const sidebarWidth = 260;
 const playlistExportFormatLabels: Record<PlaylistExportFormat, string> = {
   m3u: "M3U",
@@ -416,7 +434,7 @@ export function App() {
   const rememberTrackPositionRef = useRef<(trackId: string, time: number) => void>(() => {});
   const clearTrackPositionRef = useRef<(trackId: string) => void>(() => {});
   const volumeRef = useRef(1);
-  const audioEngineRef = useRef<PlaybackAudioEngine | null>(null);
+  const audioEngineRef = useRef<AudioEngine | null>(null);
   const [isAudioGraphActive, setIsAudioGraphActive] = useState(false);
   const volumeControllerRef = useRef<PlaybackVolumeController | null>(null);
   if (!volumeControllerRef.current) {
@@ -532,7 +550,6 @@ export function App() {
   const [soundcloudCollections, setSoundCloudCollections] = useState<SoundCloudCollection[]>([]);
   const [sleepTimer, setSleepTimer] = useState<SleepTimer>(null);
   const [playbackLoop, setPlaybackLoop] = useState<PlaybackLoop | null>(null);
-  const [markerPendingRename, setMarkerPendingRename] = useState<TrackMarker | null>(null);
   const [isDuplicatesOpen, setIsDuplicatesOpen] = useState(false);
   const [smartPlaylistEditor, setSmartPlaylistEditor] = useState<{
     playlist: SmartPlaylist | null;
@@ -723,7 +740,7 @@ export function App() {
   const persistLibrary = useCallback(async (nextState: LibraryState) => {
     libraryRef.current = nextState;
     setLibrary(nextState);
-    await window.playhead.saveLibraryState(nextState);
+    await librarySaver.save(nextState);
     await window.playhead.watchLibraryFolders(
       nextState.settings.library.watchFolders ? nextState.folders : [],
       nextState.settings.library.enabledAudioExtensions,
@@ -808,8 +825,12 @@ export function App() {
               return;
             }
 
-            const buffer = await decodeAudioTrack(track, window.playhead.readAudioFile);
-            const { bpm, tempo } = await analyzeBpmFromBuffer(buffer);
+            const native = await analyzeTrackNatively(track, { bpm: true });
+            const { bpm, tempo } = native
+              ? nativeBpm(native.bpm, native.tempo)
+              : await analyzeBpmFromBuffer(
+                  await decodeAudioTrack(track, window.playhead.readAudioFile),
+                );
             const analyzedAt = new Date().toISOString();
             await window.playhead.saveBpmCache({
               ...request,
@@ -1038,6 +1059,29 @@ export function App() {
       if (cachedBpm) saveAnalyzedBpm(track.id, Math.round(cachedBpm.bpm));
       if (!needsWaveform && !needsBpm) return;
 
+      const native = await analyzeTrackNatively(track, { peaks: needsWaveform, bpm: needsBpm });
+      if (native) {
+        const loadedDuration = native.duration || track.duration || 0;
+        if (needsWaveform && native.peaks) {
+          await window.playhead.saveWaveformCache({
+            ...waveformRequest,
+            duration: loadedDuration,
+            peaks: nativePeaksToWaveform(native.peaks),
+          });
+        }
+        if (needsBpm) {
+          const { bpm, tempo } = nativeBpm(native.bpm, native.tempo);
+          await window.playhead.saveBpmCache({
+            ...bpmRequest,
+            bpm,
+            tempo,
+            analyzedAt: new Date().toISOString(),
+          });
+          saveAnalyzedBpm(track.id, bpm);
+        }
+        return;
+      }
+
       const buffer = await decodeAudioTrack(track, window.playhead.readAudioFile);
       const loadedDuration = buffer.duration || track.duration || 0;
 
@@ -1132,7 +1176,7 @@ export function App() {
       waveformPeaks?: WaveformPeaks | null,
     ) => {
       destroyHls();
-      const media = wavesurfer.getMediaElement();
+      const media = getWebMediaElement(wavesurfer);
       media.pause();
       media.removeAttribute("src");
       media.load();
@@ -1331,7 +1375,7 @@ export function App() {
           path: track.path,
           duration: track.duration,
         };
-        const cachedWaveform = remoteTrack
+        let cachedWaveform = remoteTrack
           ? null
           : await waitForPlayback(
               window.playhead.getWaveformCache(waveformCacheRequest),
@@ -1341,6 +1385,43 @@ export function App() {
         if (requestId !== trackLoadRequestIdRef.current) return;
         setShouldAnimateWaveform(!cachedWaveform);
         if (!cachedWaveform) setHasWaveform(false);
+        if (!cachedWaveform && !remoteTrack) {
+          // One native decode gives the waveform (and BPM) without wavesurfer decoding the
+          // whole file in the renderer first.
+          const native = await waitForPlayback(
+            analyzeTrackNatively(
+              track,
+              { peaks: true, bpm: shouldAnalyzeTrackBpm(track) },
+              playbackAbort.signal,
+            ),
+            playbackAbort.signal,
+            15_000,
+          ).catch(() => null);
+          if (requestId !== trackLoadRequestIdRef.current) return;
+          if (native?.peaks?.length) {
+            const nativeWaveform = {
+              duration: native.duration || track.duration || 0,
+              peaks: nativePeaksToWaveform(native.peaks),
+            };
+            cachedWaveform = nativeWaveform;
+            void window.playhead
+              .saveWaveformCache({ ...waveformCacheRequest, ...nativeWaveform })
+              .catch((cacheError) => {
+                console.warn("Failed to cache waveform", { path: track.path, error: cacheError });
+              });
+            if (native.bpm && native.bpm > 0) {
+              void window.playhead
+                .saveBpmCache({
+                  trackId: track.id,
+                  path: track.path,
+                  bpm: native.bpm,
+                  tempo: native.tempo || native.bpm,
+                  analyzedAt: new Date().toISOString(),
+                })
+                .catch(() => undefined);
+            }
+          }
+        }
 
         let remoteHasWaveform = false;
         await (trackLoadQueueRef.current = trackLoadQueueRef.current
@@ -2036,6 +2117,7 @@ export function App() {
       if (action === "import-library-backup") {
         const imported = await window.playhead.importLibraryBackup();
         if (!imported) return "Import canceled.";
+        librarySaver.markSaved(imported);
         const nextImported = normalizeSourceForMode(imported);
         clearPlaybackState();
         setLibrary(nextImported);
@@ -2043,7 +2125,7 @@ export function App() {
           nextImported.settings.library.watchFolders ? nextImported.folders : [],
           nextImported.settings.library.enabledAudioExtensions,
         );
-        if (nextImported !== imported) await window.playhead.saveLibraryState(nextImported);
+        if (nextImported !== imported) await librarySaver.save(nextImported);
         return "Library backup imported.";
       }
 
@@ -2514,7 +2596,7 @@ export function App() {
     };
     libraryRef.current = nextState;
     setLibrary(nextState);
-    void window.playhead.saveLibraryState(nextState).catch((error) => {
+    void librarySaver.save(nextState).catch((error) => {
       console.error("Could not save equalizer settings", error);
     });
   }, []);
@@ -3030,6 +3112,7 @@ export function App() {
     didLoadLibraryRef.current = true;
 
     void window.playhead.getLibraryState().then((state) => {
+      librarySaver.markSaved(state);
       const nextState = normalizeSourceForMode(state);
       libraryRef.current = nextState;
       setLibrary(nextState);
@@ -3039,7 +3122,7 @@ export function App() {
         nextState.settings.library.watchFolders ? nextState.folders : [],
         nextState.settings.library.enabledAudioExtensions,
       );
-      if (nextState !== state) void window.playhead.saveLibraryState(nextState);
+      if (nextState !== state) void librarySaver.save(nextState);
       const needsMetadataRefresh = nextState.folders.some(
         (folder) => folder.metadataVersion !== libraryTrackMetadataVersion,
       );
@@ -3222,7 +3305,12 @@ export function App() {
     if (!waveformElement || wavesurferRef.current) return;
 
     const styles = getComputedStyle(document.documentElement);
+    // Local files play through the native engine when it is available; the hybrid element falls
+    // back to a regular <audio> element for streams and formats the engine cannot decode.
+    const nativePlayback = window.playhead.nativePlayback;
+    const hybridMedia = nativePlayback ? new HybridMediaElement(nativePlayback) : null;
     const wavesurfer = WaveSurfer.create({
+      ...(hybridMedia ? { media: hybridMedia as unknown as HTMLMediaElement } : {}),
       container: waveformElement,
       height: "auto",
       width: "100%",
@@ -3237,7 +3325,9 @@ export function App() {
     });
     wavesurferRef.current = wavesurfer;
     const restoreProgressRendering = limitWaveformProgressRendering(wavesurfer.getRenderer());
-    audioEngineRef.current = new PlaybackAudioEngine(wavesurfer.getMediaElement());
+    audioEngineRef.current = hybridMedia
+      ? new HybridAudioEngine(hybridMedia)
+      : new PlaybackAudioEngine(wavesurfer.getMediaElement());
     volumeControllerRef.current?.setBaseVolume(volumeRef.current);
     setIsWaveformEngineReady(true);
     const unsubscribers = [
@@ -3346,6 +3436,7 @@ export function App() {
       audioEngineRef.current = null;
       setIsAudioGraphActive(false);
       wavesurfer.destroy();
+      hybridMedia?.dispose();
       wavesurferRef.current = null;
       setIsWaveformEngineReady(false);
     };
@@ -3493,8 +3584,10 @@ export function App() {
         .catch(() => undefined)
         .then(async () => {
           try {
-            const buffer = await decodeAudioTrack(track, window.playhead.readAudioFile);
-            const key = detectKeyFromBuffer(buffer);
+            const native = await analyzeTrackNatively(track, { key: true });
+            const key = native
+              ? native.key
+              : detectKeyFromBuffer(await decodeAudioTrack(track, window.playhead.readAudioFile));
             if (!key) return;
             pendingTrackKeysRef.current[track.id] = formatMusicalKey(key);
             trackKeyFlushRef.current ??= window.setTimeout(flushTrackKeys, 2000);
@@ -3829,7 +3922,12 @@ export function App() {
                   sleepTimer={sleepTimer}
                   onSleepTimerChange={setSleepTimer}
                   markers={activeTrack ? library.trackMarkers?.[activeTrack.id] || [] : []}
-                  onRenameMarker={setMarkerPendingRename}
+                  onUpdateMarker={(marker, patch) =>
+                    activeTrack &&
+                    updateTrackMarkers(activeTrack.id, (markers) =>
+                      markers.map((item) => (item.id === marker.id ? { ...item, ...patch } : item)),
+                    )
+                  }
                   onDeleteMarker={(marker) =>
                     activeTrack &&
                     updateTrackMarkers(activeTrack.id, (markers) =>
@@ -4322,23 +4420,6 @@ export function App() {
                 deleteSmartPlaylist(playlist);
               }}
               onClose={() => setSmartPlaylistPendingDeletion(null)}
-            />
-          )}
-          {markerPendingRename && activeTrack && (
-            <CreatePlaylistDialog
-              key="rename-marker"
-              title="Rename Marker"
-              description={`At ${formatTime(markerPendingRename.time)} in ${activeTrack.title}.`}
-              initialName={markerPendingRename.label}
-              submitLabel="Rename"
-              onCreate={(label) => {
-                const marker = markerPendingRename;
-                setMarkerPendingRename(null);
-                updateTrackMarkers(activeTrack.id, (markers) =>
-                  markers.map((item) => (item.id === marker.id ? { ...item, label } : item)),
-                );
-              }}
-              onClose={() => setMarkerPendingRename(null)}
             />
           )}
           {soundcloudPlaylistPendingDeletion && (

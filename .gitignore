@@ -18,3 +18,7 @@ pnpm-debug.log*
 .vscode/
 
 resources/playhead.iconset/
+
+# Rust core
+native/target/
+native/build/

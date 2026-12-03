@@ -22,12 +22,14 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:audio": "node scripts/test-audio-output.mjs",
+    "native:build": "node scripts/build-native.mjs",
+    "native:test": "cd native && cargo test --workspace",
     "broker:typecheck": "npm --prefix workers/integrations-broker run typecheck",
     "broker:deploy": "npm --prefix workers/integrations-broker run deploy",
     "dist": "npm run dist:mac && npm run dist:win && npm run dist:linux",
-    "dist:mac": "npm run build && electron-builder --mac --x64 --arm64 --publish never",
-    "dist:win": "npm run build && electron-builder --win --x64 --publish never",
-    "dist:linux": "npm run build && electron-builder --linux --x64 --publish never",
+    "dist:mac": "npm run build && node scripts/build-native.mjs --target aarch64-apple-darwin --target x86_64-apple-darwin && electron-builder --mac --x64 --arm64 --publish never",
+    "dist:win": "npm run build && node scripts/build-native.mjs --target x86_64-pc-windows-msvc && electron-builder --win --x64 --publish never",
+    "dist:linux": "npm run build && node scripts/build-native.mjs --target x86_64-unknown-linux-gnu && electron-builder --linux --x64 --publish never",
     "preview": "electron-vite preview"
   },
   "build": {
@@ -50,6 +52,13 @@
       {
         "from": "resources/playhead.ico",
         "to": "playhead.ico"
+      },
+      {
+        "from": "native/build/${platform}-${arch}",
+        "to": "native",
+        "filter": [
+          "playhead.node"
+        ]
       }
     ],
     "mac": {

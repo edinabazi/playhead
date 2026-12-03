@@ -1,0 +1,438 @@
+//! Node-API bindings loaded by the Electron main process (and by vitest under Node).
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use napi::bindgen_prelude::*;
+use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
+use napi_derive::napi;
+
+use playhead_core::analysis::{self, AnalysisOptions, AnalysisResult};
+use playhead_core::library::{LibraryDb, LibraryPatch};
+use playhead_core::playback::{DspSettings, PlaybackEngine, PlaybackEvent};
+use playhead_core::CoreError;
+
+fn core_error(error: CoreError) -> Error {
+    // The code prefix lets JS tell "unsupported" apart from I/O failures.
+    Error::new(Status::GenericFailure, format!("{}: {}", error.code(), error))
+}
+
+#[napi]
+pub fn native_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Analysis
+// ---------------------------------------------------------------------------------------------
+
+#[napi(object)]
+pub struct AnalyzeOptions {
+    pub peaks: Option<bool>,
+    pub bpm: Option<bool>,
+    pub key: Option<bool>,
+    pub loudness: Option<bool>,
+    pub fallback_duration: Option<f64>,
+}
+
+#[napi(object)]
+pub struct AnalyzedKey {
+    pub tonic: u32,
+    pub mode: String,
+    pub camelot: String,
+    pub name: String,
+}
+
+#[napi(object)]
+pub struct AnalyzeResult {
+    pub duration: f64,
+    pub sample_rate: u32,
+    pub channels: u32,
+    pub peaks: Option<Float32Array>,
+    pub tempo: Option<f64>,
+    pub bpm: Option<u32>,
+    pub key: Option<AnalyzedKey>,
+    pub loudness_db: Option<f64>,
+}
+
+fn jobs() -> &'static Mutex<HashMap<u32, Arc<AtomicBool>>> {
+    static JOBS: OnceLock<Mutex<HashMap<u32, Arc<AtomicBool>>>> = OnceLock::new();
+    JOBS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub struct AnalyzeTask {
+    path: PathBuf,
+    options: AnalysisOptions,
+    cancel: Arc<AtomicBool>,
+    job_id: Option<u32>,
+}
+
+impl Task for AnalyzeTask {
+    type Output = AnalysisResult;
+    type JsValue = AnalyzeResult;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        analysis::analyze_file(&self.path, self.options, &self.cancel).map_err(core_error)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(AnalyzeResult {
+            duration: output.duration,
+            sample_rate: output.sample_rate,
+            channels: output.channels,
+            peaks: output.peaks.map(Float32Array::new),
+            tempo: output.tempo,
+            bpm: output.bpm,
+            key: output.key.map(|key| AnalyzedKey {
+                tonic: key.tonic,
+                mode: key.mode.to_string(),
+                camelot: key.camelot,
+                name: key.name,
+            }),
+            loudness_db: output.loudness_db,
+        })
+    }
+
+    fn finally(self, _env: Env) -> Result<()> {
+        if let Some(job_id) = self.job_id {
+            jobs().lock().unwrap().remove(&job_id);
+        }
+        Ok(())
+    }
+}
+
+/// Decodes a file once and returns waveform peaks, tempo, key and loudness as requested.
+/// Pass a `jobId` to be able to stop it with `cancelAnalysis`.
+#[napi]
+pub fn analyze_file(path: String, options: Option<AnalyzeOptions>, job_id: Option<u32>) -> AsyncTask<AnalyzeTask> {
+    let options = options.unwrap_or(AnalyzeOptions {
+        peaks: Some(true),
+        bpm: Some(true),
+        key: Some(true),
+        loudness: Some(true),
+        fallback_duration: None,
+    });
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Some(job_id) = job_id {
+        jobs().lock().unwrap().insert(job_id, cancel.clone());
+    }
+    AsyncTask::new(AnalyzeTask {
+        path: PathBuf::from(path),
+        options: AnalysisOptions {
+            peaks: options.peaks.unwrap_or(false),
+            bpm: options.bpm.unwrap_or(false),
+            key: options.key.unwrap_or(false),
+            loudness: options.loudness.unwrap_or(false),
+            fallback_duration: options.fallback_duration.unwrap_or(0.0),
+        },
+        cancel,
+        job_id,
+    })
+}
+
+#[napi]
+pub fn cancel_analysis(job_id: u32) {
+    if let Some(cancel) = jobs().lock().unwrap().get(&job_id) {
+        cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Playback
+// ---------------------------------------------------------------------------------------------
+
+#[napi(object)]
+pub struct NativeDspSettings {
+    pub processing_enabled: bool,
+    pub preamp_db: f64,
+    pub gains_db: Vec<f64>,
+    pub boost_gain: f64,
+    pub volume: f64,
+    pub muted: bool,
+}
+
+#[napi(object)]
+pub struct NativePlaybackStatus {
+    pub token: f64,
+    pub playing: bool,
+    pub position: f64,
+    pub duration: f64,
+    pub advancing: f64,
+    pub buffering: bool,
+    pub ended: bool,
+    pub peak_left: f64,
+    pub peak_right: f64,
+    pub limiter_reduction_db: f64,
+    pub sample_rate: u32,
+}
+
+type EventListener = ThreadsafeFunction<String, (), String, Status, false, true>;
+
+#[napi]
+pub struct NativePlayer {
+    engine: Option<PlaybackEngine>,
+}
+
+#[napi]
+impl NativePlayer {
+    #[napi(constructor)]
+    pub fn new() -> Result<Self> {
+        Ok(Self { engine: Some(PlaybackEngine::new().map_err(core_error)?) })
+    }
+
+    fn engine(&self) -> Result<&PlaybackEngine> {
+        self.engine
+            .as_ref()
+            .ok_or_else(|| Error::new(Status::GenericFailure, "Player was disposed"))
+    }
+
+    /// Events arrive as JSON strings (`{"type":"loaded",...}`). The listener does not keep the
+    /// process alive.
+    #[napi]
+    pub fn set_event_listener(&self, listener: Option<EventListener>) -> Result<()> {
+        let engine = self.engine()?;
+        match listener {
+            None => engine.set_event_sink(None),
+            Some(listener) => {
+                let listener = Arc::new(listener);
+                engine.set_event_sink(Some(Arc::new(move |event: PlaybackEvent| {
+                    if let Ok(json) = serde_json::to_string(&event) {
+                        listener.call(json, ThreadsafeFunctionCallMode::NonBlocking);
+                    }
+                })));
+            }
+        }
+        Ok(())
+    }
+
+    #[napi]
+    pub fn take_events(&self) -> Result<Vec<String>> {
+        Ok(self
+            .engine()?
+            .take_events()
+            .iter()
+            .filter_map(|event| serde_json::to_string(event).ok())
+            .collect())
+    }
+
+    #[napi]
+    pub fn load(&self, path: String, token: f64, position: Option<f64>, fallback_duration: Option<f64>) -> Result<()> {
+        self.engine()?.load(PathBuf::from(path), token as u64, position.unwrap_or(0.0), fallback_duration);
+        Ok(())
+    }
+
+    #[napi]
+    pub fn play(&self) -> Result<()> {
+        self.engine()?.play();
+        Ok(())
+    }
+
+    #[napi]
+    pub fn pause(&self) -> Result<()> {
+        self.engine()?.pause();
+        Ok(())
+    }
+
+    #[napi]
+    pub fn seek(&self, seconds: f64) -> Result<()> {
+        self.engine()?.seek(seconds);
+        Ok(())
+    }
+
+    #[napi]
+    pub fn set_rate(&self, rate: f64, preserve_pitch: bool) -> Result<()> {
+        self.engine()?.set_rate(rate, preserve_pitch);
+        Ok(())
+    }
+
+    #[napi]
+    pub fn unload(&self) -> Result<()> {
+        self.engine()?.unload();
+        Ok(())
+    }
+
+    #[napi]
+    pub fn set_dsp(&self, settings: NativeDspSettings) -> Result<()> {
+        let mut gains_db = [0.0; 10];
+        for (target, value) in gains_db.iter_mut().zip(settings.gains_db.iter()) {
+            *target = *value;
+        }
+        self.engine()?.set_dsp(DspSettings {
+            processing_enabled: settings.processing_enabled,
+            preamp_db: settings.preamp_db,
+            gains_db,
+            boost_gain: settings.boost_gain,
+            volume: settings.volume,
+            muted: settings.muted,
+        });
+        Ok(())
+    }
+
+    #[napi]
+    pub fn status(&self) -> Result<NativePlaybackStatus> {
+        let status = self.engine()?.status();
+        Ok(NativePlaybackStatus {
+            token: status.token as f64,
+            playing: status.playing,
+            position: status.position,
+            duration: status.duration,
+            advancing: status.advancing,
+            buffering: status.buffering,
+            ended: status.ended,
+            peak_left: status.peak_left as f64,
+            peak_right: status.peak_right as f64,
+            limiter_reduction_db: status.limiter_reduction_db as f64,
+            sample_rate: status.sample_rate,
+        })
+    }
+
+    /// Stops playback and releases the audio device and worker thread.
+    #[napi]
+    pub fn dispose(&mut self) {
+        self.engine = None;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Library database
+// ---------------------------------------------------------------------------------------------
+
+#[napi(object)]
+pub struct KeyedJson {
+    pub key: String,
+    pub json: String,
+}
+
+#[napi(object)]
+pub struct LibraryPatchInput {
+    pub replace_tracks: Option<bool>,
+    pub upserts: Option<Vec<KeyedJson>>,
+    pub deletes: Option<Vec<String>>,
+    pub state: Option<Vec<KeyedJson>>,
+}
+
+impl From<LibraryPatchInput> for LibraryPatch {
+    fn from(input: LibraryPatchInput) -> Self {
+        let pairs = |values: Option<Vec<KeyedJson>>| {
+            values
+                .unwrap_or_default()
+                .into_iter()
+                .map(|value| (value.key, value.json))
+                .collect()
+        };
+        LibraryPatch {
+            replace_tracks: input.replace_tracks.unwrap_or(false),
+            upserts: pairs(input.upserts),
+            deletes: input.deletes.unwrap_or_default(),
+            state: pairs(input.state),
+        }
+    }
+}
+
+type SharedDb = Arc<Mutex<Option<LibraryDb>>>;
+
+fn with_db<T>(db: &SharedDb, run: impl FnOnce(&mut LibraryDb) -> playhead_core::Result<T>) -> Result<T> {
+    let mut guard = db.lock().map_err(|_| Error::new(Status::GenericFailure, "Library database lock poisoned"))?;
+    let db = guard
+        .as_mut()
+        .ok_or_else(|| Error::new(Status::GenericFailure, "Library database is closed"))?;
+    run(db).map_err(core_error)
+}
+
+pub struct LoadTask {
+    db: SharedDb,
+}
+
+impl Task for LoadTask {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> Result<String> {
+        with_db(&self.db, |db| db.load_json())
+    }
+
+    fn resolve(&mut self, _env: Env, output: String) -> Result<String> {
+        Ok(output)
+    }
+}
+
+pub struct ApplyTask {
+    db: SharedDb,
+    patch: Option<LibraryPatch>,
+}
+
+impl Task for ApplyTask {
+    type Output = ();
+    type JsValue = ();
+
+    fn compute(&mut self) -> Result<()> {
+        let patch = self.patch.take().unwrap_or_default();
+        with_db(&self.db, |db| db.apply(&patch))
+    }
+
+    fn resolve(&mut self, _env: Env, _output: ()) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[napi]
+pub struct LibraryDatabase {
+    db: SharedDb,
+}
+
+#[napi]
+impl LibraryDatabase {
+    #[napi(constructor)]
+    pub fn new(path: String) -> Result<Self> {
+        let db = LibraryDb::open(&PathBuf::from(path)).map_err(core_error)?;
+        Ok(Self { db: Arc::new(Mutex::new(Some(db))) })
+    }
+
+    #[napi]
+    pub fn is_initialized(&self) -> Result<bool> {
+        with_db(&self.db, |db| db.is_initialized())
+    }
+
+    #[napi]
+    pub fn track_count(&self) -> Result<f64> {
+        with_db(&self.db, |db| db.track_count()).map(|count| count as f64)
+    }
+
+    /// Resolves to the stored `LibraryState` as JSON text.
+    #[napi]
+    pub fn load_json(&self) -> AsyncTask<LoadTask> {
+        AsyncTask::new(LoadTask { db: self.db.clone() })
+    }
+
+    #[napi]
+    pub fn load_json_sync(&self) -> Result<String> {
+        with_db(&self.db, |db| db.load_json())
+    }
+
+    /// Applies a patch in one transaction off the main thread.
+    #[napi]
+    pub fn apply_patch(&self, patch: LibraryPatchInput) -> AsyncTask<ApplyTask> {
+        AsyncTask::new(ApplyTask { db: self.db.clone(), patch: Some(patch.into()) })
+    }
+
+    #[napi]
+    pub fn apply_patch_sync(&self, patch: LibraryPatchInput) -> Result<()> {
+        let patch: LibraryPatch = patch.into();
+        with_db(&self.db, |db| db.apply(&patch))
+    }
+
+    #[napi]
+    pub fn backup_to(&self, path: String) -> Result<()> {
+        with_db(&self.db, |db| db.backup_to(&PathBuf::from(path)))
+    }
+
+    #[napi]
+    pub fn close(&self) -> Result<()> {
+        if let Ok(mut guard) = self.db.lock() {
+            guard.take();
+        }
+        Ok(())
+    }
+}

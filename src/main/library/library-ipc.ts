@@ -15,8 +15,11 @@ import type {
   WaveformCacheWrite,
   BpmCacheRequest,
   BpmCacheWrite,
+  LibraryStatePatch,
   SelectedSource,
 } from "../../shared/library";
+import type { NativeAnalysisRequest, NativeAnalysisResult } from "../../shared/native";
+import { loadNativeModule, nativeErrorCode } from "../native/native";
 import { electron } from "../electron";
 import { decodeArtworkPath } from "../artwork";
 import { readTrackMetadata, saveTrackMetadata } from "../metadata/metadata";
@@ -26,6 +29,7 @@ import {
   normalizeLibraryState,
   readLibraryState,
   writeLibrarySelectedSource,
+  writeLibraryPatch,
   writeLibrarySessionSettings,
   writeLibraryState,
   writeLibraryTrackAnalysis,
@@ -46,6 +50,46 @@ import {
 import { aiffToWav, isAiffPath } from "../media/aiff";
 
 const { app, dialog, ipcMain, protocol, shell } = electron;
+
+// Analysis decodes whole files on libuv's thread pool; keep some of it free for file I/O.
+const maxConcurrentAnalyses = 2;
+let activeAnalyses = 0;
+const analysisWaiters: Array<() => void> = [];
+
+async function withAnalysisSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (activeAnalyses >= maxConcurrentAnalyses) {
+    await new Promise<void>((resolve) => analysisWaiters.push(resolve));
+  }
+  activeAnalyses += 1;
+  try {
+    return await task();
+  } finally {
+    activeAnalyses -= 1;
+    analysisWaiters.shift()?.();
+  }
+}
+
+/**
+ * Decodes a local file once in Rust for waveform peaks, BPM, key and loudness. Resolves to null
+ * when the native core is unavailable or cannot decode the format, so the renderer falls back.
+ */
+async function analyzeAudioNatively(
+  filePath: string,
+  request: NativeAnalysisRequest,
+  jobId?: number,
+): Promise<NativeAnalysisResult | null> {
+  const native = loadNativeModule();
+  if (!native) return null;
+  try {
+    return await withAnalysisSlot(() => native.analyzeFile(filePath, request, jobId));
+  } catch (error) {
+    const code = nativeErrorCode(error);
+    if (code === "EUNSUPPORTED" || code === "EDECODE") return null;
+    if (code === "ECANCELLED")
+      throw Object.assign(new Error("Analysis aborted"), { name: "AbortError" });
+    throw error;
+  }
+}
 function encodeMediaPath(filePath: string): string {
   return Buffer.from(filePath, "utf8").toString("base64url");
 }
@@ -147,6 +191,19 @@ export function registerLibraryIpc(): void {
 
   ipcMain.handle("library:save-state", async (_event, state: LibraryState) => {
     await writeLibraryState(state);
+  });
+
+  ipcMain.handle("library:save-patch", async (_event, patch: LibraryStatePatch) => {
+    await writeLibraryPatch(patch);
+  });
+
+  ipcMain.handle(
+    "library:analyze-audio",
+    (_event, filePath: string, request: NativeAnalysisRequest, jobId?: number) =>
+      analyzeAudioNatively(filePath, request, jobId),
+  );
+  ipcMain.handle("library:cancel-audio-analysis", (_event, jobId: number) => {
+    loadNativeModule()?.cancelAnalysis(jobId);
   });
 
   ipcMain.handle(

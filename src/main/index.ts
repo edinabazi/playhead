@@ -5,6 +5,7 @@ import { closeFolderWatcher } from "./library/folder-watcher";
 import { registerLastfmIpc } from "./lastfm/lastfm";
 import { registerLibraryIpc } from "./library/library-ipc";
 import { registerMediaShortcuts } from "./media/media-shortcuts";
+import { registerNativePlaybackIpc } from "./media/native-playback";
 import { installApplicationMenu } from "./menu";
 import { completeSoundCloudAuth, registerSoundCloudIpc } from "./soundcloud/soundcloud";
 import { registerDiscordIpc } from "./discord/discord-presence";
@@ -25,6 +26,11 @@ const {
   protocol,
   Tray,
 } = electron;
+
+// Lets development and test runs keep their library apart from the real one.
+if (process.env.PLAYHEAD_USER_DATA_DIR) {
+  app.setPath("userData", process.env.PLAYHEAD_USER_DATA_DIR);
+}
 
 let isQuitting = false;
 let tray: Electron.Tray | null = null;
@@ -166,6 +172,7 @@ app.whenReady().then(() => {
   }
 
   registerLibraryIpc();
+  registerNativePlaybackIpc();
   registerLyricsIpc();
   registerLastfmIpc();
   registerSoundCloudIpc(handleSoundCloudCallback);

@@ -9,7 +9,12 @@ import {
   type LibraryState,
 } from "../../../shared/library";
 
-const storeTestState = vi.hoisted(() => ({ userDataDir: "" }));
+// These tests cover the library.json store, which is also the fallback without the native core.
+// store-database.test.ts covers the SQLite store.
+const storeTestState = vi.hoisted(() => {
+  process.env.PLAYHEAD_DISABLE_NATIVE = "1";
+  return { userDataDir: "" };
+});
 
 vi.mock("../../electron", () => ({
   electron: {

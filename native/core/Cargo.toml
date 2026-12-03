@@ -1,0 +1,20 @@
+[package]
+name = "playhead-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+symphonia = { version = "0.6.1", features = ["all-codecs", "all-formats"] }
+cpal = "0.18.2"
+rubato = "5.1.0"
+rtrb = "0.4.1"
+crossbeam-channel = "0.5.17"
+parking_lot = "0.13.0"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+signalsmith-stretch = "0.1.3"
+
+[dev-dependencies]
+serde_json = { version = "1.0.154", features = ["preserve_order"] }

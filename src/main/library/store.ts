@@ -7,17 +7,27 @@ import {
   type AppSettings,
   type LibrarySettings,
   type LibraryState,
+  type LibraryStatePatch,
+  type LibraryTrack,
   type SelectedSource,
   type SessionSettings,
 } from "../../shared/library";
 import { electron } from "../electron";
 import { materializeStoredArtwork } from "../artwork";
 import { normalizeTrackListSettings } from "../../shared/track-list";
+import {
+  loadNativeModule,
+  type NativeKeyedJson,
+  type NativeLibraryDatabase,
+  type NativeLibraryPatch,
+} from "../native/native";
 
 const { app } = electron;
 let operationQueue: Promise<void> = Promise.resolve();
 let cachedLibraryState: LibraryState | null = null;
 let cachedLibraryFilePath = "";
+let libraryDatabase: NativeLibraryDatabase | null | undefined;
+let libraryDatabaseFilePath = "";
 
 type LibraryRuntimeState = {
   selectedSource: SelectedSource | null;
@@ -31,6 +41,59 @@ type TrackAnalysisJournalEntry = {
 
 function libraryPath(): string {
   return join(app.getPath("userData"), "library.json");
+}
+
+function libraryDatabasePath(): string {
+  return join(app.getPath("userData"), "library.sqlite");
+}
+
+/**
+ * The SQLite store in the native core, which writes only changed tracks. Null when the native
+ * core is unavailable; library.json is then the store, as before.
+ */
+function getLibraryDatabase(): NativeLibraryDatabase | null {
+  const filePath = libraryDatabasePath();
+  if (libraryDatabase !== undefined && libraryDatabaseFilePath === filePath) return libraryDatabase;
+  libraryDatabase?.close();
+  libraryDatabase = null;
+  libraryDatabaseFilePath = filePath;
+  const native = loadNativeModule();
+  if (!native) return null;
+  try {
+    libraryDatabase = new native.LibraryDatabase(filePath);
+  } catch (error) {
+    console.warn("Could not open the library database; using library.json.", error);
+    libraryDatabase = null;
+  }
+  return libraryDatabase;
+}
+
+const libraryStateKeys = [
+  "folders",
+  "playlists",
+  "tags",
+  "favoriteTrackIds",
+  "trackMarkers",
+  "smartPlaylists",
+  "trackKeys",
+  "selectedSource",
+  "settings",
+] as const satisfies ReadonlyArray<Exclude<keyof LibraryState, "tracks">>;
+
+function encodeTracks(tracks: Iterable<[string, LibraryTrack]>): NativeKeyedJson[] {
+  return Array.from(tracks, ([key, track]) => ({ key, json: JSON.stringify(track) }));
+}
+
+function encodeStateValue(key: string, value: unknown): NativeKeyedJson {
+  return { key, json: JSON.stringify(value ?? null) };
+}
+
+function fullDatabasePatch(state: LibraryState): NativeLibraryPatch {
+  return {
+    replaceTracks: true,
+    upserts: encodeTracks(Object.entries(state.tracks)),
+    state: libraryStateKeys.map((key) => encodeStateValue(key, state[key])),
+  };
 }
 
 function libraryBackupPath(): string {
@@ -74,17 +137,55 @@ async function loadLibraryState(): Promise<LibraryState> {
   }
   cachedLibraryState = applyTrackAnalysisJournal(withRuntime, analysisEntries);
   cachedLibraryFilePath = filePath;
+  const database = getLibraryDatabase();
+  if (database && analysisEntries.length > 0) {
+    // Fold a journal left by the JSON store into the database, then drop it.
+    const state = cachedLibraryState;
+    const ids = new Set(analysisEntries.map((entry) => entry.trackId));
+    const tracks = [...ids].flatMap((id) =>
+      state.tracks[id] ? [[id, state.tracks[id]] as [string, LibraryTrack]] : [],
+    );
+    await database.applyPatch({ upserts: encodeTracks(tracks) });
+    await rm(trackAnalysisJournalPath(), { force: true });
+  }
   return cachedLibraryState;
 }
 
 async function readStoredLibraryState(): Promise<LibraryState> {
+  const database = getLibraryDatabase();
+  if (database) {
+    try {
+      if (database.isInitialized()) {
+        return await normalizeLibraryState(
+          JSON.parse(await database.loadJson()) as Partial<LibraryState>,
+        );
+      }
+    } catch (error) {
+      console.warn("Could not read the library database; using library.json.", error);
+      return readJsonLibraryState();
+    }
+  }
+
+  const state = await readJsonLibraryState();
+  if (database) {
+    // First launch with the database: copy library.json in once. The file stays as a backup.
+    try {
+      await database.applyPatch(fullDatabasePatch(state));
+    } catch (error) {
+      console.warn("Could not migrate library.json to the library database.", error);
+    }
+  }
+  return state;
+}
+
+async function readJsonLibraryState(): Promise<LibraryState> {
   try {
     const raw = await readFile(libraryPath(), "utf8");
     const parsed = JSON.parse(raw) as Partial<LibraryState>;
     const normalized = await normalizeLibraryState(parsed);
     if (raw.includes('"dataUrl"')) {
       await writeLibraryRuntimeState(normalized);
-      await writeLibraryStateFile(normalized);
+      await writeLibraryJsonFile(normalized);
     }
     return normalized;
   } catch {
@@ -104,6 +205,44 @@ export async function writeLibraryState(state: LibraryState): Promise<LibrarySta
     await writeLibraryRuntimeState(nextState);
     await writeLibraryStateFile(nextState);
     await rm(trackAnalysisJournalPath(), { force: true });
+    cacheLibraryState(nextState);
+    return nextState;
+  });
+}
+
+export async function writeLibraryPatch(patch: LibraryStatePatch): Promise<LibraryState> {
+  return enqueueOperation(async () => {
+    const current = await loadLibraryState();
+    const { tracks: trackPatch, ...changes } = patch;
+    let tracks = current.tracks;
+    const upserts: Array<[string, LibraryTrack]> = [];
+    const deletes = trackPatch?.deletes ?? [];
+    if (trackPatch) {
+      tracks = { ...current.tracks };
+      for (const trackId of deletes) delete tracks[trackId];
+      for (const [trackId, track] of Object.entries(trackPatch.upserts)) {
+        const nextTrack = preserveAnalyzedTrack(stripTrackArtwork(track), current.tracks[trackId]);
+        tracks[trackId] = nextTrack;
+        upserts.push([trackId, nextTrack]);
+      }
+    }
+    const nextState: LibraryState = { ...current, ...changes, tracks };
+    const changedKeys = libraryStateKeys.filter((key) => key in changes);
+    if (changedKeys.includes("selectedSource") || changedKeys.includes("settings")) {
+      await writeLibraryRuntimeState(nextState);
+    }
+
+    const database = getLibraryDatabase();
+    if (database) {
+      await database.applyPatch({
+        upserts: encodeTracks(upserts),
+        deletes,
+        state: changedKeys.map((key) => encodeStateValue(key, nextState[key])),
+      });
+    } else {
+      await writeLibraryStateFile(nextState);
+      await rm(trackAnalysisJournalPath(), { force: true });
+    }
     cacheLibraryState(nextState);
     return nextState;
   });
@@ -142,7 +281,12 @@ export async function writeLibraryTrackAnalysis(
         },
       },
     };
-    await appendTrackAnalysis({ trackId, bpm });
+    const database = getLibraryDatabase();
+    if (database) {
+      await database.applyPatch({ upserts: encodeTracks([[trackId, nextState.tracks[trackId]]]) });
+    } else {
+      await appendTrackAnalysis({ trackId, bpm });
+    }
     cacheLibraryState(nextState);
     return nextState;
   });
@@ -177,9 +321,21 @@ function cacheLibraryState(state: LibraryState): void {
 export function resetLibraryStoreCache(): void {
   cachedLibraryState = null;
   cachedLibraryFilePath = "";
+  libraryDatabase?.close();
+  libraryDatabase = undefined;
+  libraryDatabaseFilePath = "";
 }
 
 async function writeLibraryStateFile(state: LibraryState): Promise<void> {
+  const database = getLibraryDatabase();
+  if (database) {
+    await database.applyPatch(fullDatabasePatch(state));
+    return;
+  }
+  await writeLibraryJsonFile(state);
+}
+
+async function writeLibraryJsonFile(state: LibraryState): Promise<void> {
   const filePath = libraryPath();
   const backupPath = libraryBackupPath();
   const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
@@ -267,6 +423,24 @@ function applyTrackAnalysisJournal(
     tracks[entry.trackId] = { ...track, bpm: entry.bpm, bpmSource: "analysis" };
   }
   return tracks === state.tracks ? state : { ...state, tracks };
+}
+
+function preserveAnalyzedTrack(
+  track: LibraryTrack,
+  current: LibraryTrack | undefined,
+): LibraryTrack {
+  if (track.bpm || !current?.bpm || current.bpmSource !== "analysis") return track;
+  return { ...track, bpm: current.bpm, bpmSource: "analysis" };
+}
+
+function stripTrackArtwork(track: LibraryTrack): LibraryTrack {
+  if (!track.artwork?.dataUrl) return track;
+  return {
+    ...track,
+    artwork: track.artwork.src
+      ? { mimeType: track.artwork.mimeType, src: track.artwork.src }
+      : undefined,
+  };
 }
 
 function preserveAnalyzedTrackState(state: LibraryState, current: LibraryState): LibraryState {

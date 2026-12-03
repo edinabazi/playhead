@@ -82,7 +82,7 @@ export function Player({
   loop,
   onLoopChange,
   markers,
-  onRenameMarker,
+  onUpdateMarker,
   onDeleteMarker,
   limiterActive,
   equalizer,
@@ -134,7 +134,10 @@ export function Player({
   loop: PlaybackLoop | null;
   onLoopChange: (loop: PlaybackLoop | null) => void;
   markers: TrackMarker[];
-  onRenameMarker: (marker: TrackMarker) => void;
+  onUpdateMarker: (
+    marker: TrackMarker,
+    patch: Partial<Pick<TrackMarker, "label" | "color">>,
+  ) => void;
   onDeleteMarker: (marker: TrackMarker) => void;
   limiterActive: boolean;
   equalizer: EqualizerSettings;
@@ -428,7 +431,7 @@ export function Player({
                 markers={markers}
                 duration={duration}
                 onSeek={onSeek}
-                onRename={onRenameMarker}
+                onUpdate={onUpdateMarker}
                 onDelete={onDeleteMarker}
               />
             )}

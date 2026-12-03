@@ -1,3 +1,4 @@
+import type { NativeAnalysisRequest, NativeAnalysisResult, NativePlaybackApi } from "./native";
 import type { LibraryScanProgress, LibraryScanRequest, LibraryScanResult } from "./library-scan";
 import type { PlaybackCopyResult } from "./playback";
 import type { TrackLyrics } from "./lyrics";
@@ -140,12 +141,7 @@ export type LibraryPlaylist = {
 
 export type PlaylistExportFormat = "m3u" | "m3u8" | "playhead" | "rekordbox" | "traktor";
 export type PlaylistImportFormat =
-  | "m3u"
-  | "m3u8"
-  | "playhead"
-  | "rekordbox"
-  | "traktor"
-  | "serato-crate";
+  "m3u" | "m3u8" | "playhead" | "rekordbox" | "traktor" | "serato-crate";
 
 export type PlaylistExportRequest = {
   playlistId: string;
@@ -229,11 +225,25 @@ export type LibraryState = {
   settings: AppSettings;
 };
 
+/**
+ * Changes to `LibraryState` since the last save. Tracks are sent individually so saving a large
+ * library costs the size of the edit, not the size of the library. Any other key that is present
+ * replaces the stored value.
+ */
+export type LibraryStatePatch = {
+  tracks?: { upserts: Record<string, LibraryTrack>; deletes: string[] };
+} & Partial<Omit<LibraryState, "tracks">>;
+
+export type MarkerColor =
+  "yellow" | "orange" | "red" | "pink" | "purple" | "blue" | "cyan" | "green";
+
 export type TrackMarker = {
   id: string;
   /** Position in the track, in seconds. */
   time: number;
   label: string;
+  /** Palette name, so the palette can change without touching saved markers. Defaults to yellow. */
+  color?: MarkerColor;
 };
 
 export type AppSettings = {
@@ -458,6 +468,16 @@ export type PlayheadApi = {
   getAppVersion: () => Promise<string>;
   getLibraryState: () => Promise<LibraryState>;
   saveLibraryState: (state: LibraryState) => Promise<void>;
+  saveLibraryPatch: (patch: LibraryStatePatch) => Promise<void>;
+  /** Decodes a local file once in the native core. Null when the core cannot handle it. */
+  analyzeAudioFile: (
+    path: string,
+    request: NativeAnalysisRequest,
+    jobId?: number,
+  ) => Promise<NativeAnalysisResult | null>;
+  cancelAudioAnalysis: (jobId: number) => Promise<void>;
+  /** Native playback through the Rust core, or null when it is unavailable. */
+  nativePlayback: NativePlaybackApi | null;
   saveLibrarySessionSettings: (session: SessionSettings) => Promise<void>;
   saveLibraryTrackAnalysis: (trackId: string, bpm: number) => Promise<void>;
   saveLibrarySelectedSource: (selectedSource: SelectedSource | null) => Promise<void>;

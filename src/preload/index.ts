@@ -18,9 +18,49 @@ import type {
   WaveformCacheRequest,
   WaveformCacheWrite,
 } from "../shared/library";
+import type {
+  NativeDspSettings,
+  NativePlaybackApi,
+  NativePlaybackEvent,
+  NativePlaybackStatus,
+} from "../shared/native";
 import { electron } from "./electron";
 
 const { contextBridge, ipcRenderer, webUtils } = electron;
+
+function createNativePlaybackApi(): NativePlaybackApi | null {
+  let available: boolean;
+  try {
+    available = ipcRenderer.sendSync("native-playback:available") === true;
+  } catch {
+    available = false;
+  }
+  if (!available) return null;
+  // Fire-and-forget messages keep their order and add no round trip to play/pause/seek.
+  return {
+    load: (url: string, token: number, position: number) =>
+      ipcRenderer.send("native-playback:load", url, token, position),
+    play: () => ipcRenderer.send("native-playback:play"),
+    pause: () => ipcRenderer.send("native-playback:pause"),
+    seek: (seconds: number) => ipcRenderer.send("native-playback:seek", seconds),
+    setRate: (rate: number, preservePitch: boolean) =>
+      ipcRenderer.send("native-playback:set-rate", rate, preservePitch),
+    unload: () => ipcRenderer.send("native-playback:unload"),
+    setDsp: (settings: NativeDspSettings) => ipcRenderer.send("native-playback:set-dsp", settings),
+    onEvent: (callback: (event: NativePlaybackEvent) => void) => {
+      const listener = (_event: IpcRendererEvent, payload: NativePlaybackEvent) =>
+        callback(payload);
+      ipcRenderer.on("native-playback:event", listener);
+      return () => ipcRenderer.removeListener("native-playback:event", listener);
+    },
+    onStatus: (callback: (status: NativePlaybackStatus) => void) => {
+      const listener = (_event: IpcRendererEvent, payload: NativePlaybackStatus) =>
+        callback(payload);
+      ipcRenderer.on("native-playback:status", listener);
+      return () => ipcRenderer.removeListener("native-playback:status", listener);
+    },
+  };
+}
 
 const api: PlayheadApi = {
   scanLibrary: (request) => ipcRenderer.invoke("library:scan", request),
@@ -44,6 +84,11 @@ const api: PlayheadApi = {
   getAppVersion: () => ipcRenderer.invoke("app:get-version"),
   getLibraryState: () => ipcRenderer.invoke("library:get-state"),
   saveLibraryState: (state: LibraryState) => ipcRenderer.invoke("library:save-state", state),
+  saveLibraryPatch: (patch) => ipcRenderer.invoke("library:save-patch", patch),
+  analyzeAudioFile: (path, request, jobId) =>
+    ipcRenderer.invoke("library:analyze-audio", path, request, jobId),
+  cancelAudioAnalysis: (jobId) => ipcRenderer.invoke("library:cancel-audio-analysis", jobId),
+  nativePlayback: createNativePlaybackApi(),
   saveLibrarySessionSettings: (session) =>
     ipcRenderer.invoke("library:save-session-settings", session),
   saveLibraryTrackAnalysis: (trackId, bpm) =>
