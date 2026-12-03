@@ -623,6 +623,7 @@ struct Output {
     markers: rtrb::Producer<Marker>,
     written: u64,
     sample_rate: u32,
+    #[allow(dead_code)]
     device_id: Option<cpal::DeviceId>,
     running: bool,
 }
@@ -722,8 +723,10 @@ impl Output {
                     write_output(data, &state.scratch[..frames * CHANNELS], channels);
                 },
                 move |error: cpal::Error| match error.kind() {
-                    // CoreAudio reroutes to the new default itself; underruns are recoverable.
-                    cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::Xrun => {}
+                    cpal::ErrorKind::Xrun => {}
+                    // CoreAudio reroutes to the new default itself; other backends need a rebuild.
+                    #[cfg(target_os = "macos")]
+                    cpal::ErrorKind::DeviceChanged => {}
                     _ => error_shared.stream_failed.store(true, Ordering::Release),
                 },
                 None,
@@ -928,15 +931,25 @@ impl Engine {
                     Err(TryRecvError::Disconnected) => break,
                 }
             } else {
-                let wait = if self.shared.playing.load(Ordering::Relaxed) {
-                    Duration::from_millis(10)
+                let playing = self.shared.playing.load(Ordering::Relaxed);
+                let output_running = self.output.as_ref().is_some_and(|output| output.running);
+                if !playing && !output_running && self.output_retry_at.is_none() {
+                    // Completely idle: park the thread until the next playback command arrives.
+                    match self.commands.recv() {
+                        Ok(command) => Some(command),
+                        Err(_) => break,
+                    }
                 } else {
-                    Duration::from_millis(50)
-                };
-                match self.commands.recv_timeout(wait) {
-                    Ok(command) => Some(command),
-                    Err(RecvTimeoutError::Timeout) => None,
-                    Err(RecvTimeoutError::Disconnected) => break,
+                    let wait = if playing {
+                        Duration::from_millis(10)
+                    } else {
+                        Duration::from_millis(50)
+                    };
+                    match self.commands.recv_timeout(wait) {
+                        Ok(command) => Some(command),
+                        Err(RecvTimeoutError::Timeout) => None,
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
                 }
             };
             if let Some(command) = command {
@@ -1075,6 +1088,11 @@ impl Engine {
         }
         self.shared.playing.store(true, Ordering::Release);
         self.paused_at = None;
+        if self.shared.stream_failed.load(Ordering::Acquire) {
+            let resume = Some(self.consumed_position());
+            self.rebuild_output(resume);
+            return;
+        }
         if let Some(output) = self.output.as_mut() {
             if let Err(error) = output.set_running(true) {
                 self.shared.emit(PlaybackEvent::Error {
@@ -1263,16 +1281,25 @@ impl Engine {
             }
         }
 
+        let playing = self.shared.playing.load(Ordering::Relaxed);
         if self.shared.stream_failed.load(Ordering::Acquire) {
             let resume = self.track.as_ref().map(|_| self.consumed_position());
             self.rebuild_output(resume);
-        } else if self.output.is_some() && now.duration_since(self.last_device_poll) >= DEVICE_POLL_INTERVAL {
+        } else if playing
+            && self.output.is_some()
+            && now.duration_since(self.last_device_poll) >= DEVICE_POLL_INTERVAL
+        {
             self.last_device_poll = now;
-            let current = self.output.as_ref().and_then(|output| output.device_id.clone());
-            let default = self.host.default_output_device().and_then(|device| device.id().ok());
-            if default.is_some() && default != current {
-                let resume = self.track.as_ref().map(|_| self.consumed_position());
-                self.rebuild_output(resume);
+            // On Linux, ALSA's `default` PCM is routed dynamically by PipeWire/PulseAudio,
+            // and polling `default_output_device()` re-enumerates ALSA hints on every tick.
+            #[cfg(not(target_os = "linux"))]
+            {
+                let current = self.output.as_ref().and_then(|output| output.device_id.clone());
+                let default = self.host.default_output_device().and_then(|device| device.id().ok());
+                if default.is_some() && default != current {
+                    let resume = self.track.as_ref().map(|_| self.consumed_position());
+                    self.rebuild_output(resume);
+                }
             }
         } else if self.output.is_none()
             && self.track.is_some()
@@ -1282,7 +1309,6 @@ impl Engine {
             self.rebuild_output(resume);
         }
 
-        let playing = self.shared.playing.load(Ordering::Relaxed);
         if let Some(output) = self.output.as_mut() {
             if playing {
                 if !output.running {

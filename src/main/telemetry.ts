@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { electron } from "./electron";
-import { readLibraryState } from "./library/store";
+import { readLibraryShellState, readLibraryState } from "./library/store";
 
 const { app, ipcMain } = electron;
 
@@ -50,8 +50,9 @@ async function writeTelemetryState(state: TelemetryState): Promise<void> {
 
 async function canSendTelemetry(): Promise<boolean> {
   if (!posthogApiKey) return false;
-  const state = await readLibraryState();
-  return state.settings.telemetry.enabled;
+  const shell = await readLibraryShellState();
+  const settings = shell ? shell.state.settings : (await readLibraryState()).settings;
+  return settings.telemetry.enabled;
 }
 
 function sanitizeProperties(

@@ -12,6 +12,7 @@ let player: NativePlayer | null = null;
 let owner: WebContents | null = null;
 let statusTimer: ReturnType<typeof setTimeout> | null = null;
 let loadedToken = 0;
+let idleQuietTicks = 0;
 
 function decodeMediaUrl(url: string): string | null {
   try {
@@ -51,8 +52,12 @@ function ensurePlayer(): NativePlayer | null {
   return player;
 }
 
-/** Pushes status to the renderer: often while playing, slowly while paused, not at all unloaded. */
+/**
+ * Pushes status to the renderer: 30 Hz while playing, briefly while pausing/decaying meters,
+ * and completely idle (0 timers, 0 IPC) once paused and settled.
+ */
 function scheduleStatus(delay: number): void {
+  if (delay === 0) idleQuietTicks = 0;
   if (statusTimer) clearTimeout(statusTimer);
   statusTimer = setTimeout(pushStatus, delay);
 }
@@ -62,7 +67,17 @@ function pushStatus(): void {
   if (!player || loadedToken === 0) return;
   const status = player.status();
   send("native-playback:status", status);
-  scheduleStatus(status.playing ? playingStatusIntervalMs : idleStatusIntervalMs);
+  if (status.playing) {
+    idleQuietTicks = 0;
+    scheduleStatus(playingStatusIntervalMs);
+    return;
+  }
+  const hasMeterActivity =
+    status.peakLeft > 0 || status.peakRight > 0 || status.limiterReductionDb < 0;
+  if (hasMeterActivity || idleQuietTicks < 2) {
+    idleQuietTicks = hasMeterActivity ? 0 : idleQuietTicks + 1;
+    scheduleStatus(idleStatusIntervalMs);
+  }
 }
 
 export function isNativePlaybackAvailable(): boolean {
@@ -105,9 +120,15 @@ export function registerNativePlaybackIpc(): void {
   });
   ipcMain.on("native-playback:set-rate", (_event, rate: number, preservePitch: boolean) => {
     player?.setRate(rate, preservePitch);
+    if (loadedToken !== 0) scheduleStatus(0);
   });
   ipcMain.on("native-playback:unload", () => {
     loadedToken = 0;
+    idleQuietTicks = 0;
+    if (statusTimer) {
+      clearTimeout(statusTimer);
+      statusTimer = null;
+    }
     player?.unload();
   });
   ipcMain.on("native-playback:set-dsp", (_event, settings: NativeDspSettings) => {

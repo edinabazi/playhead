@@ -100,7 +100,7 @@ jobs:
           - os: windows-latest
             script: dist:win
             artifact: windows
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             script: dist:linux
             artifact: linux
     runs-on: ${{ matrix.os }}

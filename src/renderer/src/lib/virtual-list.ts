@@ -1,9 +1,28 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export type VirtualRow = {
   index: number;
   start: number;
 };
+
+function computeWindow(
+  scrollTop: number,
+  viewportHeight: number,
+  itemCount: number,
+  itemHeight: number,
+  overscan: number,
+): { start: number; end: number } {
+  if (itemCount === 0 || viewportHeight === 0) return { start: 0, end: -1 };
+  const start = Math.min(
+    itemCount - 1,
+    Math.max(0, Math.floor(scrollTop / itemHeight) - overscan),
+  );
+  const end = Math.min(
+    itemCount - 1,
+    Math.ceil((scrollTop + viewportHeight) / itemHeight) + overscan,
+  );
+  return { start, end };
+}
 
 export function useVirtualList({
   itemCount,
@@ -16,49 +35,75 @@ export function useVirtualList({
 }) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const [viewportHeight, setViewportHeight] = useState(0);
-  const [scrollTop, setScrollTop] = useState(0);
+  const scrollTopRef = useRef(0);
+  const [windowRange, setWindowRange] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: -1,
+  });
+
+  const syncWindow = useCallback(
+    (nextScrollTop: number, nextViewportHeight: number, nextItemCount: number) => {
+      const next = computeWindow(
+        nextScrollTop,
+        nextViewportHeight,
+        nextItemCount,
+        itemHeight,
+        overscan,
+      );
+      setWindowRange((prev) =>
+        prev.start === next.start && prev.end === next.end ? prev : next,
+      );
+    },
+    [itemHeight, overscan],
+  );
 
   useEffect(() => {
     if (!container) return;
 
-    const updateSize = () => setViewportHeight(container.clientHeight);
+    const updateSize = () => {
+      const height = container.clientHeight;
+      setViewportHeight(height);
+      syncWindow(container.scrollTop, height, itemCount);
+    };
     updateSize();
 
     const resizeObserver = new ResizeObserver(updateSize);
     resizeObserver.observe(container);
     return () => resizeObserver.disconnect();
-  }, [container]);
+  }, [container, itemCount, syncWindow]);
 
-  const onScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
-    setScrollTop(event.currentTarget.scrollTop);
-  }, []);
+  useEffect(() => {
+    syncWindow(scrollTopRef.current, viewportHeight, itemCount);
+  }, [itemCount, syncWindow, viewportHeight]);
+
+  const onScroll = useCallback(
+    (event: React.UIEvent<HTMLDivElement>) => {
+      const nextScrollTop = event.currentTarget.scrollTop;
+      scrollTopRef.current = nextScrollTop;
+      // Only re-render when the visible row window actually moves by at least one row.
+      syncWindow(nextScrollTop, viewportHeight, itemCount);
+    },
+    [itemCount, syncWindow, viewportHeight],
+  );
 
   const scrollToOffset = useCallback(
     (offset: number) => {
       const nextScrollTop = Math.max(0, offset);
-      setScrollTop(nextScrollTop);
+      scrollTopRef.current = nextScrollTop;
       if (container) container.scrollTop = nextScrollTop;
+      syncWindow(nextScrollTop, container?.clientHeight ?? viewportHeight, itemCount);
     },
-    [container],
+    [container, itemCount, syncWindow, viewportHeight],
   );
 
   const rows = useMemo<VirtualRow[]>(() => {
-    if (itemCount === 0 || viewportHeight === 0) return [];
-
-    const startIndex = Math.min(
-      itemCount - 1,
-      Math.max(0, Math.floor(scrollTop / itemHeight) - overscan),
-    );
-    const endIndex = Math.min(
-      itemCount - 1,
-      Math.ceil((scrollTop + viewportHeight) / itemHeight) + overscan,
-    );
-
-    return Array.from({ length: endIndex - startIndex + 1 }, (_, offset) => {
-      const index = startIndex + offset;
+    if (windowRange.end < windowRange.start) return [];
+    const count = windowRange.end - windowRange.start + 1;
+    return Array.from({ length: count }, (_, offset) => {
+      const index = windowRange.start + offset;
       return { index, start: index * itemHeight };
     });
-  }, [itemCount, itemHeight, overscan, scrollTop, viewportHeight]);
+  }, [itemHeight, windowRange.end, windowRange.start]);
 
   const scrollToIndex = useCallback(
     (index: number, align: "center" | "nearest" = "center") => {
@@ -81,10 +126,11 @@ export function useVirtualList({
         0,
         Math.min(offset, itemCount * itemHeight - container.clientHeight),
       );
-      setScrollTop(nextScrollTop);
+      scrollTopRef.current = nextScrollTop;
       container.scrollTop = nextScrollTop;
+      syncWindow(nextScrollTop, container.clientHeight, itemCount);
     },
-    [container, itemCount, itemHeight],
+    [container, itemCount, itemHeight, syncWindow],
   );
 
   return {
@@ -92,7 +138,7 @@ export function useVirtualList({
     containerRef: setContainer,
     onScroll,
     rows,
-    scrollTop,
+    scrollTop: scrollTopRef.current,
     totalHeight: itemCount * itemHeight,
     scrollToIndex,
     scrollToOffset,

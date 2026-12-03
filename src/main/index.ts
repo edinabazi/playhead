@@ -182,10 +182,19 @@ app.whenReady().then(() => {
   registerUpdaterIpc();
   registerWindowControlsIpc();
   ipcMain.handle("app:get-version", () => app.getVersion());
-  createMainWindow();
+  const mainWindow = createMainWindow();
   installBackgroundPlaybackTray();
-  startUpdater();
-  void trackAppLaunch();
+  let deferredStartupRan = false;
+  const runDeferredStartup = () => {
+    if (deferredStartupRan) return;
+    deferredStartupRan = true;
+    startUpdater();
+    void trackAppLaunch();
+  };
+  mainWindow.once("ready-to-show", () => {
+    setTimeout(runDeferredStartup, 1500);
+  });
+  setTimeout(runDeferredStartup, 5000);
 
   app.on("activate", () => {
     revealOrCreateMainWindow();

@@ -19,7 +19,10 @@ vi.mock("../../electron", () => ({
     BrowserWindow: {},
   },
 }));
-vi.mock("../../library/store", () => ({ readLibraryState: mocks.readState }));
+vi.mock("../../library/store", () => ({
+  getLibraryTracksByIds: vi.fn().mockResolvedValue(null),
+  readLibraryState: mocks.readState,
+}));
 vi.mock("chokidar", () => ({ default: { watch: mocks.watch } }));
 import { registerLyricsIpc } from "../lyrics-ipc";
 let directory: string;

@@ -2,7 +2,7 @@ import { readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import chokidar, { type FSWatcher } from "chokidar";
 import { electron } from "../electron";
-import { readLibraryState } from "../library/store";
+import { getLibraryTracksByIds, readLibraryState } from "../library/store";
 import { loadNativeModule, type NativeFileWatcher } from "../native/native";
 import { loadTrackLyrics, readLyricsFile, sidecarName } from "./lyrics";
 import type { TrackLyrics } from "../../shared/lyrics";
@@ -18,7 +18,8 @@ async function selections(): Promise<Record<string, string>> {
   }
 }
 async function localTrack(id: string) {
-  const track = (await readLibraryState()).tracks[id];
+  const byId = typeof getLibraryTracksByIds === "function" ? await getLibraryTracksByIds([id]) : null;
+  const track = byId ? byId[id] : (await readLibraryState()).tracks[id];
   if (!track || track.source === "soundcloud")
     throw new Error("Choose a local track to add lyrics.");
   return track;

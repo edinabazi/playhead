@@ -116,7 +116,9 @@ export function TrackRowMenu({
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [onOpenChange, open]);
 
-  const menuPoint = anchorPoint || getMenuPointFromElement(buttonRef.current);
+  // Only measure the trigger button when the menu is actually open — measuring on closed rows
+  // forces a synchronous DOM layout reflow on every virtual scroll render.
+  const menuPoint = open ? anchorPoint || getMenuPointFromElement(buttonRef.current) : null;
   const clampedMenuPoint = menuPoint ? clampMenuPoint(menuPoint, 224, 224) : null;
 
   return (

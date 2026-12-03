@@ -34,13 +34,22 @@ export default defineConfig(({ mode }) => {
 
   return {
     main: {
+      build: {
+        minify: "esbuild",
+      },
       define: mainDefine,
       plugins: [externalizeDepsPlugin()],
     },
     preload: {
+      build: {
+        minify: "esbuild",
+      },
       plugins: [externalizeDepsPlugin()],
     },
     renderer: {
+      build: {
+        minify: "esbuild",
+      },
       define: {
         __APP_VERSION__: JSON.stringify(packageJson.version),
       },

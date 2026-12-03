@@ -30,6 +30,8 @@ export function TrackArtwork({
           className={`size-full object-contain ${imageRadiusClass}`}
           src={artworkSrc}
           alt=""
+          decoding="async"
+          loading="lazy"
           draggable={false}
         />
       ) : (
