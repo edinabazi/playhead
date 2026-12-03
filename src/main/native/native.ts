@@ -51,6 +51,39 @@ export type NativeAnalysisOutput = {
   loudnessDb?: number | null;
 };
 
+export type NativeFoundAudioFile = { path: string; size: number; mtimeMs: number };
+export type NativeFolderWalker = {
+  next(
+    maxFiles: number,
+    waitMs: number,
+  ): { files: NativeFoundAudioFile[]; directories: number; done: boolean };
+  stop(): void;
+};
+export type NativeTrackTags = {
+  ok: boolean;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  title?: string | null;
+  artist?: string | null;
+  album?: string | null;
+  albumArtist?: string | null;
+  genre?: string | null;
+  composer?: string | null;
+  disc?: string | null;
+  trackNumber?: number | null;
+  diskNumber?: number | null;
+  year?: number | null;
+  bpm?: number | null;
+  replayGainTrackDb?: number | null;
+  duration: number;
+  container?: string | null;
+  sampleRate?: number | null;
+  bitRate?: number | null;
+  artworkPath?: string | null;
+};
+
+export type NativeLibraryWatcher = { close(): void };
+
 export type NativeModule = {
   nativeVersion(): string;
   analyzeFile(
@@ -61,9 +94,21 @@ export type NativeModule = {
   cancelAnalysis(jobId: number): void;
   NativePlayer: new () => NativePlayer;
   LibraryDatabase: new (path: string) => NativeLibraryDatabase;
+  FolderWalker: new (root: string, extensions: string[], threads?: number) => NativeFolderWalker;
+  readTrackTagsBatch(
+    requests: { path: string; includePicture: boolean }[],
+    artworkDirectory?: string | null,
+  ): NativeTrackTags[];
+  LibraryWatcher: new (
+    folders: { id: string; path: string }[],
+    extensions: string[],
+    quietPeriodMs: number,
+    listener: (folderId: string) => void,
+  ) => NativeLibraryWatcher;
 };
 
 let loaded: NativeModule | null | undefined;
+let loadedPath: string | null = null;
 
 function candidatePaths(): string[] {
   const fileName = "playhead.node";
@@ -96,6 +141,7 @@ export function loadNativeModule(): NativeModule | null {
       const module = { exports: {} as NativeModule };
       process.dlopen(module, path);
       loaded = module.exports;
+      loadedPath = path;
       return loaded;
     } catch (error) {
       console.warn("Could not load the native core; using the JavaScript fallback.", {
@@ -107,9 +153,15 @@ export function loadNativeModule(): NativeModule | null {
   return loaded;
 }
 
+/** Where the loaded module came from, so worker threads can load the same file. */
+export function loadedNativeModulePath(): string | null {
+  return loadNativeModule() ? loadedPath : null;
+}
+
 /** For tests: forget the cached module so the next call honours changed environment variables. */
 export function resetNativeModuleForTests(): void {
   loaded = undefined;
+  loadedPath = null;
 }
 
 export function nativeErrorCode(error: unknown): string | null {

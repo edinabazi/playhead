@@ -5,6 +5,7 @@ import { platform } from "node:os";
 import { extname, sep } from "node:path";
 import type { LibraryFolder } from "../../shared/library";
 import { electron } from "../electron";
+import { loadNativeModule, type NativeLibraryWatcher } from "../native/native";
 import { audioExtensions } from "./constants";
 
 const { BrowserWindow } = electron;
@@ -32,6 +33,7 @@ const ignoredDirectoryNames = new Set([
 
 let watcher: FSWatcher | null = null;
 let nativeWatchers: NativeWatcher[] = [];
+let rustWatcher: NativeLibraryWatcher | null = null;
 let watchedFolders: LibraryFolder[] = [];
 let watchedExtensions = audioExtensions;
 let watcherSignature = "";
@@ -58,8 +60,11 @@ export async function watchLibraryFolders(
   watchedFolders = folders;
   watchedExtensions = nextExtensions;
 
-  if ((watcher || nativeWatchers.length) && watcherSignature === nextSignature) return;
+  if ((watcher || nativeWatchers.length || rustWatcher) && watcherSignature === nextSignature)
+    return;
 
+  rustWatcher?.close();
+  rustWatcher = null;
   for (const nativeWatcher of nativeWatchers) nativeWatcher.close();
   nativeWatchers = [];
 
@@ -77,6 +82,24 @@ export async function watchLibraryFolders(
   }
 
   watcherSignature = nextSignature;
+
+  // The Rust core watches recursively on every platform (FSEvents, ReadDirectoryChangesW,
+  // inotify) and applies the same filters and quiet period off the main thread.
+  const native = loadNativeModule();
+  if (native?.LibraryWatcher) {
+    try {
+      rustWatcher = new native.LibraryWatcher(
+        folders.map((folder) => ({ id: folder.id, path: folder.path })),
+        Array.from(nextExtensions),
+        notifyDelayMs,
+        sendFolderChanged,
+      );
+      return;
+    } catch (error) {
+      console.warn("Native folder watching unavailable; using the JavaScript watcher.", error);
+      rustWatcher = null;
+    }
+  }
 
   // macOS and Windows provide a recursive OS subscription. Avoid a separate watcher
   // and startup stat for every track, which is expensive for six-figure libraries.
@@ -138,6 +161,8 @@ export async function watchLibraryFolders(
 }
 
 export async function closeFolderWatcher(): Promise<void> {
+  rustWatcher?.close();
+  rustWatcher = null;
   for (const nativeWatcher of nativeWatchers) nativeWatcher.close();
   nativeWatchers = [];
   if (watcher) await watcher.close();
@@ -167,9 +192,13 @@ function notifyFolder(folderId: string) {
     folderId,
     setTimeout(() => {
       pendingNotifications.delete(folderId);
-      for (const window of BrowserWindow.getAllWindows()) {
-        window.webContents.send("library:folder-changed", folderId);
-      }
+      sendFolderChanged(folderId);
     }, notifyDelayMs),
   );
+}
+
+function sendFolderChanged(folderId: string) {
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.send("library:folder-changed", folderId);
+  }
 }

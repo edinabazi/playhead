@@ -4,7 +4,9 @@ import { stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LibraryArtwork, LibraryState, ScannedFolder } from "../../shared/library";
-import type { LibraryScanProgress } from "../../shared/library-scan";
+import type { LibraryScanProgress, ScanProgress } from "../../shared/library-scan";
+import type { NativeModule } from "../native/native";
+import { scanFolderPathNatively } from "./native-scanner";
 import { scanFolderPath, type ScanArtwork } from "./scanner";
 
 export type ScanWorkerData = {
@@ -13,6 +15,8 @@ export type ScanWorkerData = {
   extensions?: string[];
   existingTracks: LibraryState["tracks"];
   artworkDirectory: string;
+  /** The Rust core the main process loaded; the worker scans with it when it is set. */
+  nativeModulePath?: string | null;
 };
 export type ScanWorkerMessage =
   | { type: "progress"; progress: LibraryScanProgress }
@@ -77,24 +81,48 @@ const artwork: ScanArtwork = {
   },
 };
 
+function loadNative(): NativeModule | null {
+  if (!data.nativeModulePath) return null;
+  try {
+    const module = { exports: {} as NativeModule };
+    process.dlopen(module, data.nativeModulePath);
+    const native: Partial<NativeModule> = module.exports;
+    return native.FolderWalker && native.readTrackTagsBatch ? module.exports : null;
+  } catch (error) {
+    console.warn(
+      "Could not load the native core in the scan worker; scanning with JavaScript.",
+      error,
+    );
+    return null;
+  }
+}
+
 async function run() {
+  const native = loadNative();
   const folders: ScannedFolder[] = [];
   for (const [index, path] of data.paths.entries()) {
+    const options = {
+      artwork,
+      onProgress: (progress: ScanProgress) =>
+        send({
+          type: "progress",
+          progress: {
+            ...progress,
+            id: data.id,
+            folderName: basename(path),
+            folderIndex: index + 1,
+            folderCount: data.paths.length,
+          },
+        }),
+    };
     folders.push(
-      await scanFolderPath(path, data.extensions, data.existingTracks, {
-        artwork,
-        onProgress: (progress) =>
-          send({
-            type: "progress",
-            progress: {
-              ...progress,
-              id: data.id,
-              folderName: basename(path),
-              folderIndex: index + 1,
-              folderCount: data.paths.length,
-            },
-          }),
-      }),
+      native
+        ? await scanFolderPathNatively(path, data.extensions, data.existingTracks, {
+            ...options,
+            native,
+            artworkDirectory: data.artworkDirectory,
+          })
+        : await scanFolderPath(path, data.extensions, data.existingTracks, options),
     );
   }
   send({ type: "complete", folders });

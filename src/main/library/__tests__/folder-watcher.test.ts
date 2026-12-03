@@ -17,6 +17,7 @@ const watcherMocks = vi.hoisted(() => {
     >(() => ({ close, on })),
     platform: vi.fn(() => "linux"),
     send: vi.fn(),
+    loadNativeModule: vi.fn<() => unknown>(() => null),
   };
 });
 
@@ -37,6 +38,7 @@ vi.mock("node:os", async (original) => {
   };
 });
 vi.mock("chokidar", () => ({ default: { watch: watcherMocks.watch } }));
+vi.mock("../../native/native", () => ({ loadNativeModule: watcherMocks.loadNativeModule }));
 vi.mock("../../electron", () => ({
   electron: {
     BrowserWindow: { getAllWindows: () => [{ webContents: { send: watcherMocks.send } }] },
@@ -116,4 +118,39 @@ it("uses one native recursive subscription per music root and coalesces changes"
   expect(watcherMocks.nativeWatch).toHaveBeenCalledOnce();
   await closeFolderWatcher();
   expect(watcherMocks.close).toHaveBeenCalledOnce();
+});
+
+it("prefers the Rust watcher and falls back when it cannot start", async () => {
+  const close = vi.fn();
+  let listener: ((folderId: string) => void) | undefined;
+  const LibraryWatcher = vi.fn(function (
+    this: unknown,
+    folders: unknown,
+    extensions: string[],
+    quietPeriodMs: number,
+    callback: typeof listener,
+  ) {
+    expect(folders).toEqual([{ id: folder.id, path: folder.path }]);
+    expect(extensions).toEqual([".mp3"]);
+    expect(quietPeriodMs).toBe(650);
+    listener = callback;
+    return { close };
+  });
+  watcherMocks.loadNativeModule.mockReturnValue({ LibraryWatcher });
+  await watchLibraryFolders([folder], [".mp3"]);
+  expect(LibraryWatcher).toHaveBeenCalledOnce();
+  expect(watcherMocks.watch).not.toHaveBeenCalled();
+  listener?.(folder.id);
+  expect(watcherMocks.send).toHaveBeenCalledExactlyOnceWith("library:folder-changed", folder.id);
+  await closeFolderWatcher();
+  expect(close).toHaveBeenCalledOnce();
+
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  LibraryWatcher.mockImplementationOnce(() => {
+    throw new Error("no inotify watches left");
+  });
+  await watchLibraryFolders([folder], [".mp3"]);
+  expect(watcherMocks.watch).toHaveBeenCalledOnce();
+  warn.mockRestore();
+  watcherMocks.loadNativeModule.mockReturnValue(null);
 });

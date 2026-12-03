@@ -16,7 +16,10 @@ use playhead_core::CoreError;
 
 fn core_error(error: CoreError) -> Error {
     // The code prefix lets JS tell "unsupported" apart from I/O failures.
-    Error::new(Status::GenericFailure, format!("{}: {}", error.code(), error))
+    Error::new(
+        Status::GenericFailure,
+        format!("{}: {}", error.code(), error),
+    )
 }
 
 #[napi]
@@ -106,7 +109,11 @@ impl Task for AnalyzeTask {
 /// Decodes a file once and returns waveform peaks, tempo, key and loudness as requested.
 /// Pass a `jobId` to be able to stop it with `cancelAnalysis`.
 #[napi]
-pub fn analyze_file(path: String, options: Option<AnalyzeOptions>, job_id: Option<u32>) -> AsyncTask<AnalyzeTask> {
+pub fn analyze_file(
+    path: String,
+    options: Option<AnalyzeOptions>,
+    job_id: Option<u32>,
+) -> AsyncTask<AnalyzeTask> {
     let options = options.unwrap_or(AnalyzeOptions {
         peaks: Some(true),
         bpm: Some(true),
@@ -179,7 +186,9 @@ pub struct NativePlayer {
 impl NativePlayer {
     #[napi(constructor)]
     pub fn new() -> Result<Self> {
-        Ok(Self { engine: Some(PlaybackEngine::new().map_err(core_error)?) })
+        Ok(Self {
+            engine: Some(PlaybackEngine::new().map_err(core_error)?),
+        })
     }
 
     fn engine(&self) -> Result<&PlaybackEngine> {
@@ -218,8 +227,19 @@ impl NativePlayer {
     }
 
     #[napi]
-    pub fn load(&self, path: String, token: f64, position: Option<f64>, fallback_duration: Option<f64>) -> Result<()> {
-        self.engine()?.load(PathBuf::from(path), token as u64, position.unwrap_or(0.0), fallback_duration);
+    pub fn load(
+        &self,
+        path: String,
+        token: f64,
+        position: Option<f64>,
+        fallback_duration: Option<f64>,
+    ) -> Result<()> {
+        self.engine()?.load(
+            PathBuf::from(path),
+            token as u64,
+            position.unwrap_or(0.0),
+            fallback_duration,
+        );
         Ok(())
     }
 
@@ -333,8 +353,13 @@ impl From<LibraryPatchInput> for LibraryPatch {
 
 type SharedDb = Arc<Mutex<Option<LibraryDb>>>;
 
-fn with_db<T>(db: &SharedDb, run: impl FnOnce(&mut LibraryDb) -> playhead_core::Result<T>) -> Result<T> {
-    let mut guard = db.lock().map_err(|_| Error::new(Status::GenericFailure, "Library database lock poisoned"))?;
+fn with_db<T>(
+    db: &SharedDb,
+    run: impl FnOnce(&mut LibraryDb) -> playhead_core::Result<T>,
+) -> Result<T> {
+    let mut guard = db
+        .lock()
+        .map_err(|_| Error::new(Status::GenericFailure, "Library database lock poisoned"))?;
     let db = guard
         .as_mut()
         .ok_or_else(|| Error::new(Status::GenericFailure, "Library database is closed"))?;
@@ -387,7 +412,9 @@ impl LibraryDatabase {
     #[napi(constructor)]
     pub fn new(path: String) -> Result<Self> {
         let db = LibraryDb::open(&PathBuf::from(path)).map_err(core_error)?;
-        Ok(Self { db: Arc::new(Mutex::new(Some(db))) })
+        Ok(Self {
+            db: Arc::new(Mutex::new(Some(db))),
+        })
     }
 
     #[napi]
@@ -403,7 +430,9 @@ impl LibraryDatabase {
     /// Resolves to the stored `LibraryState` as JSON text.
     #[napi]
     pub fn load_json(&self) -> AsyncTask<LoadTask> {
-        AsyncTask::new(LoadTask { db: self.db.clone() })
+        AsyncTask::new(LoadTask {
+            db: self.db.clone(),
+        })
     }
 
     #[napi]
@@ -414,7 +443,10 @@ impl LibraryDatabase {
     /// Applies a patch in one transaction off the main thread.
     #[napi]
     pub fn apply_patch(&self, patch: LibraryPatchInput) -> AsyncTask<ApplyTask> {
-        AsyncTask::new(ApplyTask { db: self.db.clone(), patch: Some(patch.into()) })
+        AsyncTask::new(ApplyTask {
+            db: self.db.clone(),
+            patch: Some(patch.into()),
+        })
     }
 
     #[napi]
@@ -434,5 +466,261 @@ impl LibraryDatabase {
             guard.take();
         }
         Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Library scanning
+// ---------------------------------------------------------------------------------------------
+
+#[napi(object)]
+pub struct FoundAudioFile {
+    pub path: String,
+    pub size: f64,
+    pub mtime_ms: f64,
+}
+
+#[napi(object)]
+pub struct FolderWalkStep {
+    pub files: Vec<FoundAudioFile>,
+    /// Directories fully read so far.
+    pub directories: f64,
+    pub done: bool,
+}
+
+/// Walks a music folder on background threads. Call `next` until `done`; `stop` (or dropping the
+/// object) ends the walk early.
+#[napi]
+pub struct FolderWalker {
+    inner: playhead_core::scan::FolderWalker,
+}
+
+#[napi]
+impl FolderWalker {
+    #[napi(constructor)]
+    pub fn new(root: String, extensions: Vec<String>, threads: Option<u32>) -> Self {
+        let threads = threads.unwrap_or(8).clamp(1, 32) as usize;
+        Self {
+            inner: playhead_core::scan::FolderWalker::start(
+                std::path::Path::new(&root),
+                extensions,
+                threads,
+            ),
+        }
+    }
+
+    /// Files found since the last call, waiting up to `wait_ms` for the first ones. Errors are
+    /// prefixed with a code: ECODEFOLDER, EPROJECTFOLDER, ECANCELLED or an errno name.
+    #[napi]
+    pub fn next(&mut self, max_files: u32, wait_ms: u32) -> Result<FolderWalkStep> {
+        use playhead_core::scan::WalkError;
+        let step = self
+            .inner
+            .next(
+                max_files.max(1) as usize,
+                std::time::Duration::from_millis(wait_ms as u64),
+            )
+            .map_err(|error| {
+                let code = match &error {
+                    WalkError::CodeFolder => "ECODEFOLDER",
+                    WalkError::ProjectFolder => "EPROJECTFOLDER",
+                    WalkError::Cancelled => "ECANCELLED",
+                    WalkError::Io { code, .. } => code.as_str(),
+                };
+                let message = match &error {
+                    WalkError::Io { message, path, .. } => format!("{message} ({path})"),
+                    other => other.to_string(),
+                };
+                Error::new(Status::GenericFailure, format!("{code}: {message}"))
+            })?;
+        Ok(FolderWalkStep {
+            files: step
+                .files
+                .into_iter()
+                .map(|file| FoundAudioFile {
+                    path: file.path,
+                    size: file.size as f64,
+                    mtime_ms: file.modified_ms,
+                })
+                .collect(),
+            directories: step.directories as f64,
+            done: step.done,
+        })
+    }
+
+    #[napi]
+    pub fn stop(&mut self) {
+        self.inner.stop();
+    }
+}
+
+#[napi(object)]
+pub struct TrackTagsRequest {
+    pub path: String,
+    /// Read the embedded cover and store it in `artworkDirectory`.
+    pub include_picture: bool,
+}
+
+#[napi(object)]
+#[derive(Default)]
+pub struct TrackTagsResult {
+    pub ok: bool,
+    /// For failures: an errno name when the file could not be read, "EFORMAT" when it is not a
+    /// valid audio file.
+    pub error_code: Option<String>,
+    pub error_message: Option<String>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub genre: Option<String>,
+    pub composer: Option<String>,
+    pub disc: Option<String>,
+    pub track_number: Option<u32>,
+    pub disk_number: Option<u32>,
+    pub year: Option<i64>,
+    pub bpm: Option<f64>,
+    pub replay_gain_track_db: Option<f64>,
+    pub duration: f64,
+    pub container: Option<String>,
+    pub sample_rate: Option<u32>,
+    pub bit_rate: Option<f64>,
+    /// Where the cover was stored (`cover-<sha1>.png` in the artwork directory).
+    pub artwork_path: Option<String>,
+}
+
+fn tag_pool() -> &'static rayon::ThreadPool {
+    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(2, 8);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|index| format!("playhead-tags-{index}"))
+            .build()
+            .expect("tag reader pool")
+    })
+}
+
+fn read_one(
+    request: &TrackTagsRequest,
+    artwork_directory: Option<&std::path::Path>,
+) -> TrackTagsResult {
+    use playhead_core::tags::{read_track_tags, TagReadError};
+    let include_picture = request.include_picture && artwork_directory.is_some();
+    match read_track_tags(std::path::Path::new(&request.path), include_picture) {
+        Ok(tags) => {
+            let artwork_path = match (tags.picture.as_deref(), artwork_directory) {
+                (Some(bytes), Some(directory)) => {
+                    playhead_core::artwork::store_cover(directory, bytes)
+                        .ok()
+                        .map(|path| path.to_string_lossy().into_owned())
+                }
+                _ => None,
+            };
+            TrackTagsResult {
+                ok: true,
+                title: tags.title,
+                artist: tags.artist,
+                album: tags.album,
+                album_artist: tags.album_artist,
+                genre: tags.genre,
+                composer: tags.composer,
+                disc: tags.disc,
+                track_number: tags.track_number,
+                disk_number: tags.disk_number,
+                year: tags.year,
+                bpm: tags.bpm,
+                replay_gain_track_db: tags.replay_gain_track_db,
+                duration: tags.duration,
+                container: tags.container,
+                sample_rate: tags.sample_rate,
+                bit_rate: tags.bit_rate,
+                artwork_path,
+                ..Default::default()
+            }
+        }
+        Err(TagReadError::Io { code, message }) => TrackTagsResult {
+            error_code: Some(code),
+            error_message: Some(message),
+            ..Default::default()
+        },
+        Err(TagReadError::Format(message)) => TrackTagsResult {
+            error_code: Some("EFORMAT".into()),
+            error_message: Some(message),
+            ..Default::default()
+        },
+    }
+}
+
+/// Reads tags for several files in parallel and stores their covers. Blocking: call it from a
+/// worker thread, in batches, so a scan can be cancelled between batches.
+#[napi]
+pub fn read_track_tags_batch(
+    requests: Vec<TrackTagsRequest>,
+    artwork_directory: Option<String>,
+) -> Vec<TrackTagsResult> {
+    use rayon::prelude::*;
+    let directory = artwork_directory.map(PathBuf::from);
+    tag_pool().install(|| {
+        requests
+            .par_iter()
+            .map(|request| read_one(request, directory.as_deref()))
+            .collect()
+    })
+}
+
+#[napi(object)]
+pub struct WatchFolder {
+    pub id: String,
+    pub path: String,
+}
+
+/// Receives the id of a folder whose contents changed. Does not keep the process alive.
+type FolderChangeListener = ThreadsafeFunction<String, (), String, Status, false, true>;
+
+/// Recursive watcher for library folders: reports each changed folder once things settle.
+#[napi]
+pub struct LibraryWatcher {
+    inner: Option<playhead_core::watch::LibraryWatcher>,
+}
+
+#[napi]
+impl LibraryWatcher {
+    /// Fails when a folder cannot be watched recursively, so the caller can fall back.
+    #[napi(constructor)]
+    pub fn new(
+        folders: Vec<WatchFolder>,
+        extensions: Vec<String>,
+        quiet_period_ms: u32,
+        listener: FolderChangeListener,
+    ) -> Result<Self> {
+        let listener = Arc::new(listener);
+        let folders = folders
+            .into_iter()
+            .map(|folder| playhead_core::watch::WatchedFolder {
+                id: folder.id,
+                path: PathBuf::from(folder.path),
+            })
+            .collect();
+        let inner = playhead_core::watch::LibraryWatcher::start(
+            folders,
+            extensions,
+            std::time::Duration::from_millis(u64::from(quiet_period_ms)),
+            Arc::new(move |id| {
+                listener.call(id, ThreadsafeFunctionCallMode::NonBlocking);
+            }),
+        )
+        .map_err(|message| Error::new(Status::GenericFailure, message))?;
+        Ok(Self { inner: Some(inner) })
+    }
+
+    #[napi]
+    pub fn close(&mut self) {
+        if let Some(mut inner) = self.inner.take() {
+            inner.close();
+        }
     }
 }

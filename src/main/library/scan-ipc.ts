@@ -6,6 +6,7 @@ import type { LibraryFolder } from "../../shared/library";
 import type { LibraryScanRequest, LibraryScanResult } from "../../shared/library-scan";
 import { electron } from "../electron";
 import { writeArtwork } from "../artwork";
+import { loadedNativeModulePath } from "../native/native";
 import { readLibraryState } from "./store";
 import { ScanService } from "./scan-service";
 import createWorker from "./scan-worker?nodeWorker";
@@ -13,7 +14,8 @@ import createWorker from "./scan-worker?nodeWorker";
 export function registerScanIpc() {
   const { app, dialog, ipcMain } = electron;
   const service = new ScanService({
-    createWorker: (data) => createWorker({ workerData: data }),
+    createWorker: (data) =>
+      createWorker({ workerData: { ...data, nativeModulePath: loadedNativeModulePath() } }),
     getTracks: async () => (await readLibraryState()).tracks,
     artworkDirectory: join(app.getPath("userData"), "artwork"),
     writeArtwork,
