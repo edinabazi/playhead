@@ -933,6 +933,20 @@ export function App() {
     document.documentElement.style.setProperty("--window-radius", `${windowCornerRadius}px`);
   }, [windowCornerRadius]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const enabled = appTransparency < 1;
+    const apply = window.playhead?.setWindowBackdrop;
+    if (!apply) return;
+    void apply({ enabled, cornerRadius: windowCornerRadius }).then((applied) => {
+      if (cancelled) return;
+      document.documentElement.classList.toggle("native-backdrop", Boolean(applied));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [appTransparency, windowCornerRadius]);
+
   const persistLibrary = useCallback(
     async (nextState: LibraryState, explicitTracks?: ExplicitTrackPatch) => {
       libraryRef.current = nextState;

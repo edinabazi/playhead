@@ -209,6 +209,7 @@ export type NativeModule = {
   ): Promise<void>;
   pruneWaveformCache(directory: string, maxBytes?: number): Promise<void>;
   clearWaveformCache(directory: string): Promise<void>;
+  setWindowBackdrop?(handle: Buffer, enabled: boolean, cornerRadius: number): boolean;
 };
 
 let loaded: NativeModule | null | undefined;

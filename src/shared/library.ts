@@ -619,6 +619,7 @@ export type PlayheadApi = {
   toggleMaximizeWindow: () => Promise<void>;
   closeWindow: () => Promise<void>;
   moveWindowTo: (x: number, y: number) => Promise<void>;
+  setWindowBackdrop?: (options: { enabled: boolean; cornerRadius: number }) => Promise<boolean>;
   trackEvent: (eventName: string, properties?: Record<string, string | number | boolean>) => void;
   onMediaCommand: (callback: (command: MediaCommand) => void) => () => void;
   onFolderChanged: (callback: (folderId: string) => void) => () => void;

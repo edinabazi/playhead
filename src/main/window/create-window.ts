@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import { electron } from "../electron";
+import { defaultWindowCornerRadius } from "../../shared/library";
 import { keepPlaybackWindowAlive } from "./background-playback";
+import { applyWindowBackdrop } from "./window-controls";
 import { minimumWindowSize, readWindowState, saveWindowState } from "./window-state";
 
 const { app, BrowserWindow, nativeImage, shell } = electron;
@@ -59,6 +61,7 @@ export function createWindow(isQuitting: () => boolean): Electron.BrowserWindow 
     keepPlaybackWindowAlive(event, win, isQuitting());
   });
   if (savedState?.maximized) win.maximize();
+  if (isMac) applyWindowBackdrop(win, true, defaultWindowCornerRadius);
 
   if (process.env.ELECTRON_RENDERER_URL) {
     win.loadURL(process.env.ELECTRON_RENDERER_URL);

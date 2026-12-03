@@ -267,6 +267,8 @@ const api: PlayheadApi = {
   toggleMaximizeWindow: () => ipcRenderer.invoke("window:toggle-maximize"),
   closeWindow: () => ipcRenderer.invoke("window:close"),
   moveWindowTo: (x: number, y: number) => ipcRenderer.invoke("window:move-to", x, y),
+  setWindowBackdrop: (options: { enabled: boolean; cornerRadius: number }) =>
+    ipcRenderer.invoke("window:set-backdrop", options),
   trackEvent: (eventName: string, properties?: Record<string, string | number | boolean>) => {
     void ipcRenderer.invoke("telemetry:track", eventName, properties);
   },

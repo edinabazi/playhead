@@ -1416,3 +1416,42 @@ impl FileWatcher {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn playhead_set_macos_backdrop(
+        raw_view: *mut std::ffi::c_void,
+        enabled: bool,
+        corner_radius: f64,
+    ) -> bool;
+}
+
+/// Attaches or updates a native behind-window blur backdrop clipped to `corner_radius` on macOS.
+/// Returns `true` when applied natively, or `false` on unsupported platforms.
+#[napi]
+pub fn set_window_backdrop(handle: Buffer, enabled: bool, corner_radius: f64) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let bytes: &[u8] = handle.as_ref();
+        if bytes.len() != std::mem::size_of::<usize>() {
+            return false;
+        }
+        let mut raw = [0u8; std::mem::size_of::<usize>()];
+        raw.copy_from_slice(bytes);
+        let ptr = usize::from_ne_bytes(raw) as *mut std::ffi::c_void;
+        if ptr.is_null() {
+            return false;
+        }
+        let radius = if corner_radius.is_finite() {
+            corner_radius.max(0.0)
+        } else {
+            0.0
+        };
+        unsafe { playhead_set_macos_backdrop(ptr, enabled, radius) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, enabled, corner_radius);
+        false
+    }
+}
