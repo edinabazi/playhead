@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0
+
+### New
+
+- **Rebuilt audio & library engine:** Playhead’s core playback, library storage, folder scanning, tag editing, and audio analysis have been rebuilt from the ground up in Rust for native speed and reliability — including Opus support and seamless, automatic migration of your existing library on launch.
+- **True window backdrop blur on macOS:** Playhead now uses real macOS behind-window blur that follows your window corner radius and transitions smoothly from translucent glass to solid opaque.
+
+### Improved
+
+- **Much faster startup and large-library browsing:** Opening Playhead, switching playlists, sorting columns, and searching large libraries (even 100,000+ tracks) now happen near-instantly using a fraction of the memory.
+- **Smoother scrolling and artwork loading:** Eliminated layout jank and redundant row re-renders in long track lists, and cached album artwork in memory so covers appear immediately.
+- **Lower idle CPU and battery use:** Playhead now rests cleanly with minimal background activity while paused.
+- **Better Linux audio and packaging:** Improved PipeWire/ALSA behavior and broader distro compatibility for `.deb` and `.AppImage` builds.
+
 ## 0.3.0
 
 ### New

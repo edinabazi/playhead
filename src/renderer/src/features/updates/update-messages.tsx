@@ -23,6 +23,47 @@ function Thanks({ user, issue }: { user: string; issue: number }) {
 }
 
 export const updateMessagesByVersion: Record<string, UpdateMessage> = {
+  "0.4.0": {
+    title: "Welcome to Playhead 0.4",
+    description: (
+      <>
+        <h3>New</h3>
+        <ul>
+          <li>
+            <strong>Rebuilt audio &amp; library engine:</strong> Playhead’s core playback, library
+            storage, folder scanning, tag editing, and audio analysis have been rebuilt from the
+            ground up in Rust for native speed and reliability — including Opus support and
+            automatic migration of your existing library.
+          </li>
+          <li>
+            <strong>True window backdrop blur on macOS:</strong> real behind-window blur that
+            follows your window corner radius and transitions smoothly from translucent glass to
+            solid opaque.
+          </li>
+        </ul>
+        <h3>Improved</h3>
+        <ul>
+          <li>
+            <strong>Much faster startup and large-library browsing:</strong> opening Playhead,
+            switching playlists, sorting columns, and searching huge libraries (100,000+ tracks) now
+            feel near-instant with a fraction of the memory use.
+          </li>
+          <li>
+            <strong>Smoother scrolling and artwork loading:</strong> eliminated layout jank in long
+            track lists and added in-memory artwork caching so covers appear immediately.
+          </li>
+          <li>
+            <strong>Lower idle CPU and battery use</strong> while paused.
+          </li>
+          <li>
+            <strong>Better Linux audio and packaging</strong> with improved PipeWire/ALSA behavior
+            and broader distro compatibility.
+          </li>
+        </ul>
+      </>
+    ),
+    buttonLabel: "Got it",
+  },
   "0.3.0": {
     title: "Welcome to Playhead 0.3",
     description: (
