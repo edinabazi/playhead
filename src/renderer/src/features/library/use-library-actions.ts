@@ -12,12 +12,14 @@ function uniqueValidTrackIds(
   trackIds: string[],
   tracks: LibraryState["tracks"],
   blockedTrackIds = new Set<string>(),
+  allowUnloadedIds = false,
 ): string[] {
   const seen = new Set<string>();
   const nextTrackIds: string[] = [];
 
   for (const trackId of trackIds) {
-    if (!tracks[trackId] || blockedTrackIds.has(trackId) || seen.has(trackId)) continue;
+    if ((!allowUnloadedIds && !tracks[trackId]) || blockedTrackIds.has(trackId) || seen.has(trackId))
+      continue;
     seen.add(trackId);
     nextTrackIds.push(trackId);
   }
@@ -44,6 +46,7 @@ function getTracksById(
 export function useLibraryActions({
   library,
   availableTracks,
+  pagedMode = false,
   persistLibrary,
   setIsCreatePlaylistOpen,
   setTracksPendingPlaylistCreation,
@@ -55,6 +58,7 @@ export function useLibraryActions({
 }: {
   library: LibraryState;
   availableTracks?: LibraryState["tracks"];
+  pagedMode?: boolean;
   persistLibrary: (nextState: LibraryState) => Promise<void>;
   setIsCreatePlaylistOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setTracksPendingPlaylistCreation: React.Dispatch<React.SetStateAction<LibraryTrack[]>>;
@@ -344,6 +348,7 @@ export function useLibraryActions({
         trackIds,
         tracksForActions,
         new Set(playlist.trackIds),
+        pagedMode,
       );
       if (trackIdsToAdd.length === 0) return;
 
@@ -373,12 +378,17 @@ export function useLibraryActions({
 
       showSimpleActionToast(`${trackIdsToAdd.length} tracks added to ${playlist.name}.`);
     },
-    [library, persistLibrary, tracksForActions],
+    [library, pagedMode, persistLibrary, tracksForActions],
   );
 
   const addTracksToTag = useCallback(
     async (trackIds: string[], tag: LibraryTag) => {
-      const trackIdsToAdd = uniqueValidTrackIds(trackIds, tracksForActions, new Set(tag.trackIds));
+      const trackIdsToAdd = uniqueValidTrackIds(
+        trackIds,
+        tracksForActions,
+        new Set(tag.trackIds),
+        pagedMode,
+      );
       if (trackIdsToAdd.length === 0) return;
 
       const now = new Date().toISOString();
@@ -407,7 +417,7 @@ export function useLibraryActions({
 
       showSimpleActionToast(`${trackIdsToAdd.length} tracks tagged ${tag.name}.`);
     },
-    [library, persistLibrary, tracksForActions],
+    [library, pagedMode, persistLibrary, tracksForActions],
   );
 
   const removeTracksFromSelectedTag = useCallback(

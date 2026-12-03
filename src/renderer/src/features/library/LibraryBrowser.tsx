@@ -14,6 +14,11 @@ export function LibraryBrowser({
   emptyLabel,
   artists,
   albums,
+  totalCount,
+  getArtist,
+  getAlbum,
+  onVisibleRangeChange,
+  onResolveCollectionTrackIds,
   selectedItemIds = [],
   scrollKey,
   initialScrollTop = 0,
@@ -28,6 +33,11 @@ export function LibraryBrowser({
   emptyLabel: string;
   artists?: LibraryArtist[];
   albums?: LibraryAlbum[];
+  totalCount?: number;
+  getArtist?: (index: number) => LibraryArtist | undefined;
+  getAlbum?: (index: number) => LibraryAlbum | undefined;
+  onVisibleRangeChange?: (startIndex: number, endIndex: number) => void;
+  onResolveCollectionTrackIds?: (kind: "artist" | "album", ids: string[]) => Promise<string[]>;
   selectedItemIds?: string[];
   scrollKey: string;
   initialScrollTop?: number;
@@ -43,6 +53,7 @@ export function LibraryBrowser({
   const MusicIcon = icons.music;
   const ChevronRightIcon = icons["chevron-right"];
   const rows = artists || albums || [];
+  const rowCount = totalCount ?? rows.length;
   const selectedItemIdSet = new Set(selectedItemIds);
   const [contextMenu, setContextMenu] = useState<{
     point: MenuAnchorPoint;
@@ -55,7 +66,12 @@ export function LibraryBrowser({
     totalHeight,
     onScroll,
     scrollToOffset,
-  } = useVirtualList({ itemCount: rows.length, itemHeight: 56 });
+  } = useVirtualList({ itemCount: rowCount, itemHeight: 56 });
+
+  useEffect(() => {
+    if (!onVisibleRangeChange || virtualRows.length === 0) return;
+    onVisibleRangeChange(virtualRows[0].index, virtualRows[virtualRows.length - 1].index);
+  }, [onVisibleRangeChange, virtualRows]);
 
   useEffect(() => {
     if (container) scrollToOffset(initialScrollTop);
@@ -83,19 +99,25 @@ export function LibraryBrowser({
   const openContextMenu = (
     item: LibraryArtist | LibraryAlbum,
     items: Array<LibraryArtist | LibraryAlbum>,
+    kind: "artist" | "album",
     event: React.MouseEvent<HTMLDivElement>,
   ) => {
     event.preventDefault();
     const actionItems = selectedItemIdSet.has(item.id)
       ? items.filter((row) => selectedItemIdSet.has(row.id))
       : [item];
+    const point = { x: event.clientX, y: event.clientY, align: "left" as const };
     const trackIds = Array.from(new Set(actionItems.flatMap((row) => row.trackIds)));
-    if (trackIds.length === 0) return;
-
-    setContextMenu({
-      point: { x: event.clientX, y: event.clientY, align: "left" },
-      trackIds,
-    });
+    if (trackIds.length > 0) {
+      setContextMenu({ point, trackIds });
+      return;
+    }
+    if (onResolveCollectionTrackIds) {
+      const ids = actionItems.length > 0 ? actionItems.map((row) => row.id) : [item.id];
+      void onResolveCollectionTrackIds(kind, ids).then((resolved) => {
+        if (resolved.length > 0) setContextMenu({ point, trackIds: resolved });
+      });
+    }
   };
 
   return (
@@ -109,20 +131,32 @@ export function LibraryBrowser({
             onScrollPositionChange(event.currentTarget.scrollTop);
           }}
         >
-          {rows.length === 0 ? (
+          {rowCount === 0 ? (
             <div className="flex h-full min-h-[180px] items-center justify-center rounded-[28px] border border-white/10 bg-white/[0.025] text-[14px] text-muted-foreground">
               {emptyLabel}
             </div>
           ) : (
             <div className="relative" style={{ height: totalHeight + 32 }}>
-              {artists &&
+              {(artists || getArtist) &&
                 virtualRows.map(({ index, start }) => {
-                  const artist = artists[index];
+                  const artist = getArtist ? getArtist(index) : artists?.[index];
+                  if (!artist) {
+                    return (
+                      <div
+                        key={`artist-loading-${index}`}
+                        className="absolute inset-x-0 flex h-[54px] items-center px-3"
+                        style={{ top: start }}
+                      >
+                        <div className="h-3.5 w-40 animate-pulse rounded-full bg-white/[0.06]" />
+                      </div>
+                    );
+                  }
+                  const artistTrackCount = artist.trackCount ?? artist.trackIds.length;
                   return (
                     <TrackCell
                       key={artist.id}
                       style={{ position: "absolute", top: start, height: 54 }}
-                      draggable
+                      draggable={artist.trackIds.length > 0}
                       selected={selectedItemIdSet.has(artist.id)}
                       onClick={(event) => onSelectArtist?.(artist, event)}
                       onDoubleClick={() => onActivateArtist?.(artist)}
@@ -131,9 +165,9 @@ export function LibraryBrowser({
                       }}
                       onContextMenu={(event) => {
                         if (!selectedItemIdSet.has(artist.id)) onSelectArtist?.(artist);
-                        openContextMenu(artist, artists, event);
+                        openContextMenu(artist, artists || [], "artist", event);
                       }}
-                      onDragStart={(event) => startCollectionDrag(artist, artists, event)}
+                      onDragStart={(event) => startCollectionDrag(artist, artists || [], event)}
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-3 pr-6">
                         <ArtistArtwork artist={artist} fallbackIcon={icons.user} />
@@ -148,8 +182,7 @@ export function LibraryBrowser({
                       </div>
                       <div className="flex shrink-0 items-center gap-0 text-[13px] font-medium tabular-nums text-muted-foreground">
                         <span>
-                          {artist.trackIds.length}{" "}
-                          {artist.trackIds.length === 1 ? "track" : "tracks"}
+                          {artistTrackCount} {artistTrackCount === 1 ? "track" : "tracks"}
                         </span>
                         <span className="grid size-8 place-items-center rounded-full text-muted-foreground transition group-hover:text-foreground">
                           <ChevronRightIcon size={17} strokeWidth={1.8} />
@@ -158,9 +191,21 @@ export function LibraryBrowser({
                     </TrackCell>
                   );
                 })}
-              {albums &&
+              {(albums || getAlbum) &&
                 virtualRows.map(({ index, start }) => {
-                  const album = albums[index];
+                  const album = getAlbum ? getAlbum(index) : albums?.[index];
+                  if (!album) {
+                    return (
+                      <div
+                        key={`album-loading-${index}`}
+                        className="absolute inset-x-0 flex h-[54px] items-center px-3"
+                        style={{ top: start }}
+                      >
+                        <div className="h-3.5 w-44 animate-pulse rounded-full bg-white/[0.06]" />
+                      </div>
+                    );
+                  }
+                  const albumTrackCount = album.trackCount ?? album.trackIds.length;
                   const artworkSrc = album.artwork?.dataUrl || album.artwork?.src || null;
                   const subtitle = [album.artist, album.year].filter(Boolean).join(" · ");
 
@@ -168,7 +213,7 @@ export function LibraryBrowser({
                     <TrackCell
                       key={album.id}
                       style={{ position: "absolute", top: start, height: 54 }}
-                      draggable
+                      draggable={album.trackIds.length > 0}
                       selected={selectedItemIdSet.has(album.id)}
                       onClick={(event) => onSelectAlbum?.(album, event)}
                       onDoubleClick={() => onActivateAlbum?.(album)}
@@ -177,9 +222,9 @@ export function LibraryBrowser({
                       }}
                       onContextMenu={(event) => {
                         if (!selectedItemIdSet.has(album.id)) onSelectAlbum?.(album);
-                        openContextMenu(album, albums, event);
+                        openContextMenu(album, albums || [], "album", event);
                       }}
-                      onDragStart={(event) => startCollectionDrag(album, albums, event)}
+                      onDragStart={(event) => startCollectionDrag(album, albums || [], event)}
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-3 pr-6">
                         <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-[12px] bg-white/10 text-muted-foreground">
@@ -188,6 +233,8 @@ export function LibraryBrowser({
                               className="size-full object-contain"
                               src={artworkSrc}
                               alt=""
+                              decoding="async"
+                              loading="lazy"
                               draggable={false}
                             />
                           ) : (
@@ -205,7 +252,7 @@ export function LibraryBrowser({
                       </div>
                       <div className="flex shrink-0 items-center gap-4 text-[13px] font-medium tabular-nums text-muted-foreground">
                         <span>
-                          {album.trackIds.length} {album.trackIds.length === 1 ? "track" : "tracks"}
+                          {albumTrackCount} {albumTrackCount === 1 ? "track" : "tracks"}
                         </span>
                         <span className="grid size-8 place-items-center rounded-full text-muted-foreground transition group-hover:text-foreground">
                           <ChevronRightIcon size={17} strokeWidth={1.8} />

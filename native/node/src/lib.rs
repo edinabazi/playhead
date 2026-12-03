@@ -477,6 +477,7 @@ pub struct TrackQueryInput {
     pub sort_direction: Option<String>,
     pub offset: Option<f64>,
     pub limit: Option<f64>,
+    pub skip_count: Option<bool>,
     pub now_ms: Option<f64>,
 }
 
@@ -492,6 +493,7 @@ impl From<TrackQueryInput> for TrackQuery {
             sort_direction: input.sort_direction,
             offset: input.offset.map(|v| v.max(0.0) as u64),
             limit: input.limit.map(|v| v.max(0.0) as u64),
+            skip_count: input.skip_count,
             now_ms: input.now_ms.map(|v| v as i64),
         }
     }
@@ -510,6 +512,7 @@ pub struct ArtistSummaryResult {
     pub name: String,
     pub track_count: f64,
     pub artwork_src: Option<String>,
+    pub artwork_srcs: Vec<String>,
 }
 
 #[napi(object)]
@@ -574,6 +577,13 @@ impl LibraryDatabase {
     #[napi]
     pub fn load_json_sync(&self) -> Result<String> {
         with_db(&self.db, |db| db.load_json())
+    }
+
+    /// Resolves to the non-track `LibraryState` keys (`tracks` is `{}`), fast at 100k+ tracks.
+    #[napi]
+    pub fn load_shell_json(&self) -> AsyncTask<Blocking<String>> {
+        let db = self.db.clone();
+        Blocking::task(move || with_db(&db, |db| db.load_shell_json()))
     }
 
     /// Applies a patch in one transaction off the main thread.
@@ -645,6 +655,7 @@ impl LibraryDatabase {
                         name: item.name,
                         track_count: item.track_count as f64,
                         artwork_src: item.artwork_src,
+                        artwork_srcs: item.artwork_srcs,
                     })
                     .collect(),
             })
@@ -694,6 +705,48 @@ impl LibraryDatabase {
                 total_duration: summary.total_duration,
             })
         })
+    }
+
+    #[napi]
+    pub fn query_track_index(
+        &self,
+        query: TrackQueryInput,
+        track_id: String,
+    ) -> AsyncTask<Blocking<Option<f64>>> {
+        let db = self.db.clone();
+        let query: TrackQuery = query.into();
+        Blocking::task(move || {
+            Ok(with_db(&db, |db| db.query_track_index(&query, &track_id))?.map(|idx| idx as f64))
+        })
+    }
+
+    #[napi]
+    pub fn count_smart_playlist_draft(
+        &self,
+        match_mode: String,
+        rules_json: String,
+        now_ms: Option<f64>,
+    ) -> AsyncTask<Blocking<f64>> {
+        let db = self.db.clone();
+        let now_ms = now_ms.map(|v| v as i64);
+        Blocking::task(move || {
+            let count = with_db(&db, |db| {
+                db.count_smart_playlist_draft(&match_mode, &rules_json, now_ms)
+            })?;
+            Ok(count as f64)
+        })
+    }
+
+    #[napi]
+    pub fn get_folder_trees_json(&self) -> AsyncTask<Blocking<String>> {
+        let db = self.db.clone();
+        Blocking::task(move || with_db(&db, |db| db.get_folder_trees_json()))
+    }
+
+    #[napi]
+    pub fn find_duplicate_groups(&self) -> AsyncTask<Blocking<Vec<Vec<String>>>> {
+        let db = self.db.clone();
+        Blocking::task(move || with_db(&db, |db| db.find_duplicate_groups()))
     }
 
     #[napi]

@@ -18,10 +18,13 @@ import { normalizeTrackListSettings } from "../../shared/track-list";
 import type {
   NativeAlbumPage,
   NativeArtistPage,
+  NativeFolderTreeNode,
+  NativeLibraryShell,
   NativeLibrarySummary,
   NativeTrackPage,
   NativeTrackQuery,
 } from "../../shared/native";
+import type { SmartPlaylistRule } from "../../shared/smart-playlist";
 import {
   loadNativeModule,
   type NativeKeyedJson,
@@ -219,6 +222,55 @@ export async function writeLibraryState(state: LibraryState): Promise<LibrarySta
 
 export async function writeLibraryPatch(patch: LibraryStatePatch): Promise<LibraryState> {
   return enqueueOperation(async () => {
+    const database = getLibraryDatabase();
+    // Fast path: when SQLite is initialized and full state is not cached in main, apply the patch
+    // directly to SQLite without loading 100k+ tracks into main-process memory.
+    if (database && database.isInitialized() && !cachedLibraryState && database.getTracksByIds) {
+      const { tracks: trackPatch, ...changes } = patch;
+      const upserts: Array<[string, LibraryTrack]> = [];
+      const deletes = trackPatch?.deletes ?? [];
+      if (trackPatch) {
+        const upsertEntries = Object.entries(trackPatch.upserts);
+        if (upsertEntries.length > 0) {
+          const existingRows = await database.getTracksByIds(upsertEntries.map(([id]) => id));
+          const existingById = new Map<string, LibraryTrack>(
+            existingRows.map((raw) => {
+              const parsed = JSON.parse(raw) as LibraryTrack;
+              return [parsed.id, parsed];
+            }),
+          );
+          for (const [trackId, track] of upsertEntries) {
+            const nextTrack = preserveAnalyzedTrack(
+              stripTrackArtwork(track),
+              existingById.get(trackId),
+            );
+            upserts.push([trackId, nextTrack]);
+          }
+        }
+      }
+      const changedKeys = libraryStateKeys.filter((key) => key in changes);
+      await database.applyPatch({
+        upserts: encodeTracks(upserts),
+        deletes,
+        state: changedKeys.map((key) =>
+          encodeStateValue(key, (changes as Record<string, unknown>)[key]),
+        ),
+      });
+      if (changedKeys.includes("selectedSource") || changedKeys.includes("settings")) {
+        const runtime = await readLibraryRuntimeState();
+        const nextSelectedSource =
+          "selectedSource" in changes
+            ? (changes.selectedSource ?? null)
+            : (runtime?.selectedSource ?? null);
+        const nextSession =
+          "settings" in changes && changes.settings
+            ? changes.settings.session
+            : (runtime?.session ?? defaultAppSettings().session);
+        await writeLibraryRuntimeValues(nextSelectedSource, nextSession);
+      }
+      return emptyLibraryState();
+    }
+
     const current = await loadLibraryState();
     const { tracks: trackPatch, ...changes } = patch;
     let tracks = current.tracks;
@@ -239,7 +291,6 @@ export async function writeLibraryPatch(patch: LibraryStatePatch): Promise<Libra
       await writeLibraryRuntimeState(nextState);
     }
 
-    const database = getLibraryDatabase();
     if (database) {
       await database.applyPatch({
         upserts: encodeTracks(upserts),
@@ -257,6 +308,11 @@ export async function writeLibraryPatch(patch: LibraryStatePatch): Promise<Libra
 
 export async function writeLibrarySessionSettings(session: SessionSettings): Promise<LibraryState> {
   return enqueueOperation(async () => {
+    if (!cachedLibraryState && getLibraryDatabase()?.isInitialized()) {
+      const runtime = await readLibraryRuntimeState();
+      await writeLibraryRuntimeValues(runtime?.selectedSource ?? null, session);
+      return emptyLibraryState();
+    }
     const current = await loadLibraryState();
     const nextState = {
       ...current,
@@ -273,6 +329,15 @@ export async function writeLibraryTrackAnalysis(
   bpm: number,
 ): Promise<LibraryState> {
   return enqueueOperation(async () => {
+    const database = getLibraryDatabase();
+    if (!cachedLibraryState && database?.isInitialized() && database.getTracksByIds) {
+      const rows = await database.getTracksByIds([trackId]);
+      if (rows.length === 0) return emptyLibraryState();
+      const track = JSON.parse(rows[0]) as LibraryTrack;
+      const updated: LibraryTrack = { ...track, bpm, bpmSource: "analysis" as const };
+      await database.applyPatch({ upserts: encodeTracks([[trackId, updated]]) });
+      return emptyLibraryState();
+    }
     const current = await loadLibraryState();
     const track = current.tracks[trackId];
     if (!track) return current;
@@ -288,7 +353,6 @@ export async function writeLibraryTrackAnalysis(
         },
       },
     };
-    const database = getLibraryDatabase();
     if (database) {
       await database.applyPatch({ upserts: encodeTracks([[trackId, nextState.tracks[trackId]]]) });
     } else {
@@ -303,6 +367,14 @@ export async function writeLibrarySelectedSource(
   selectedSource: SelectedSource | null,
 ): Promise<LibraryState> {
   return enqueueOperation(async () => {
+    if (!cachedLibraryState && getLibraryDatabase()?.isInitialized()) {
+      const runtime = await readLibraryRuntimeState();
+      await writeLibraryRuntimeValues(
+        selectedSource,
+        runtime?.session ?? defaultAppSettings().session,
+      );
+      return emptyLibraryState();
+    }
     const current = await loadLibraryState();
     const nextState = { ...current, selectedSource };
     await writeLibraryRuntimeState(nextState);
@@ -396,6 +468,101 @@ export async function getLibrarySummary(): Promise<NativeLibrarySummary | null> 
   return database.librarySummary();
 }
 
+export async function queryLibraryTrackIndex(
+  query: NativeTrackQuery,
+  trackId: string,
+): Promise<number | null> {
+  const database = await ensureQueryDatabase();
+  if (!database?.queryTrackIndex) return null;
+  return database.queryTrackIndex(query, trackId);
+}
+
+export async function countSmartPlaylistDraft(
+  match: "all" | "any",
+  rules: SmartPlaylistRule[],
+  nowMs?: number,
+): Promise<number | null> {
+  const database = await ensureQueryDatabase();
+  if (!database?.countSmartPlaylistDraft) return null;
+  return database.countSmartPlaylistDraft(match, JSON.stringify(rules), nowMs);
+}
+
+export async function getLibraryFolderTrees(): Promise<NativeFolderTreeNode[] | null> {
+  const database = await ensureQueryDatabase();
+  if (!database?.getFolderTreesJson) return null;
+  const raw = await database.getFolderTreesJson();
+  return JSON.parse(raw) as NativeFolderTreeNode[];
+}
+
+export async function findLibraryDuplicates(): Promise<LibraryTrack[][] | null> {
+  const database = await ensureQueryDatabase();
+  if (!database?.findDuplicateGroups) return null;
+  const groups = await database.findDuplicateGroups();
+  return groups.map((group) => group.map((raw) => JSON.parse(raw) as LibraryTrack));
+}
+
+/**
+ * Loads only the library shell (folders, playlists, tags, settings, summary, folder trees, and
+ * just the active/queued tracks) without parsing the full track table into memory. Returns null
+ * when SQLite is unavailable so the renderer falls back to `readLibraryState`.
+ */
+export async function readLibraryShellState(): Promise<NativeLibraryShell<LibraryState> | null> {
+  await operationQueue.catch(() => undefined);
+  const database = getLibraryDatabase();
+  if (!database?.loadShellJson || !database.librarySummary || !database.getTracksByIds) {
+    return null;
+  }
+  const analysisEntries = await readTrackAnalysisJournal();
+  if (!database.isInitialized() || analysisEntries.length > 0) {
+    // One-time migration from library.json or folding a legacy journal.
+    await loadLibraryState();
+    // Release full cachedLibraryState so subsequent patches stay on the fast SQLite path.
+    cachedLibraryState = null;
+  }
+  const db = getLibraryDatabase();
+  if (!db?.loadShellJson || !db.librarySummary || !db.getTracksByIds) return null;
+
+  const [shellRaw, runtimeState, summary, folderTreesRaw] = await Promise.all([
+    db.loadShellJson(),
+    readLibraryRuntimeState(),
+    db.librarySummary(),
+    db.getFolderTreesJson ? db.getFolderTreesJson() : Promise.resolve("[]"),
+  ]);
+  const parsed = await normalizeLibraryState(JSON.parse(shellRaw) as Partial<LibraryState>);
+  const state: LibraryState = runtimeState
+    ? {
+        ...parsed,
+        selectedSource: runtimeState.selectedSource,
+        settings: { ...parsed.settings, session: runtimeState.session },
+      }
+    : parsed;
+  if (!state.settings.library.showSubfolders && state.selectedSource?.type === "folder") {
+    state.selectedSource = { type: "folder", id: state.selectedSource.id };
+  }
+
+  // Hydrate only the active track and queued tracks so startup playback/queue work immediately.
+  const hydrateIds = new Set<string>();
+  const { session } = state.settings;
+  if (session.activeTrackId) hydrateIds.add(session.activeTrackId);
+  for (const item of session.queue.items) hydrateIds.add(item.trackId);
+  for (const item of session.queue.shuffledItems) hydrateIds.add(item.trackId);
+  if (hydrateIds.size > 0) {
+    const rows = await db.getTracksByIds(Array.from(hydrateIds));
+    const tracks: Record<string, LibraryTrack> = {};
+    for (const raw of rows) {
+      const track = JSON.parse(raw) as LibraryTrack;
+      tracks[track.id] = track;
+    }
+    state.tracks = tracks;
+  }
+
+  return {
+    state,
+    summary,
+    folderTrees: JSON.parse(folderTreesRaw) as NativeFolderTreeNode[],
+  };
+}
+
 async function writeLibraryStateFile(state: LibraryState): Promise<void> {
   const database = getLibraryDatabase();
   if (database) {
@@ -424,12 +591,16 @@ async function writeLibraryJsonFile(state: LibraryState): Promise<void> {
 }
 
 async function writeLibraryRuntimeState(state: LibraryState): Promise<void> {
+  await writeLibraryRuntimeValues(state.selectedSource, state.settings.session);
+}
+
+async function writeLibraryRuntimeValues(
+  selectedSource: SelectedSource | null,
+  session: SessionSettings,
+): Promise<void> {
   const filePath = libraryRuntimePath();
   const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
-  const runtime: LibraryRuntimeState = {
-    selectedSource: state.selectedSource,
-    session: state.settings.session,
-  };
+  const runtime: LibraryRuntimeState = { selectedSource, session };
 
   await mkdir(dirname(filePath), { recursive: true });
   try {

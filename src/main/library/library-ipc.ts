@@ -30,13 +30,18 @@ import { readTrackMetadata, saveTrackMetadata } from "../metadata/metadata";
 import { watchLibraryFolders } from "./folder-watcher";
 import { registerScanIpc } from "./scan-ipc";
 import {
+  countSmartPlaylistDraft,
+  findLibraryDuplicates,
+  getLibraryFolderTrees,
   getLibrarySummary,
   getLibraryTracksByIds,
   listLibraryAlbums,
   listLibraryArtists,
   normalizeLibraryState,
   queryLibraryTrackIds,
+  queryLibraryTrackIndex,
   queryLibraryTracks,
+  readLibraryShellState,
   readLibraryState,
   writeLibrarySelectedSource,
   writeLibraryPatch,
@@ -44,6 +49,7 @@ import {
   writeLibraryState,
   writeLibraryTrackAnalysis,
 } from "./store";
+import type { SmartPlaylistRule } from "../../shared/smart-playlist";
 import { clearWaveformCache, readWaveformCache, writeWaveformCache } from "./waveform-cache";
 import { readBpmCache, writeBpmCache } from "./bpm-cache";
 import {
@@ -137,6 +143,39 @@ const artworkHeaders = {
   "Content-Type": "image/png",
 };
 
+// Content-addressed artwork tiles (`cover-<hash>.png`) are immutable, so caching them in RAM
+// avoids repeated disk stat/open/stream syscalls while scrolling through large libraries.
+const maxArtworkCacheBytes = 32 * 1024 * 1024;
+const maxCachedArtworkFileBytes = 2 * 1024 * 1024;
+const artworkCache = new Map<string, Buffer>();
+let artworkCacheBytes = 0;
+
+function getCachedArtwork(key: string): Buffer | null {
+  const hit = artworkCache.get(key);
+  if (!hit) return null;
+  artworkCache.delete(key);
+  artworkCache.set(key, hit);
+  return hit;
+}
+
+function setCachedArtwork(key: string, bytes: Buffer): void {
+  if (bytes.byteLength > maxCachedArtworkFileBytes) return;
+  const existing = artworkCache.get(key);
+  if (existing) {
+    artworkCacheBytes -= existing.byteLength;
+    artworkCache.delete(key);
+  }
+  while (artworkCacheBytes + bytes.byteLength > maxArtworkCacheBytes && artworkCache.size > 0) {
+    const oldestKey = artworkCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = artworkCache.get(oldestKey);
+    artworkCache.delete(oldestKey);
+    if (oldest) artworkCacheBytes -= oldest.byteLength;
+  }
+  artworkCache.set(key, bytes);
+  artworkCacheBytes += bytes.byteLength;
+}
+
 async function handleMediaRequest(request: Request): Promise<Response> {
   return fileResponse(decodeMediaPath(request.url), request);
 }
@@ -156,10 +195,32 @@ async function handleArtworkRequest(request: Request): Promise<Response> {
     const filePath = decodeArtworkPath(request.url);
     if (!isArtworkPathAllowed(filePath)) return new Response(null, { status: 403 });
 
-    const fileInfo = await stat(filePath);
+    const resolvedPath = resolve(filePath);
+    const cached = getCachedArtwork(resolvedPath);
+    if (cached) {
+      return new Response(cached as unknown as BodyInit, {
+        headers: {
+          ...artworkHeaders,
+          "Content-Length": String(cached.byteLength),
+        },
+      });
+    }
+
+    const fileInfo = await stat(resolvedPath);
     if (!fileInfo.isFile()) return new Response(null, { status: 404 });
 
-    return new Response(Readable.toWeb(createReadStream(filePath)) as BodyInit, {
+    if (fileInfo.size <= maxCachedArtworkFileBytes) {
+      const bytes = await readFile(resolvedPath);
+      setCachedArtwork(resolvedPath, bytes);
+      return new Response(bytes as unknown as BodyInit, {
+        headers: {
+          ...artworkHeaders,
+          "Content-Length": String(bytes.byteLength),
+        },
+      });
+    }
+
+    return new Response(Readable.toWeb(createReadStream(resolvedPath)) as BodyInit, {
       headers: {
         ...artworkHeaders,
         "Content-Length": String(fileInfo.size),
@@ -220,6 +281,7 @@ export function registerLibraryIpc(): void {
   protocol.handle("playhead-artwork", handleArtworkRequest);
 
   ipcMain.handle("library:get-state", () => readLibraryState());
+  ipcMain.handle("library:get-shell-state", () => readLibraryShellState());
 
   ipcMain.handle("library:save-state", async (_event, state: LibraryState) => {
     await writeLibraryState(state);
@@ -235,6 +297,10 @@ export function registerLibraryIpc(): void {
   ipcMain.handle("library:query-track-ids", (_event, query: NativeTrackQuery) =>
     queryLibraryTrackIds(query),
   );
+  ipcMain.handle(
+    "library:query-track-index",
+    (_event, query: NativeTrackQuery, trackId: string) => queryLibraryTrackIndex(query, trackId),
+  );
   ipcMain.handle("library:get-tracks-by-ids", (_event, ids: string[]) =>
     getLibraryTracksByIds(ids),
   );
@@ -249,6 +315,13 @@ export function registerLibraryIpc(): void {
       listLibraryAlbums(search, offset, limit),
   );
   ipcMain.handle("library:get-summary", () => getLibrarySummary());
+  ipcMain.handle(
+    "library:count-smart-playlist-draft",
+    (_event, match: "all" | "any", rules: SmartPlaylistRule[], nowMs?: number) =>
+      countSmartPlaylistDraft(match, rules, nowMs),
+  );
+  ipcMain.handle("library:get-folder-trees", () => getLibraryFolderTrees());
+  ipcMain.handle("library:find-duplicates", () => findLibraryDuplicates());
 
   ipcMain.handle(
     "library:analyze-audio",
@@ -349,7 +422,7 @@ export function registerLibraryIpc(): void {
     await clearWaveformCache(join(app.getPath("userData"), "waveforms"));
   });
 
-  ipcMain.handle("library:export-backup", async (_event, state: LibraryState) => {
+  ipcMain.handle("library:export-backup", async (_event, state?: LibraryState) => {
     const result = await dialog.showSaveDialog({
       title: "Export Playhead Backup",
       defaultPath: "playhead-library-backup.json",
@@ -357,7 +430,10 @@ export function registerLibraryIpc(): void {
     });
 
     if (result.canceled || !result.filePath) return false;
-    await writeFile(result.filePath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
+    // Always export the complete authoritative library from disk/SQLite so paged renderers never
+    // export a partial track table.
+    const fullState = (await readLibraryState()) ?? state;
+    await writeFile(result.filePath, `${JSON.stringify(fullState, null, 2)}\n`, "utf8");
     return true;
   });
 

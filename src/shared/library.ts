@@ -3,6 +3,8 @@ import type {
   NativeAnalysisRequest,
   NativeAnalysisResult,
   NativeArtistPage,
+  NativeFolderTreeNode,
+  NativeLibraryShell,
   NativeLibrarySummary,
   NativePlaybackApi,
   NativeTrackPage,
@@ -12,7 +14,7 @@ import type { LibraryScanProgress, LibraryScanRequest, LibraryScanResult } from 
 import type { PlaybackCopyResult } from "./playback";
 import type { TrackLyrics } from "./lyrics";
 import { defaultTrackListSettings, type TrackListSettings } from "./track-list";
-import type { SmartPlaylist } from "./smart-playlist";
+import type { SmartPlaylist, SmartPlaylistRule } from "./smart-playlist";
 
 export const libraryTrackMetadataVersion = 2;
 
@@ -476,22 +478,31 @@ export type PlayheadApi = {
   onLyricsChanged: (callback: (trackId: string) => void) => () => void;
   getAppVersion: () => Promise<string>;
   getLibraryState: () => Promise<LibraryState>;
+  getLibraryShellState?: () => Promise<NativeLibraryShell<LibraryState> | null>;
   saveLibraryState: (state: LibraryState) => Promise<void>;
   saveLibraryPatch: (patch: LibraryStatePatch) => Promise<void>;
-  queryLibraryTracks: (query: NativeTrackQuery) => Promise<NativeTrackPage<LibraryTrack> | null>;
-  queryLibraryTrackIds: (query: NativeTrackQuery) => Promise<string[] | null>;
-  getLibraryTracksByIds: (ids: string[]) => Promise<LibraryTrack[] | null>;
-  listLibraryArtists: (
+  queryLibraryTracks?: (query: NativeTrackQuery) => Promise<NativeTrackPage<LibraryTrack> | null>;
+  queryLibraryTrackIds?: (query: NativeTrackQuery) => Promise<string[] | null>;
+  queryLibraryTrackIndex?: (query: NativeTrackQuery, trackId: string) => Promise<number | null>;
+  getLibraryTracksByIds?: (ids: string[]) => Promise<LibraryTrack[] | null>;
+  listLibraryArtists?: (
     search?: string,
     offset?: number,
     limit?: number,
   ) => Promise<NativeArtistPage | null>;
-  listLibraryAlbums: (
+  listLibraryAlbums?: (
     search?: string,
     offset?: number,
     limit?: number,
   ) => Promise<NativeAlbumPage | null>;
-  getLibrarySummary: () => Promise<NativeLibrarySummary | null>;
+  getLibrarySummary?: () => Promise<NativeLibrarySummary | null>;
+  countSmartPlaylistDraft?: (
+    match: "all" | "any",
+    rules: SmartPlaylistRule[],
+    nowMs?: number,
+  ) => Promise<number | null>;
+  getLibraryFolderTrees?: () => Promise<NativeFolderTreeNode[] | null>;
+  findLibraryDuplicates?: () => Promise<LibraryTrack[][] | null>;
   /** Decodes a local file once in the native core. Null when the core cannot handle it. */
   analyzeAudioFile: (
     path: string,

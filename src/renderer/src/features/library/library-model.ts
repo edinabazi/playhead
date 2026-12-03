@@ -21,6 +21,7 @@ export type LibraryArtist = {
   name: string;
   artworkSet: LibraryTrack["artwork"][];
   trackIds: string[];
+  trackCount?: number;
 };
 
 export type LibraryAlbum = {
@@ -29,6 +30,7 @@ export type LibraryAlbum = {
   artist: string;
   artwork?: LibraryTrack["artwork"];
   trackIds: string[];
+  trackCount?: number;
   year?: number;
 };
 

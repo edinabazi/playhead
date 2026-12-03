@@ -13,12 +13,17 @@ vi.mock("../../electron", () => ({
 }));
 
 import {
+  countSmartPlaylistDraft,
+  findLibraryDuplicates,
+  getLibraryFolderTrees,
   getLibrarySummary,
   getLibraryTracksByIds,
   listLibraryAlbums,
   listLibraryArtists,
   queryLibraryTrackIds,
+  queryLibraryTrackIndex,
   queryLibraryTracks,
+  readLibraryShellState,
   readLibraryState,
   resetLibraryStoreCache,
   writeLibraryPatch,
@@ -296,5 +301,54 @@ describe.skipIf(!loadNativeModule())("library database store", () => {
 
     const fetched = await getLibraryTracksByIds(["t3", "t1"]);
     expect(fetched?.map((t) => t.id)).toEqual(["t3", "t1"]);
+
+    // Shell state loads metadata + summary + folder trees + ONLY active/queued tracks.
+    resetLibraryStoreCache();
+    const shell = await readLibraryShellState();
+    expect(shell?.summary.trackCount).toBe(3);
+    expect(Object.keys(shell?.state.tracks ?? {})).toEqual([]);
+    expect(shell?.folderTrees[0]).toMatchObject({
+      path: "/music",
+      trackCount: 3,
+      directTrackCount: 2,
+    });
+    expect(shell?.folderTrees[0]?.children[0]).toMatchObject({
+      name: "sub",
+      trackCount: 1,
+    });
+
+    // Track index lookup + live smart-playlist draft count + folder trees + duplicates.
+    expect(
+      await queryLibraryTrackIndex(
+        { sourceType: "library-tracks", sortColumn: "bpm", sortDirection: "desc" },
+        "t2",
+      ),
+    ).toBe(1);
+    expect(
+      await countSmartPlaylistDraft("all", [
+        { id: "d1", field: "genre", operator: "contains", value: "techno" },
+      ]),
+    ).toBe(2);
+    expect((await getLibraryFolderTrees())?.length).toBe(1);
+
+    // Duplicate detection in SQLite
+    await writeLibraryPatch({
+      tracks: {
+        upserts: {
+          t1dup: track("t1dup", {
+            folderId: "f1",
+            path: "/music/copy-alpha.mp3",
+            fileName: "copy-alpha.mp3",
+            title: "Alpha!",
+            artist: "dj nova",
+            duration: 301,
+          }),
+        },
+        deletes: [],
+      },
+    });
+    const duplicates = await findLibraryDuplicates();
+    expect(duplicates?.length).toBe(1);
+    expect(duplicates?.[0]?.map((t) => t.id).sort()).toEqual(["t1", "t1dup"]);
   });
 });

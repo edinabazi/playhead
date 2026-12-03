@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   DialogOverlay,
@@ -15,18 +15,35 @@ import { findDuplicateGroups } from "./duplicates";
 /** Read-only list of likely duplicates; removing files stays with the user. */
 export function DuplicatesDialog({
   tracks,
+  pagedMode = false,
   onPlay,
   onShowInFolder,
   onClose,
 }: {
   tracks: LibraryTrack[];
+  pagedMode?: boolean;
   onPlay: (track: LibraryTrack) => void;
   onShowInFolder: (track: LibraryTrack) => void;
   onClose: () => void;
 }) {
   const icons = useIcons();
   const FolderIcon = icons["folder-search"];
-  const groups = useMemo(() => findDuplicateGroups(tracks), [tracks]);
+  const [sqlGroups, setSqlGroups] = useState<LibraryTrack[][] | null>(null);
+  useEffect(() => {
+    const findDuplicates = window.playhead?.findLibraryDuplicates;
+    if (!pagedMode || !findDuplicates) return;
+    let cancelled = false;
+    void findDuplicates()
+      .then((found) => {
+        if (!cancelled && found) setSqlGroups(found);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [pagedMode]);
+  const localGroups = useMemo(() => (pagedMode ? [] : findDuplicateGroups(tracks)), [pagedMode, tracks]);
+  const groups = pagedMode ? (sqlGroups ?? []) : localGroups;
   const copies = groups.reduce((sum, group) => sum + group.length - 1, 0);
   const fileManagerName = getNativeFileManagerName();
 

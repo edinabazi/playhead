@@ -25,15 +25,24 @@ export type NativeLibraryDatabase = {
   trackCount(): number;
   loadJson(): Promise<string>;
   loadJsonSync(): string;
+  loadShellJson?(): Promise<string>;
   applyPatch(patch: NativeLibraryPatch): Promise<void>;
   applyPatchSync(patch: NativeLibraryPatch): void;
   backupTo(path: string): void;
   queryTracks?(query: NativeTrackQuery): Promise<NativeTrackPage<string>>;
   queryTrackIds?(query: NativeTrackQuery): Promise<string[]>;
+  queryTrackIndex?(query: NativeTrackQuery, trackId: string): Promise<number | null>;
   getTracksByIds?(ids: string[]): Promise<string[]>;
   listArtists?(search?: string | null, offset?: number, limit?: number): Promise<NativeArtistPage>;
   listAlbums?(search?: string | null, offset?: number, limit?: number): Promise<NativeAlbumPage>;
   librarySummary?(): Promise<NativeLibrarySummary>;
+  countSmartPlaylistDraft?(
+    matchMode: string,
+    rulesJson: string,
+    nowMs?: number,
+  ): Promise<number>;
+  getFolderTreesJson?(): Promise<string>;
+  findDuplicateGroups?(): Promise<string[][]>;
   close(): void;
 };
 

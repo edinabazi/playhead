@@ -33,6 +33,10 @@ function LoadingTracksText() {
 
 export function TrackList({
   tracks,
+  totalCount,
+  getTrack,
+  onVisibleRangeChange,
+  resolveScrollIndex,
   settings,
   onSettingsChange,
   activeTrackId,
@@ -72,6 +76,14 @@ export function TrackList({
   onScrolledToTrack,
 }: {
   tracks: LibraryTrack[];
+  /** Total row count when backed by paged SQLite queries (defaults to `tracks.length`). */
+  totalCount?: number;
+  /** Row accessor when backed by paged SQLite queries (defaults to `tracks[index]`). */
+  getTrack?: (index: number) => LibraryTrack | undefined;
+  /** Notifies the paged loader which virtual rows are currently visible. */
+  onVisibleRangeChange?: (startIndex: number, endIndex: number) => void;
+  /** Resolves the row index of `trackId` across the full query when scrolling in paged mode. */
+  resolveScrollIndex?: (trackId: string) => Promise<number | null>;
   settings: TrackListSettings;
   onSettingsChange: (settings: TrackListSettings) => void;
   activeTrackId: string | null;
@@ -135,8 +147,9 @@ export function TrackList({
         .filter((track): track is LibraryTrack => Boolean(track)),
     [selectedTrackIds, trackById],
   );
+  const rowCount = totalCount ?? tracks.length;
   const virtualList = useVirtualList({
-    itemCount: tracks.length,
+    itemCount: rowCount,
     itemHeight: trackRowHeight,
   });
   const {
@@ -151,6 +164,11 @@ export function TrackList({
   const restoredScroll = useRef<{ container: HTMLDivElement; key: string } | null>(null);
 
   useEffect(() => {
+    if (!onVisibleRangeChange || rows.length === 0) return;
+    onVisibleRangeChange(rows[0].index, rows[rows.length - 1].index);
+  }, [onVisibleRangeChange, rows]);
+
+  useEffect(() => {
     if (!container) return;
     if (restoredScroll.current?.container === container && restoredScroll.current.key === scrollKey)
       return;
@@ -162,21 +180,38 @@ export function TrackList({
   useEffect(() => {
     if (!scrollToTrackId || !container) return;
 
-    const index = tracks.findIndex((track) => track.id === scrollToTrackId);
-    if (index >= 0) {
-      scrollToIndex(index, scrollToTrackAlign);
-      onScrollPositionChange(container.scrollTop);
-      if (focusScrolledTrack) container.focus({ preventScroll: true });
+    let cancelled = false;
+    const scrollToResolved = (index: number | null) => {
+      if (cancelled) return;
+      if (index !== null && index >= 0) {
+        scrollToIndex(index, scrollToTrackAlign);
+        onScrollPositionChange(container.scrollTop);
+        if (focusScrolledTrack) container.focus({ preventScroll: true });
+      }
+      onScrolledToTrack();
+    };
+
+    const localIndex = tracks.findIndex((track) => track.id === scrollToTrackId);
+    if (localIndex >= 0 && totalCount === undefined) {
+      scrollToResolved(localIndex);
+    } else if (resolveScrollIndex) {
+      void resolveScrollIndex(scrollToTrackId).then(scrollToResolved);
+    } else {
+      scrollToResolved(localIndex >= 0 ? localIndex : null);
     }
-    onScrolledToTrack();
+    return () => {
+      cancelled = true;
+    };
   }, [
     container,
     onScrollPositionChange,
     onScrolledToTrack,
+    resolveScrollIndex,
     scrollToIndex,
     scrollToTrackId,
     scrollToTrackAlign,
     focusScrolledTrack,
+    totalCount,
     tracks,
   ]);
 
@@ -191,7 +226,7 @@ export function TrackList({
         <div
           role="table"
           aria-label="Tracks"
-          aria-rowcount={tracks.length + 1}
+          aria-rowcount={rowCount + 1}
           className="flex min-h-0 flex-1 flex-col"
           style={{ minWidth: layout.minWidth }}
         >
@@ -217,7 +252,7 @@ export function TrackList({
             className="thin-scrollbar no-drag mt-1 min-h-0 flex-1 overflow-y-auto pr-2"
             onScroll={handleScroll}
           >
-            {tracks.length === 0 ? (
+            {rowCount === 0 ? (
               <div className="flex h-[calc(100%-1rem)] min-h-[180px] items-center justify-center rounded-[28px] border border-white/10 bg-white/[0.025] text-[14px] text-muted-foreground">
                 {isLoading ? (
                   <LoadingTracksText />
@@ -237,8 +272,18 @@ export function TrackList({
                 transition={{ duration: 0.14 }}
               >
                 {rows.map(({ index, start }) => {
-                  const track = tracks[index];
-                  if (!track) return null;
+                  const track = getTrack ? getTrack(index) : tracks[index];
+                  if (!track) {
+                    return (
+                      <div
+                        key={`loading-${index}`}
+                        className="absolute inset-x-0 flex h-[54px] items-center rounded-[18px] px-3"
+                        style={{ top: start }}
+                      >
+                        <div className="h-3.5 w-48 animate-pulse rounded-full bg-white/[0.06]" />
+                      </div>
+                    );
+                  }
 
                   const isFavorite = favoriteTrackSet.has(track.id);
                   const isSelected = selectedTrackSet.has(track.id);
@@ -248,7 +293,11 @@ export function TrackList({
                     dropIndicator?.trackId === track.id && dropIndicator.edge === "after";
 
                   return (
-                    <div key={track.id} className="absolute inset-x-0" style={{ top: start }}>
+                    <div
+                      key={track.id}
+                      className="absolute inset-x-0"
+                      style={{ top: start, contain: "layout style" }}
+                    >
                       {showBeforeLine && <DropIndicator />}
                       <TrackListRow
                         track={track}

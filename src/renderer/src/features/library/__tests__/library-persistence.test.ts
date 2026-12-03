@@ -79,4 +79,28 @@ describe("createLibrarySaver", () => {
     expect(api.saveLibraryState).not.toHaveBeenCalled();
     expect(api.saveLibraryPatch).not.toHaveBeenCalled();
   });
+
+  it("never infers deletes or calls saveLibraryState in paged shell mode", async () => {
+    const api = {
+      saveLibraryState: vi.fn().mockResolvedValue(undefined),
+      saveLibraryPatch: vi.fn().mockResolvedValue(undefined),
+    };
+    const saver = createLibrarySaver(() => api);
+    const shell = library([track("a"), track("b")]);
+    saver.markShellSaved(shell);
+
+    // Dropping "b" from the partial renderer cache must NOT delete "b" from SQLite.
+    const next = { ...shell, tracks: { a: shell.tracks.a }, favoriteTrackIds: ["a"] };
+    await saver.save(next);
+    expect(api.saveLibraryState).not.toHaveBeenCalled();
+    expect(api.saveLibraryPatch).toHaveBeenCalledWith({ favoriteTrackIds: ["a"] });
+
+    // Explicit track upserts/deletes (e.g. from scan or folder removal) are forwarded verbatim.
+    const added = track("c", "New");
+    await saver.save(next, { upserts: { c: added }, deletes: ["b"] });
+    expect(api.saveLibraryPatch).toHaveBeenLastCalledWith({
+      tracks: { upserts: { c: added }, deletes: ["b"] },
+    });
+    expect(api.saveLibraryState).not.toHaveBeenCalled();
+  });
 });

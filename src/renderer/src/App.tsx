@@ -6,10 +6,9 @@ import {
   PlaybackLoadError,
   waitForPlayback,
 } from "@/features/player/local-playback";
-import { LyricsPanel } from "@/features/lyrics/LyricsPanel";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, MotionConfig } from "framer-motion";
-import Hls from "hls.js";
+import type Hls from "hls.js";
 import WaveSurfer, { type WaveSurferOptions } from "wavesurfer.js";
 import {
   type AppearanceSettings,
@@ -29,6 +28,7 @@ import {
   type PlaybackSettings,
   type PlaylistExportFormat,
   type PlaylistImportTrack,
+  type ScannedFolder,
   type SoundCloudCollection,
   type TrackMarker,
   type PlaybackQueue,
@@ -43,7 +43,7 @@ import { getMediaArtworkSrc } from "@/lib/artwork";
 import { isEditableTarget } from "@/lib/dom";
 import { formatTime } from "@/lib/format";
 import { moveItem, moveItemsBeforeOrAfter } from "@/lib/list";
-import { MetadataDialog, type MetadataDialogState } from "@/features/metadata/MetadataDialog";
+import type { MetadataDialogState } from "@/features/metadata/MetadataDialog";
 import { Player } from "@/features/player/Player";
 import { QueueSidebar } from "@/features/player/QueueSidebar";
 import type { SleepTimer } from "@/features/player/SleepTimerButton";
@@ -64,17 +64,14 @@ import {
   type LastfmPlaybackSession,
 } from "@/features/player/lastfm-scrobble";
 import { CreatePlaylistDialog } from "@/features/playlists/CreatePlaylistDialog";
-import {
-  SmartPlaylistDialog,
-  type SmartPlaylistDraft,
-} from "@/features/playlists/SmartPlaylistDialog";
+import type { SmartPlaylistDraft } from "@/features/playlists/SmartPlaylistDialog";
 import type { SmartPlaylist } from "../../shared/smart-playlist";
 import { setMediaActionHandler, updateMediaPosition } from "@/features/player/media-session";
 import { PlaybackClock } from "@/features/player/playback-clock";
 import { limitWaveformProgressRendering } from "@/features/waveform/waveform";
 import type { RepeatMode } from "@/features/player/types";
-import { TrackSearchDialog, type SearchSelectContext } from "@/features/search/TrackSearchDialog";
-import { SettingsDialog, type AdvancedSettingsAction } from "@/features/settings/SettingsDialog";
+import type { SearchSelectContext } from "@/features/search/TrackSearchDialog";
+import type { AdvancedSettingsAction } from "@/features/settings/SettingsDialog";
 import { DeletePlaylistDialog } from "@/features/sidebar/DeletePlaylistDialog";
 import { DeleteTagDialog } from "@/features/sidebar/DeleteTagDialog";
 import { RemoveFolderDialog } from "@/features/sidebar/RemoveFolderDialog";
@@ -87,7 +84,7 @@ import { resumePosition, withTrackPosition } from "@/features/player/track-posit
 import { useSoundCloudLikes } from "@/features/soundcloud/use-soundcloud-likes";
 import { useSoundCloudPlaylistActions } from "@/features/soundcloud/use-soundcloud-playlist-actions";
 import { getErrorMessage } from "@/lib/errors";
-import { UpdateMessageDialog, type UpdateMessage } from "@/features/updates/UpdateMessageDialog";
+import type { UpdateMessage } from "@/features/updates/UpdateMessageDialog";
 import { updateMessagesByVersion } from "@/features/updates/update-messages";
 import {
   showFolderActionToast,
@@ -124,15 +121,25 @@ import {
   createPlaylist,
   getLibraryCollectionsFromTracks,
   getSourceTracksFromParts,
+  getTrackAlbum,
   getTrackAlbumId,
+  getTrackArtist,
   getTrackArtistId,
   mergeScannedFolder,
   mergeScannedLibraryState,
 } from "@/features/library/library-model";
-import { getPathName } from "@/features/library/folder-tree";
+import { getPathName, type FolderTreeNode } from "@/features/library/folder-tree";
+import {
+  albumSummaryToLibraryAlbum,
+  artistSummaryToLibraryArtist,
+  sourceToTrackQuery,
+  usePagedCollection,
+  usePagedTrackList,
+} from "@/features/library/use-paged-library";
+import type { ExplicitTrackPatch } from "@/features/library/library-persistence";
+import type { NativeLibrarySummary } from "../../shared/native";
 import { useLibraryActions } from "@/features/library/use-library-actions";
 import { EmptyLibraryState } from "@/features/library/EmptyLibraryState";
-import { DuplicatesDialog } from "@/features/library/DuplicatesDialog";
 import { LibraryDetailHeader } from "@/features/library/LibraryDetailHeader";
 import { LibraryBrowser } from "@/features/library/LibraryBrowser";
 import { normalizeSourceForMode } from "@/features/library/source";
@@ -141,6 +148,32 @@ import { usePlayerKeyboardShortcuts } from "@/hooks/use-player-keyboard-shortcut
 import { useWindowDrag } from "@/hooks/use-window-drag";
 import type { MenuAnchorPoint } from "@/lib/menu-position";
 import { TrackRowMenu } from "@/features/tracks/TrackRowMenu";
+
+const LyricsPanel = lazy(() =>
+  import("@/features/lyrics/LyricsPanel").then((m) => ({ default: m.LyricsPanel })),
+);
+const MetadataDialog = lazy(() =>
+  import("@/features/metadata/MetadataDialog").then((m) => ({ default: m.MetadataDialog })),
+);
+const SmartPlaylistDialog = lazy(() =>
+  import("@/features/playlists/SmartPlaylistDialog").then((m) => ({
+    default: m.SmartPlaylistDialog,
+  })),
+);
+const TrackSearchDialog = lazy(() =>
+  import("@/features/search/TrackSearchDialog").then((m) => ({ default: m.TrackSearchDialog })),
+);
+const SettingsDialog = lazy(() =>
+  import("@/features/settings/SettingsDialog").then((m) => ({ default: m.SettingsDialog })),
+);
+const DuplicatesDialog = lazy(() =>
+  import("@/features/library/DuplicatesDialog").then((m) => ({ default: m.DuplicatesDialog })),
+);
+const UpdateMessageDialog = lazy(() =>
+  import("@/features/updates/UpdateMessageDialog").then((m) => ({
+    default: m.UpdateMessageDialog,
+  })),
+);
 
 const waveformCachePeakRate = waveformAnalysisPeakRate;
 const waveformCacheMaxPeaks = waveformAnalysisMaxPeaks;
@@ -584,21 +617,92 @@ export function App() {
     setSoundCloudTracksByCollection,
   });
   const [batchAnalysis, setBatchAnalysis] = useState<BatchAnalysisState>(emptyBatchAnalysisState);
+  const [pagedMode, setPagedMode] = useState(false);
+  const [libraryRevision, setLibraryRevision] = useState(0);
+  const [librarySummary, setLibrarySummary] = useState<NativeLibrarySummary | null>(null);
+  const [sqlFolderTrees, setSqlFolderTrees] = useState<FolderTreeNode[] | undefined>(undefined);
+  const [hydratedTracksById, setHydratedTracksById] = useState<Record<string, LibraryTrack>>({});
 
-  const allTracks = useMemo(() => Object.values(library.tracks), [library.tracks]);
-  const libraryCollections = useMemo(
-    () => getLibraryCollectionsFromTracks(library.tracks),
-    [library.tracks],
-  );
-  const libraryArtists = libraryCollections.artists;
-  const libraryAlbums = libraryCollections.albums;
+  const refreshPagedMetadata = useCallback(() => {
+    setLibraryRevision((rev) => rev + 1);
+    const getSummary = window.playhead?.getLibrarySummary;
+    const getTrees = window.playhead?.getLibraryFolderTrees;
+    if (getSummary) {
+      void getSummary()
+        .then((summary) => {
+          if (summary) setLibrarySummary(summary);
+        })
+        .catch(() => undefined);
+    }
+    if (getTrees) {
+      void getTrees()
+        .then((trees) => {
+          if (trees) setSqlFolderTrees(trees);
+        })
+        .catch(() => undefined);
+    }
+  }, []);
+
   const trackListSettings = useMemo(
     () => normalizeTrackListSettings(library.settings.session.trackList),
     [library.settings.session.trackList],
   );
+  const activeTrackQuery = useMemo(
+    () =>
+      sourceToTrackQuery(
+        library.selectedSource,
+        trackListSettings.sort,
+        library.settings.library.showSubfolders,
+      ),
+    [library.selectedSource, library.settings.library.showSubfolders, trackListSettings.sort],
+  );
+  const isLocalPagedTrackSource = pagedMode && Boolean(activeTrackQuery);
+  const pagedTrackList = usePagedTrackList({
+    enabled: isLocalPagedTrackSource,
+    query: activeTrackQuery,
+    trackKeys: library.trackKeys,
+    revision: libraryRevision,
+  });
+  const fetchArtistPage = useCallback(async (offset: number, limit: number) => {
+    const page = await window.playhead?.listLibraryArtists?.(undefined, offset, limit);
+    if (!page) return null;
+    return { total: page.total, items: page.items.map(artistSummaryToLibraryArtist) };
+  }, []);
+  const fetchAlbumPage = useCallback(async (offset: number, limit: number) => {
+    const page = await window.playhead?.listLibraryAlbums?.(undefined, offset, limit);
+    if (!page) return null;
+    return { total: page.total, items: page.items.map(albumSummaryToLibraryAlbum) };
+  }, []);
+  const pagedArtists = usePagedCollection({
+    enabled: pagedMode && library.selectedSource?.type === "library-artists",
+    revision: libraryRevision,
+    fetchPageFn: fetchArtistPage,
+  });
+  const pagedAlbums = usePagedCollection({
+    enabled: pagedMode && library.selectedSource?.type === "library-albums",
+    revision: libraryRevision,
+    fetchPageFn: fetchAlbumPage,
+  });
+
+  const allTracks = useMemo(
+    () => (pagedMode ? pagedTrackList.loadedTracks : Object.values(library.tracks)),
+    [library.tracks, pagedMode, pagedTrackList.loadedTracks],
+  );
+  const libraryCollections = useMemo(
+    () =>
+      pagedMode
+        ? { artists: [], albums: [] }
+        : getLibraryCollectionsFromTracks(library.tracks),
+    [library.tracks, pagedMode],
+  );
+  const libraryArtists = pagedMode ? pagedArtists.loadedItems : libraryCollections.artists;
+  const libraryAlbums = pagedMode ? pagedAlbums.loadedItems : libraryCollections.albums;
   const sourceTracks = useMemo(() => {
     if (library.selectedSource?.type === "soundcloud" && library.selectedSource.id) {
       return soundcloudTracksByCollection[library.selectedSource.id] || [];
+    }
+    if (pagedMode) {
+      return pagedTrackList.loadedTracks;
     }
     return getSourceTracksFromParts({
       favoriteTrackIds: library.favoriteTrackIds,
@@ -617,33 +721,76 @@ export function App() {
     library.smartPlaylists,
     library.tags,
     library.tracks,
+    pagedMode,
+    pagedTrackList.loadedTracks,
     soundcloudTracksByCollection,
   ]);
   // Detected keys live beside the scanned tracks; attach them for display and sorting.
   const keyedSourceTracks = useMemo(() => {
+    if (isLocalPagedTrackSource) return sourceTracks;
     const keys = library.trackKeys;
     if (!keys || Object.keys(keys).length === 0) return sourceTracks;
     return sourceTracks.map((track) =>
       keys[track.id] ? { ...track, musicalKey: keys[track.id] } : track,
     );
-  }, [library.trackKeys, sourceTracks]);
+  }, [isLocalPagedTrackSource, library.trackKeys, sourceTracks]);
   const tracks = useMemo(
-    () => sortTrackList(keyedSourceTracks, trackListSettings.sort),
-    [keyedSourceTracks, trackListSettings.sort],
+    () =>
+      isLocalPagedTrackSource
+        ? keyedSourceTracks
+        : sortTrackList(keyedSourceTracks, trackListSettings.sort),
+    [isLocalPagedTrackSource, keyedSourceTracks, trackListSettings.sort],
   );
   const allPlayableTracksById = useMemo(
     () => ({
+      ...hydratedTracksById,
       ...library.tracks,
+      ...pagedTrackList.loadedTracksById,
       ...Object.fromEntries(
         Object.values(soundcloudTracksByCollection)
           .flat()
           .map((track) => [track.id, track]),
       ),
     }),
-    [library.tracks, soundcloudTracksByCollection],
+    [hydratedTracksById, library.tracks, pagedTrackList.loadedTracksById, soundcloudTracksByCollection],
   );
-  const libraryTrackCount = useMemo(() => Object.keys(library.tracks).length, [library.tracks]);
+  const libraryTrackCount = useMemo(
+    () =>
+      pagedMode && librarySummary ? librarySummary.trackCount : Object.keys(library.tracks).length,
+    [library.tracks, librarySummary, pagedMode],
+  );
+  const libraryArtistCount =
+    pagedMode && librarySummary ? librarySummary.artistCount : libraryArtists.length;
+  const libraryAlbumCount =
+    pagedMode && librarySummary ? librarySummary.albumCount : libraryAlbums.length;
   const activeTrack = activeTrackId ? allPlayableTracksById[activeTrackId] : null;
+
+  // In paged mode, hydrate any active/queued track IDs not yet in the local cache.
+  useEffect(() => {
+    if (!pagedMode) return;
+    const getByIds = window.playhead?.getLibraryTracksByIds;
+    if (!getByIds) return;
+    const needed = new Set<string>();
+    if (activeTrackId && !allPlayableTracksById[activeTrackId]) needed.add(activeTrackId);
+    for (const item of library.settings.session.queue.items) {
+      if (!allPlayableTracksById[item.trackId]) needed.add(item.trackId);
+    }
+    if (needed.size === 0) return;
+    let cancelled = false;
+    void getByIds(Array.from(needed))
+      .then((found) => {
+        if (cancelled || !found?.length) return;
+        setHydratedTracksById((prev) => {
+          const next = { ...prev };
+          for (const track of found) next[track.id] = track;
+          return next;
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTrackId, allPlayableTracksById, library.settings.session.queue.items, pagedMode]);
   // SoundCloud likes count as loved, so hearts match what the user sees on SoundCloud.
   const favoriteTrackIds = useMemo(
     () =>
@@ -665,14 +812,56 @@ export function App() {
     setPlayerTrackMenuPoint(null);
   }, [activeTrack?.id]);
 
-  const selectedLibraryArtist =
-    library.selectedSource?.type === "library-artist"
-      ? libraryArtists.find((artist) => artist.id === library.selectedSource?.id) || null
-      : null;
-  const selectedLibraryAlbum =
-    library.selectedSource?.type === "library-album"
-      ? libraryAlbums.find((album) => album.id === library.selectedSource?.id) || null
-      : null;
+  const selectedLibraryArtist = useMemo(() => {
+    if (library.selectedSource?.type !== "library-artist") return null;
+    const found = libraryArtists.find((artist) => artist.id === library.selectedSource?.id);
+    if (found) return found;
+    if (pagedMode && pagedTrackList.loadedTracks.length > 0) {
+      const sample = pagedTrackList.loadedTracks[0];
+      const artworkSet = pagedTrackList.loadedTracks
+        .map((t) => t.artwork)
+        .filter((a): a is NonNullable<LibraryTrack["artwork"]> => Boolean(a?.src || a?.dataUrl))
+        .slice(0, 4);
+      return {
+        id: library.selectedSource.id || "",
+        name: getTrackArtist(sample),
+        artworkSet,
+        trackIds: [],
+        trackCount: pagedTrackList.totalCount,
+      };
+    }
+    return null;
+  }, [
+    library.selectedSource,
+    libraryArtists,
+    pagedMode,
+    pagedTrackList.loadedTracks,
+    pagedTrackList.totalCount,
+  ]);
+  const selectedLibraryAlbum = useMemo(() => {
+    if (library.selectedSource?.type !== "library-album") return null;
+    const found = libraryAlbums.find((album) => album.id === library.selectedSource?.id);
+    if (found) return found;
+    if (pagedMode && pagedTrackList.loadedTracks.length > 0) {
+      const sample = pagedTrackList.loadedTracks[0];
+      return {
+        id: library.selectedSource.id || "",
+        title: getTrackAlbum(sample),
+        artist: getTrackArtist(sample),
+        artwork: sample.artwork,
+        year: sample.year,
+        trackIds: [],
+        trackCount: pagedTrackList.totalCount,
+      };
+    }
+    return null;
+  }, [
+    library.selectedSource,
+    libraryAlbums,
+    pagedMode,
+    pagedTrackList.loadedTracks,
+    pagedTrackList.totalCount,
+  ]);
 
   const selectedTitle = useMemo(() => {
     const source = library.selectedSource;
@@ -681,10 +870,10 @@ export function App() {
     if (source.type === "library-artists") return "Artists";
     if (source.type === "library-albums") return "Albums";
     if (source.type === "library-artist") {
-      return libraryArtists.find((artist) => artist.id === source.id)?.name || "Artist";
+      return selectedLibraryArtist?.name || "Artist";
     }
     if (source.type === "library-album") {
-      return libraryAlbums.find((album) => album.id === source.id)?.title || "Album";
+      return selectedLibraryAlbum?.title || "Album";
     }
     if (source.type === "folder") {
       if (source.path) return getPathName(source.path);
@@ -712,8 +901,8 @@ export function App() {
     library.selectedSource,
     library.smartPlaylists,
     library.tags,
-    libraryAlbums,
-    libraryArtists,
+    selectedLibraryAlbum,
+    selectedLibraryArtist,
     soundcloudCollections,
   ]);
   // Search can be narrowed to the open folder or playlist, but not to views that already
@@ -725,8 +914,15 @@ export function App() {
       (type.startsWith("library-") && !["library-artist", "library-album"].includes(type))
     )
       return null;
-    return tracks.length > 0 ? { title: selectedTitle, tracks } : null;
-  }, [library.selectedSource?.type, selectedTitle, tracks]);
+    const count = isLocalPagedTrackSource ? pagedTrackList.totalCount : tracks.length;
+    return count > 0 ? { title: selectedTitle, tracks } : null;
+  }, [
+    isLocalPagedTrackSource,
+    library.selectedSource?.type,
+    pagedTrackList.totalCount,
+    selectedTitle,
+    tracks,
+  ]);
   const appTransparency =
     (previewAppTransparency ?? library.settings.appearance.appTransparency) / 100;
   const reduceMotion = library.settings.appearance.reduceMotion;
@@ -737,15 +933,21 @@ export function App() {
     document.documentElement.style.setProperty("--window-radius", `${windowCornerRadius}px`);
   }, [windowCornerRadius]);
 
-  const persistLibrary = useCallback(async (nextState: LibraryState) => {
-    libraryRef.current = nextState;
-    setLibrary(nextState);
-    await librarySaver.save(nextState);
-    await window.playhead.watchLibraryFolders(
-      nextState.settings.library.watchFolders ? nextState.folders : [],
-      nextState.settings.library.enabledAudioExtensions,
-    );
-  }, []);
+  const persistLibrary = useCallback(
+    async (nextState: LibraryState, explicitTracks?: ExplicitTrackPatch) => {
+      libraryRef.current = nextState;
+      setLibrary(nextState);
+      await librarySaver.save(nextState, explicitTracks);
+      if (librarySaver.isPaged()) {
+        refreshPagedMetadata();
+      }
+      await window.playhead.watchLibraryFolders(
+        nextState.settings.library.watchFolders ? nextState.folders : [],
+        nextState.settings.library.enabledAudioExtensions,
+      );
+    },
+    [refreshPagedMetadata],
+  );
 
   const persistSessionSettings = useCallback((nextSession: LibraryState["settings"]["session"]) => {
     setLibrary((current) => {
@@ -758,6 +960,42 @@ export function App() {
       return nextState;
     });
   }, []);
+
+  const persistScannedLibrary = useCallback(
+    async (
+      latest: LibraryState,
+      merged: LibraryState,
+      scannedFolders: ScannedFolder[],
+      scannedFolderIds: string[],
+    ) => {
+      if (!librarySaver.isPaged()) {
+        await persistLibrary(merged);
+        return;
+      }
+      const scannedIdSet = new Set(scannedFolderIds);
+      const previousTrackIds = new Set(
+        latest.folders
+          .filter((folder) => scannedIdSet.has(folder.id))
+          .flatMap((folder) => folder.trackIds),
+      );
+      const retainedTrackIds = new Set(merged.folders.flatMap((folder) => folder.trackIds));
+      const deletes = Array.from(previousTrackIds).filter((id) => !retainedTrackIds.has(id));
+      const upserts: Record<string, LibraryTrack> = {};
+      for (const scanned of scannedFolders) {
+        for (const track of scanned.tracks) {
+          upserts[track.id] = merged.tracks[track.id] ?? track;
+        }
+      }
+      const compactTracks: Record<string, LibraryTrack> = {};
+      for (const [id, track] of Object.entries(latest.tracks)) {
+        if (retainedTrackIds.has(id) || !previousTrackIds.has(id)) {
+          compactTracks[id] = upserts[id] ?? track;
+        }
+      }
+      await persistLibrary({ ...merged, tracks: compactTracks }, { upserts, deletes });
+    },
+    [persistLibrary],
+  );
 
   const saveAnalyzedBpm = useCallback((trackId: string, bpm: number) => {
     setLibrary((current) => {
@@ -777,8 +1015,15 @@ export function App() {
       };
 
       libraryRef.current = nextState;
-      void window.playhead.saveLibraryTrackAnalysis(trackId, bpm);
       return nextState;
+    });
+    setHydratedTracksById((prev) =>
+      prev[trackId]
+        ? { ...prev, [trackId]: { ...prev[trackId], bpm, bpmSource: "analysis" as const } }
+        : prev,
+    );
+    void window.playhead.saveLibraryTrackAnalysis(trackId, bpm).then(() => {
+      if (librarySaver.isPaged()) setLibraryRevision((rev) => rev + 1);
     });
 
     const soundCloudTrack = soundcloudTracksRef.current[trackId];
@@ -1127,9 +1372,10 @@ export function App() {
   const analyzeMissingAudioData = useCallback(async () => {
     if (batchAnalysis.status === "running") return "Audio analysis is already running.";
 
-    const tracksToAnalyze = await getBatchAnalysisCandidates(
-      Object.values(libraryRef.current.tracks),
-    );
+    const sourceTracksForBatch = librarySaver.isPaged()
+      ? Object.values((await window.playhead.getLibraryState()).tracks)
+      : Object.values(libraryRef.current.tracks);
+    const tracksToAnalyze = await getBatchAnalysisCandidates(sourceTracksForBatch);
     if (tracksToAnalyze.length === 0) {
       setBatchAnalysis({
         status: "complete",
@@ -1209,6 +1455,7 @@ export function App() {
         return false;
       };
       const renderedWaveform = await renderRemoteWaveform(fallbackDuration);
+      const HlsCtor = isHlsUrl(audioUrl) ? (await import("hls.js")).default : null;
 
       await new Promise<void>((resolve, reject) => {
         const cleanup = () => {
@@ -1231,18 +1478,18 @@ export function App() {
         media.addEventListener("canplay", onCanPlay, { once: true });
         media.addEventListener("error", onError, { once: true });
 
-        if (isHlsUrl(audioUrl)) {
-          if (Hls.isSupported()) {
-            const hls = new Hls({ enableWorker: true });
+        if (HlsCtor) {
+          if (HlsCtor.isSupported()) {
+            const hls = new HlsCtor({ enableWorker: true });
             hlsRef.current = hls;
-            hls.on(Hls.Events.ERROR, (_event, data) => {
+            hls.on(HlsCtor.Events.ERROR, (_event, data) => {
               if (data.fatal) {
                 cleanup();
                 reject(new Error(data.details || "HLS audio could not be loaded."));
               }
             });
             hls.attachMedia(media);
-            hls.on(Hls.Events.MEDIA_ATTACHED, () => hls.loadSource(audioUrl));
+            hls.on(HlsCtor.Events.MEDIA_ATTACHED, () => hls.loadSource(audioUrl));
           } else if (media.canPlayType("application/vnd.apple.mpegurl")) {
             media.src = audioUrl;
           } else {
@@ -1649,17 +1896,16 @@ export function App() {
       }
 
       const latest = libraryRef.current;
-      await persistLibrary(
-        mergeScannedLibraryState(latest, nextState, scannedFolderIds, {
-          allowNewFolders: true,
-          selectedSource:
-            latest.settings.library.mode === "library"
-              ? { type: "library-tracks" as const }
-              : lastScannedFolderId
-                ? { type: "folder" as const, id: lastScannedFolderId }
-                : latest.selectedSource,
-        }),
-      );
+      const merged = mergeScannedLibraryState(latest, nextState, scannedFolderIds, {
+        allowNewFolders: true,
+        selectedSource:
+          latest.settings.library.mode === "library"
+            ? { type: "library-tracks" as const }
+            : lastScannedFolderId
+              ? { type: "folder" as const, id: lastScannedFolderId }
+              : latest.selectedSource,
+      });
+      await persistScannedLibrary(latest, merged, scannedFolders, scannedFolderIds);
     } catch (error) {
       const message = getErrorMessage(error, "Could not scan that folder.");
       setError(message);
@@ -1667,7 +1913,7 @@ export function App() {
     } finally {
       finishScan(scanId);
     }
-  }, [library, persistLibrary, startScan, finishScan]);
+  }, [library, persistScannedLibrary, startScan, finishScan]);
 
   const addFolderPaths = useCallback(
     async (folderPaths: string[]) => {
@@ -1702,17 +1948,16 @@ export function App() {
         }
 
         const latest = libraryRef.current;
-        await persistLibrary(
-          mergeScannedLibraryState(latest, nextState, scannedFolderIds, {
-            allowNewFolders: true,
-            selectedSource:
-              latest.settings.library.mode === "library"
-                ? { type: "library-tracks" as const }
-                : lastScannedFolderId
-                  ? { type: "folder" as const, id: lastScannedFolderId }
-                  : latest.selectedSource,
-          }),
-        );
+        const merged = mergeScannedLibraryState(latest, nextState, scannedFolderIds, {
+          allowNewFolders: true,
+          selectedSource:
+            latest.settings.library.mode === "library"
+              ? { type: "library-tracks" as const }
+              : lastScannedFolderId
+                ? { type: "folder" as const, id: lastScannedFolderId }
+                : latest.selectedSource,
+        });
+        await persistScannedLibrary(latest, merged, scannedFolders, scannedFolderIds);
       } catch (error) {
         const message = getErrorMessage(error, "Drop folders that contain audio files.");
         setError(message);
@@ -1721,7 +1966,7 @@ export function App() {
         finishScan(scanId);
       }
     },
-    [library, persistLibrary, startScan, finishScan],
+    [library, persistScannedLibrary, startScan, finishScan],
   );
 
   const rescanLibrary = useCallback(
@@ -1755,7 +2000,12 @@ export function App() {
             ? latest.settings
             : { ...state.settings, session: latest.settings.session },
         });
-        if (activeTrackId && !persistedState.tracks[activeTrackId]) {
+        const retainedInScan = new Set(persistedState.folders.flatMap((folder) => folder.trackIds));
+        if (
+          activeTrackId &&
+          !persistedState.tracks[activeTrackId] &&
+          !retainedInScan.has(activeTrackId)
+        ) {
           playbackAbortRef.current?.abort();
           trackLoadRequestIdRef.current++;
           loadedTrackIdRef.current = null;
@@ -1773,7 +2023,7 @@ export function App() {
           setShouldAnimateWaveform(false);
         }
 
-        await persistLibrary(persistedState);
+        await persistScannedLibrary(latest, persistedState, scannedFolders, scannedFolderIds);
       } catch (error) {
         const message = getErrorMessage(error, "Could not rescan the library.");
         setError(message);
@@ -1782,7 +2032,7 @@ export function App() {
         finishScan(scanId);
       }
     },
-    [activeTrackId, persistLibrary, playbackClock, startScan, finishScan],
+    [activeTrackId, persistLibrary, persistScannedLibrary, playbackClock, startScan, finishScan],
   );
 
   const updateLibrarySettings = useCallback(
@@ -2153,10 +2403,13 @@ export function App() {
 
   const removeFolderFromPlayhead = useCallback(
     async (folderId: string) => {
+      const targetFolder = library.folders.find((folder) => folder.id === folderId);
       const removedTrackIds = new Set(
-        Object.values(library.tracks)
-          .filter((track) => track.folderId === folderId)
-          .map((track) => track.id),
+        librarySaver.isPaged()
+          ? (targetFolder?.trackIds ?? [])
+          : Object.values(library.tracks)
+              .filter((track) => track.folderId === folderId)
+              .map((track) => track.id),
       );
       const nextTracks = Object.fromEntries(
         Object.entries(library.tracks).filter(([trackId]) => !removedTrackIds.has(trackId)),
@@ -2191,23 +2444,26 @@ export function App() {
         setShouldAnimateWaveform(false);
       }
 
-      await persistLibrary({
-        ...library,
-        folders: nextFolders,
-        tracks: nextTracks,
-        playlists: library.playlists.map((playlist) => ({
-          ...playlist,
-          trackIds: playlist.trackIds.filter((trackId) => !removedTrackIds.has(trackId)),
-        })),
-        tags: (library.tags || []).map((tag) => ({
-          ...tag,
-          trackIds: tag.trackIds.filter((trackId) => !removedTrackIds.has(trackId)),
-        })),
-        favoriteTrackIds: (library.favoriteTrackIds || []).filter(
-          (trackId) => !removedTrackIds.has(trackId),
-        ),
-        selectedSource,
-      });
+      await persistLibrary(
+        {
+          ...library,
+          folders: nextFolders,
+          tracks: nextTracks,
+          playlists: library.playlists.map((playlist) => ({
+            ...playlist,
+            trackIds: playlist.trackIds.filter((trackId) => !removedTrackIds.has(trackId)),
+          })),
+          tags: (library.tags || []).map((tag) => ({
+            ...tag,
+            trackIds: tag.trackIds.filter((trackId) => !removedTrackIds.has(trackId)),
+          })),
+          favoriteTrackIds: (library.favoriteTrackIds || []).filter(
+            (trackId) => !removedTrackIds.has(trackId),
+          ),
+          selectedSource,
+        },
+        librarySaver.isPaged() ? { deletes: Array.from(removedTrackIds) } : undefined,
+      );
     },
     [activeTrackId, library, persistLibrary, playbackClock],
   );
@@ -2305,6 +2561,7 @@ export function App() {
   } = useLibraryActions({
     library,
     availableTracks: allPlayableTracksById,
+    pagedMode,
     persistLibrary,
     setIsCreatePlaylistOpen,
     setTracksPendingPlaylistCreation,
@@ -2346,7 +2603,10 @@ export function App() {
       const result = await window.playhead.importPlaylist();
       if (result.canceled) return;
 
-      const indexes = createTrackMatchIndexes(allPlayableTracksById);
+      const tracksForImport = librarySaver.isPaged()
+        ? { ...(await window.playhead.getLibraryState()).tracks, ...allPlayableTracksById }
+        : allPlayableTracksById;
+      const indexes = createTrackMatchIndexes(tracksForImport);
       let nextState = library;
       let importedPlaylistCount = 0;
       let importedTrackCount = 0;
@@ -2693,6 +2953,37 @@ export function App() {
 
   const selectAdjacentTrackInList = useCallback(
     (direction: 1 | -1, step = 1) => {
+      if (isLocalPagedTrackSource) {
+        void pagedTrackList.resolveAllTrackIds().then(async (ids) => {
+          if (ids.length === 0) return;
+          const selectedTrackId = selectedTrackIds[0] || null;
+          let currentIndex = activeTrackId ? ids.indexOf(activeTrackId) : -1;
+          if (currentIndex === -1 && selectedTrackId) {
+            currentIndex = ids.indexOf(selectedTrackId);
+          }
+          const nextIndex =
+            currentIndex === -1
+              ? direction === -1
+                ? ids.length - 1
+                : 0
+              : (currentIndex + direction + ids.length) % ids.length;
+          const nextId = ids[nextIndex];
+          let nextTrack: LibraryTrack | undefined = allPlayableTracksById[nextId];
+          if (!nextTrack) {
+            const fetched = await window.playhead?.getLibraryTracksByIds?.([nextId]);
+            nextTrack = fetched?.[0];
+            if (nextTrack) {
+              const hydrated = nextTrack;
+              setHydratedTracksById((prev) => ({ ...prev, [hydrated.id]: hydrated }));
+            }
+          }
+          if (!nextTrack) return;
+          setScrollToTrackId(nextTrack.id);
+          void selectTrack(nextTrack, true, 0, false);
+        });
+        return;
+      }
+
       if (tracks.length === 0) return;
 
       const selectedTrackId = selectedTrackIds[0] || null;
@@ -2715,7 +3006,16 @@ export function App() {
       setSelectedTrackIds([nextTrack.id]);
       setScrollToTrackId(nextTrack.id, "nearest");
     },
-    [activeTrackId, selectedTrackIds, tracks, setScrollToTrackId],
+    [
+      activeTrackId,
+      allPlayableTracksById,
+      isLocalPagedTrackSource,
+      pagedTrackList,
+      selectTrack,
+      selectedTrackIds,
+      setScrollToTrackId,
+      tracks,
+    ],
   );
 
   const playSelectedTrack = useCallback(() => {
@@ -2825,11 +3125,27 @@ export function App() {
       return;
     }
 
+    if (isLocalPagedTrackSource) {
+      void pagedTrackList.resolveAllTrackIds().then((trackIds) => {
+        if (trackIds.length === 0) return;
+        setSelectedTrackIds(trackIds);
+        selectionAnchorTrackIdRef.current = trackIds[0] || null;
+      });
+      return;
+    }
+
     if (tracks.length === 0) return;
     const trackIds = tracks.map((track) => track.id);
     setSelectedTrackIds(trackIds);
     selectionAnchorTrackIdRef.current = trackIds[0] || null;
-  }, [library.selectedSource, libraryAlbums, libraryArtists, tracks]);
+  }, [
+    isLocalPagedTrackSource,
+    library.selectedSource,
+    libraryAlbums,
+    libraryArtists,
+    pagedTrackList,
+    tracks,
+  ]);
 
   const backFromLibraryDetail = useCallback(() => {
     if (library.settings.library.mode !== "library") return;
@@ -2929,6 +3245,37 @@ export function App() {
         return;
       }
 
+      if (isLocalPagedTrackSource) {
+        void pagedTrackList.resolveAllTrackIds().then(async (ids) => {
+          if (ids.length === 0) return;
+          const selectedTrackId = selectedTrackIds[0] || null;
+          let currentIndex = activeTrackId ? ids.indexOf(activeTrackId) : -1;
+          if (currentIndex === -1 && selectedTrackId) {
+            currentIndex = ids.indexOf(selectedTrackId);
+          }
+          const nextIndex =
+            currentIndex === -1
+              ? direction === -1
+                ? ids.length - 1
+                : 0
+              : (currentIndex + direction + ids.length) % ids.length;
+          const nextId = ids[nextIndex];
+          let nextTrack: LibraryTrack | undefined = allPlayableTracksById[nextId];
+          if (!nextTrack) {
+            const fetched = await window.playhead?.getLibraryTracksByIds?.([nextId]);
+            nextTrack = fetched?.[0];
+            if (nextTrack) {
+              const hydrated = nextTrack;
+              setHydratedTracksById((prev) => ({ ...prev, [hydrated.id]: hydrated }));
+            }
+          }
+          if (!nextTrack) return;
+          setScrollToTrackId(nextTrack.id);
+          void selectTrack(nextTrack, true, 0, false);
+        });
+        return;
+      }
+
       if (tracks.length === 0) return;
 
       const selectedTrackId = selectedTrackIds[0] || null;
@@ -2953,8 +3300,10 @@ export function App() {
     },
     [
       activeTrackId,
-      library.settings.session,
       allPlayableTracksById,
+      isLocalPagedTrackSource,
+      library.settings.session,
+      pagedTrackList,
       persistSessionSettings,
       selectTrack,
       selectedTrackIds,
@@ -3128,8 +3477,19 @@ export function App() {
     if (didLoadLibraryRef.current) return;
     didLoadLibraryRef.current = true;
 
-    void window.playhead.getLibraryState().then((state) => {
-      librarySaver.markSaved(state);
+    void (async () => {
+      const shell = window.playhead.getLibraryShellState
+        ? await window.playhead.getLibraryShellState()
+        : null;
+      const state = shell ? shell.state : await window.playhead.getLibraryState();
+      if (shell) {
+        librarySaver.markShellSaved(state);
+        setPagedMode(true);
+        setLibrarySummary(shell.summary);
+        setSqlFolderTrees(shell.folderTrees);
+      } else {
+        librarySaver.markSaved(state);
+      }
       const nextState = normalizeSourceForMode(state);
       libraryRef.current = nextState;
       setLibrary(nextState);
@@ -3145,7 +3505,7 @@ export function App() {
       );
       if (nextState.settings.library.rescanOnLaunch || needsMetadataRefresh)
         void rescanLibrary(nextState, { preserveView: true });
-    });
+    })();
   }, [rescanLibrary]);
 
   useEffect(() => {
@@ -3235,11 +3595,10 @@ export function App() {
           );
           if (!scanned || disposed) return;
           const latest = libraryRef.current;
-          await persistLibrary(
-            mergeScannedLibraryState(latest, mergeScannedFolder(latest, scanned), [
-              scanned.folder.id,
-            ]),
-          );
+          const merged = mergeScannedLibraryState(latest, mergeScannedFolder(latest, scanned), [
+            scanned.folder.id,
+          ]);
+          await persistScannedLibrary(latest, merged, [scanned], [scanned.folder.id]);
         } while (pending.has(folderId) && !disposed);
       } catch (error) {
         setError(getErrorMessage(error, "Could not rescan changed folder."));
@@ -3254,7 +3613,7 @@ export function App() {
       disposed = true;
       unsubscribe();
     };
-  }, [persistLibrary]);
+  }, [persistScannedLibrary]);
 
   useEffect(() => {
     void window.playhead.getUpdateState().then(setUpdateState);
@@ -3780,9 +4139,10 @@ export function App() {
   const activeTrackSelectedTag =
     activeTrack && selectedTag?.trackIds.includes(activeTrack.id) ? selectedTag : null;
 
-  const hasLovedTracks = (library.favoriteTrackIds || []).some(
-    (trackId) => library.tracks[trackId],
-  );
+  const hasLovedTracks =
+    pagedMode && librarySummary
+      ? librarySummary.favoriteCount > 0
+      : (library.favoriteTrackIds || []).some((trackId) => library.tracks[trackId]);
   const isLibraryEmpty =
     library.folders.length === 0 &&
     library.playlists.length === 0 &&
@@ -3829,15 +4189,22 @@ export function App() {
               <Sidebar
                 folders={library.folders}
                 tracks={library.tracks}
+                folderTrees={pagedMode ? sqlFolderTrees : undefined}
                 showSubfolders={library.settings.library.showSubfolders}
                 expandedFolderPaths={library.settings.session.expandedFolderPaths}
                 libraryMode={library.settings.library.mode}
-                artistCount={libraryArtists.length}
-                albumCount={libraryAlbums.length}
+                artistCount={libraryArtistCount}
+                albumCount={libraryAlbumCount}
                 trackCount={libraryTrackCount}
                 playlists={library.playlists}
                 tags={library.tags || []}
-                lovedCount={hasLovedTracks ? library.favoriteTrackIds.length : 0}
+                lovedCount={
+                  pagedMode && librarySummary
+                    ? librarySummary.favoriteCount
+                    : hasLovedTracks
+                      ? library.favoriteTrackIds.length
+                      : 0
+                }
                 selectedSource={library.selectedSource}
                 soundcloudEnabled={library.settings.soundcloud.enabled && soundcloudState.connected}
                 soundcloudCollections={soundcloudCollections}
@@ -4101,18 +4468,39 @@ export function App() {
                 )}
 
                 {lyricsOpen ? (
-                  <LyricsPanel
-                    key={activeTrack?.id || "empty"}
-                    track={activeTrack}
-                    clock={playbackClock}
-                    reduceMotion={reduceMotion}
-                    onSeek={seekToLyric}
-                    onClose={closeLyrics}
-                  />
+                  <Suspense fallback={null}>
+                    <LyricsPanel
+                      key={activeTrack?.id || "empty"}
+                      track={activeTrack}
+                      clock={playbackClock}
+                      reduceMotion={reduceMotion}
+                      onSeek={seekToLyric}
+                      onClose={closeLyrics}
+                    />
+                  </Suspense>
                 ) : selectedSource?.type === "library-artists" ? (
                   <LibraryBrowser
                     emptyLabel="No artists to show."
                     artists={libraryArtists}
+                    totalCount={pagedMode ? pagedArtists.totalCount : undefined}
+                    getArtist={pagedMode ? pagedArtists.getItem : undefined}
+                    onVisibleRangeChange={pagedMode ? pagedArtists.ensureRange : undefined}
+                    onResolveCollectionTrackIds={
+                      pagedMode
+                        ? async (_kind, ids) => {
+                            const lists = await Promise.all(
+                              ids.map(
+                                (id) =>
+                                  window.playhead?.queryLibraryTrackIds?.({
+                                    sourceType: "library-artist",
+                                    sourceId: id,
+                                  }) ?? Promise.resolve([]),
+                              ),
+                            );
+                            return Array.from(new Set(lists.flatMap((list) => list ?? [])));
+                          }
+                        : undefined
+                    }
                     selectedItemIds={selectedLibraryBrowserItemIds}
                     scrollKey={selectedSourceScrollKey}
                     initialScrollTop={
@@ -4138,6 +4526,25 @@ export function App() {
                   <LibraryBrowser
                     emptyLabel="No albums to show."
                     albums={libraryAlbums}
+                    totalCount={pagedMode ? pagedAlbums.totalCount : undefined}
+                    getAlbum={pagedMode ? pagedAlbums.getItem : undefined}
+                    onVisibleRangeChange={pagedMode ? pagedAlbums.ensureRange : undefined}
+                    onResolveCollectionTrackIds={
+                      pagedMode
+                        ? async (_kind, ids) => {
+                            const lists = await Promise.all(
+                              ids.map(
+                                (id) =>
+                                  window.playhead?.queryLibraryTrackIds?.({
+                                    sourceType: "library-album",
+                                    sourceId: id,
+                                  }) ?? Promise.resolve([]),
+                              ),
+                            );
+                            return Array.from(new Set(lists.flatMap((list) => list ?? [])));
+                          }
+                        : undefined
+                    }
                     selectedItemIds={selectedLibraryBrowserItemIds}
                     scrollKey={selectedSourceScrollKey}
                     initialScrollTop={
@@ -4170,6 +4577,14 @@ export function App() {
                     )}
                     <TrackList
                       tracks={tracks}
+                      totalCount={isLocalPagedTrackSource ? pagedTrackList.totalCount : undefined}
+                      getTrack={isLocalPagedTrackSource ? pagedTrackList.getTrack : undefined}
+                      onVisibleRangeChange={
+                        isLocalPagedTrackSource ? pagedTrackList.ensureRange : undefined
+                      }
+                      resolveScrollIndex={
+                        isLocalPagedTrackSource ? pagedTrackList.resolveTrackIndex : undefined
+                      }
                       settings={trackListSettings}
                       onSettingsChange={(trackList) =>
                         persistSessionSettings({
@@ -4198,8 +4613,9 @@ export function App() {
                       }
                       canRemoveFromPlaylist={Boolean(selectedSoundCloudPlaylistId)}
                       isLoading={
-                        selectedSource?.type === "soundcloud" &&
-                        soundcloudLoadingCollectionId === selectedSource.id
+                        (selectedSource?.type === "soundcloud" &&
+                          soundcloudLoadingCollectionId === selectedSource.id) ||
+                        (isLocalPagedTrackSource && pagedTrackList.isLoading)
                       }
                       playlists={library.playlists}
                       tags={library.tags || []}
@@ -4266,131 +4682,176 @@ export function App() {
             )}
           </main>
         </section>
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {metadataDialog && (
+              <MetadataDialog
+                key="metadata"
+                track={metadataDialog.track}
+                onSave={saveTrackMetadata}
+                onClose={() => setMetadataDialog(null)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {isSearchOpen && (
+              <TrackSearchDialog
+                key="search"
+                tracks={allTracks}
+                folders={library.folders}
+                artists={libraryArtists}
+                albums={libraryAlbums}
+                playlists={library.playlists}
+                tags={library.tags || []}
+                libraryMode={library.settings.library.mode}
+                scope={searchScope}
+                pagedMode={pagedMode}
+                scopeQuery={activeTrackQuery}
+                onQueueTracks={queueTracks}
+                soundcloudSearchEnabled={
+                  soundcloudState.connected && library.settings.soundcloud.enabled
+                }
+                onSelectTrack={playSearchResult}
+                onSelectArtist={(artist) => {
+                  setIsSearchOpen(false);
+                  selectLibrarySource({ type: "library-artist", id: artist.id });
+                }}
+                onSelectAlbum={(album) => {
+                  setIsSearchOpen(false);
+                  selectLibrarySource({ type: "library-album", id: album.id });
+                }}
+                onAddToPlaylist={(track, playlist) => addTrackToPlaylist(track.id, playlist)}
+                onAddTracksToPlaylist={addTracksToPlaylist}
+                onCreatePlaylist={(tracks) => {
+                  setTracksPendingPlaylistCreation(tracks);
+                  setIsCreatePlaylistOpen(true);
+                }}
+                onAddTracksToTag={(tracks, tag) =>
+                  addTracksToTag(
+                    tracks.map((track) => track.id),
+                    tag,
+                  )
+                }
+                onCreateTag={(tracks) => {
+                  setTracksPendingTagCreation(tracks);
+                  setIsCreateTagOpen(true);
+                }}
+                onShowInFolder={(track) => window.playhead.showItemInFolder(track.path)}
+                onShowMetadata={(track) => {
+                  setIsSearchOpen(false);
+                  setMetadataDialog({ track });
+                }}
+                onClose={() => setIsSearchOpen(false)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {isSettingsOpen && (
+              <SettingsDialog
+                onFindDuplicates={() => {
+                  setIsSettingsOpen(false);
+                  setIsDuplicatesOpen(true);
+                }}
+                key="settings"
+                librarySettings={library.settings.library}
+                libraryFolders={library.folders}
+                isScanning={isScanning}
+                onAddLibraryFolder={() => void addFolder()}
+                onDropLibraryFolderPaths={(folderPaths) => void addFolderPaths(folderPaths)}
+                onLibrarySettingsChange={(settings) => void updateLibrarySettings(settings)}
+                onRemoveLibraryFolder={setFolderPendingRemoval}
+                playbackSettings={library.settings.playback}
+                onPlaybackSettingsChange={(settings) => void updatePlaybackSettings(settings)}
+                appearanceSettings={library.settings.appearance}
+                onAppearanceSettingsChange={(settings) => void updateAppearanceSettings(settings)}
+                onAppearancePreviewChange={setPreviewAppTransparency}
+                telemetrySettings={library.settings.telemetry}
+                onTelemetrySettingsChange={(settings) => void updateTelemetrySettings(settings)}
+                lastfmState={lastfmState}
+                lastfmSettings={library.settings.lastfm}
+                lastfmActionPending={lastfmActionPending}
+                soundcloudState={soundcloudState}
+                soundcloudSettings={library.settings.soundcloud}
+                soundcloudActionPending={soundcloudActionPending}
+                onLastfmSettingsChange={(settings) => void updateLastfmSettings(settings)}
+                discordConfigured={discordConfigured}
+                discordSettings={library.settings.discord}
+                onDiscordSettingsChange={(discord) =>
+                  void persistLibrary({
+                    ...libraryRef.current,
+                    settings: { ...libraryRef.current.settings, discord },
+                  })
+                }
+                onStartLastfmAuth={startLastfmAuth}
+                onCompleteLastfmAuth={completeLastfmAuth}
+                onCancelLastfmAuth={disconnectLastfm}
+                onDisconnectLastfm={disconnectLastfm}
+                onFlushLastfmQueue={flushLastfmQueue}
+                onSoundCloudSettingsChange={(settings) => void updateSoundCloudSettings(settings)}
+                onStartSoundCloudAuth={startSoundCloudAuth}
+                onCompleteSoundCloudAuth={completeSoundCloudAuth}
+                onCancelSoundCloudAuth={cancelSoundCloudAuth}
+                onDisconnectSoundCloud={disconnectSoundCloud}
+                onAdvancedAction={runAdvancedSettingsAction}
+                batchAnalysis={batchAnalysis}
+                onAnalyzeMissingAudioData={analyzeMissingAudioData}
+                onClose={() => setIsSettingsOpen(false)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {updateMessage && (
+              <UpdateMessageDialog
+                key="update-message"
+                message={updateMessage.message}
+                onClose={() => {
+                  dismissUpdateMessage(updateMessage.version);
+                  setUpdateMessage(null);
+                }}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {isDuplicatesOpen && (
+              <DuplicatesDialog
+                key="duplicates"
+                tracks={Object.values(library.tracks)}
+                pagedMode={pagedMode}
+                onPlay={(track) => void selectTrack(track, true)}
+                onShowInFolder={(track) => window.playhead.showItemInFolder(track.path)}
+                onClose={() => setIsDuplicatesOpen(false)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {smartPlaylistEditor && (
+              <SmartPlaylistDialog
+                key="smart-playlist"
+                initial={smartPlaylistEditor.playlist ?? undefined}
+                tracks={Object.values(library.tracks)}
+                pagedMode={pagedMode}
+                favoriteTrackIds={library.favoriteTrackIds}
+                tags={library.tags || []}
+                onSave={(draft) => {
+                  saveSmartPlaylist(smartPlaylistEditor.playlist, draft);
+                  setSmartPlaylistEditor(null);
+                }}
+                onClose={() => setSmartPlaylistEditor(null)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
         <AnimatePresence>
-          {metadataDialog && (
-            <MetadataDialog
-              key="metadata"
-              track={metadataDialog.track}
-              onSave={saveTrackMetadata}
-              onClose={() => setMetadataDialog(null)}
-            />
-          )}
-        </AnimatePresence>
-        <AnimatePresence>
-          {isSearchOpen && (
-            <TrackSearchDialog
-              key="search"
-              tracks={allTracks}
-              folders={library.folders}
-              artists={libraryArtists}
-              albums={libraryAlbums}
-              playlists={library.playlists}
-              tags={library.tags || []}
-              libraryMode={library.settings.library.mode}
-              scope={searchScope}
-              onQueueTracks={queueTracks}
-              soundcloudSearchEnabled={
-                soundcloudState.connected && library.settings.soundcloud.enabled
-              }
-              onSelectTrack={playSearchResult}
-              onSelectArtist={(artist) => {
-                setIsSearchOpen(false);
-                selectLibrarySource({ type: "library-artist", id: artist.id });
-              }}
-              onSelectAlbum={(album) => {
-                setIsSearchOpen(false);
-                selectLibrarySource({ type: "library-album", id: album.id });
-              }}
-              onAddToPlaylist={(track, playlist) => addTrackToPlaylist(track.id, playlist)}
-              onAddTracksToPlaylist={addTracksToPlaylist}
-              onCreatePlaylist={(tracks) => {
-                setTracksPendingPlaylistCreation(tracks);
-                setIsCreatePlaylistOpen(true);
-              }}
-              onAddTracksToTag={(tracks, tag) =>
-                addTracksToTag(
-                  tracks.map((track) => track.id),
-                  tag,
-                )
-              }
-              onCreateTag={(tracks) => {
-                setTracksPendingTagCreation(tracks);
-                setIsCreateTagOpen(true);
-              }}
-              onShowInFolder={(track) => window.playhead.showItemInFolder(track.path)}
-              onShowMetadata={(track) => {
-                setIsSearchOpen(false);
-                setMetadataDialog({ track });
-              }}
-              onClose={() => setIsSearchOpen(false)}
-            />
-          )}
-        </AnimatePresence>
-        <AnimatePresence>
-          {isSettingsOpen && (
-            <SettingsDialog
-              onFindDuplicates={() => {
-                setIsSettingsOpen(false);
-                setIsDuplicatesOpen(true);
-              }}
-              key="settings"
-              librarySettings={library.settings.library}
-              libraryFolders={library.folders}
-              isScanning={isScanning}
-              onAddLibraryFolder={() => void addFolder()}
-              onDropLibraryFolderPaths={(folderPaths) => void addFolderPaths(folderPaths)}
-              onLibrarySettingsChange={(settings) => void updateLibrarySettings(settings)}
-              onRemoveLibraryFolder={setFolderPendingRemoval}
-              playbackSettings={library.settings.playback}
-              onPlaybackSettingsChange={(settings) => void updatePlaybackSettings(settings)}
-              appearanceSettings={library.settings.appearance}
-              onAppearanceSettingsChange={(settings) => void updateAppearanceSettings(settings)}
-              onAppearancePreviewChange={setPreviewAppTransparency}
-              telemetrySettings={library.settings.telemetry}
-              onTelemetrySettingsChange={(settings) => void updateTelemetrySettings(settings)}
-              lastfmState={lastfmState}
-              lastfmSettings={library.settings.lastfm}
-              lastfmActionPending={lastfmActionPending}
-              soundcloudState={soundcloudState}
-              soundcloudSettings={library.settings.soundcloud}
-              soundcloudActionPending={soundcloudActionPending}
-              onLastfmSettingsChange={(settings) => void updateLastfmSettings(settings)}
-              discordConfigured={discordConfigured}
-              discordSettings={library.settings.discord}
-              onDiscordSettingsChange={(discord) =>
-                void persistLibrary({
-                  ...libraryRef.current,
-                  settings: { ...libraryRef.current.settings, discord },
-                })
-              }
-              onStartLastfmAuth={startLastfmAuth}
-              onCompleteLastfmAuth={completeLastfmAuth}
-              onCancelLastfmAuth={disconnectLastfm}
-              onDisconnectLastfm={disconnectLastfm}
-              onFlushLastfmQueue={flushLastfmQueue}
-              onSoundCloudSettingsChange={(settings) => void updateSoundCloudSettings(settings)}
-              onStartSoundCloudAuth={startSoundCloudAuth}
-              onCompleteSoundCloudAuth={completeSoundCloudAuth}
-              onCancelSoundCloudAuth={cancelSoundCloudAuth}
-              onDisconnectSoundCloud={disconnectSoundCloud}
-              onAdvancedAction={runAdvancedSettingsAction}
-              batchAnalysis={batchAnalysis}
-              onAnalyzeMissingAudioData={analyzeMissingAudioData}
-              onClose={() => setIsSettingsOpen(false)}
-            />
-          )}
-        </AnimatePresence>
-        <AnimatePresence>
-          {updateMessage && (
-            <UpdateMessageDialog
-              key="update-message"
-              message={updateMessage.message}
-              onClose={() => {
-                dismissUpdateMessage(updateMessage.version);
-                setUpdateMessage(null);
-              }}
-            />
-          )}
           {folderPendingRemoval && (
             <RemoveFolderDialog
               key={`remove-folder-${folderPendingRemoval.id}`}
@@ -4401,29 +4862,6 @@ export function App() {
                 void removeFolderFromPlayhead(folderId);
               }}
               onClose={() => setFolderPendingRemoval(null)}
-            />
-          )}
-          {isDuplicatesOpen && (
-            <DuplicatesDialog
-              key="duplicates"
-              tracks={Object.values(library.tracks)}
-              onPlay={(track) => void selectTrack(track, true)}
-              onShowInFolder={(track) => window.playhead.showItemInFolder(track.path)}
-              onClose={() => setIsDuplicatesOpen(false)}
-            />
-          )}
-          {smartPlaylistEditor && (
-            <SmartPlaylistDialog
-              key="smart-playlist"
-              initial={smartPlaylistEditor.playlist ?? undefined}
-              tracks={Object.values(library.tracks)}
-              favoriteTrackIds={library.favoriteTrackIds}
-              tags={library.tags || []}
-              onSave={(draft) => {
-                saveSmartPlaylist(smartPlaylistEditor.playlist, draft);
-                setSmartPlaylistEditor(null);
-              }}
-              onClose={() => setSmartPlaylistEditor(null)}
             />
           )}
           {smartPlaylistPendingDeletion && (

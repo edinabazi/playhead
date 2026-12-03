@@ -20,6 +20,11 @@ import type {
 import { TrackArtwork } from "@/features/tracks/TrackArtwork";
 import { ArtistArtwork } from "@/features/library/ArtistArtwork";
 import { TrackRowMenu } from "@/features/tracks/TrackRowMenu";
+import type { NativeTrackQuery } from "../../../../shared/native";
+import {
+  albumSummaryToLibraryAlbum,
+  artistSummaryToLibraryArtist,
+} from "@/features/library/use-paged-library";
 
 type SearchResult =
   | { type: "artist"; artist: LibraryArtist }
@@ -84,6 +89,8 @@ export function TrackSearchDialog({
   tags,
   libraryMode,
   scope = null,
+  pagedMode = false,
+  scopeQuery = null,
   soundcloudSearchEnabled = false,
   onQueueTracks,
   onSelectTrack,
@@ -107,6 +114,10 @@ export function TrackSearchDialog({
   libraryMode: LibraryMode;
   /** The open folder/playlist; Tab switches between searching it and the whole library. */
   scope?: { title: string; tracks: LibraryTrack[] } | null;
+  /** When true, searches SQLite directly instead of scanning an in-memory track array. */
+  pagedMode?: boolean;
+  /** SQLite query representing the current scope when `pagedMode` is enabled. */
+  scopeQuery?: NativeTrackQuery | null;
   /** Adds a SoundCloud mode to the Tab cycle. */
   soundcloudSearchEnabled?: boolean;
   onQueueTracks?: (tracks: LibraryTrack[], position: "next" | "later") => void;
@@ -226,11 +237,100 @@ export function TrackSearchDialog({
       })),
     [albums],
   );
+  const [sqlResults, setSqlResults] = useState<SearchResult[] | null>(null);
+  useEffect(() => {
+    if (!pagedMode || isSoundCloud) return;
+    const queryTracks = window.playhead?.queryLibraryTracks;
+    if (!queryTracks) return;
+    let cancelled = false;
+    const trimmed = query.trim();
+    const timer = window.setTimeout(() => {
+      const baseQuery: NativeTrackQuery =
+        isScoped && scopeQuery
+          ? { ...scopeQuery, search: trimmed || undefined, offset: 0, limit: 24 }
+          : {
+              sourceType: "library-tracks",
+              search: trimmed || undefined,
+              sortColumn: "title",
+              sortDirection: "asc",
+              offset: 0,
+              limit: 24,
+            };
+      const includeCollections = Boolean(trimmed) && libraryMode === "library" && !isScoped;
+      const listArtists = includeCollections ? window.playhead?.listLibraryArtists : undefined;
+      const listAlbums = includeCollections ? window.playhead?.listLibraryAlbums : undefined;
+      void Promise.all([
+        queryTracks(baseQuery),
+        listArtists ? listArtists(trimmed, 0, 12) : Promise.resolve(null),
+        listAlbums ? listAlbums(trimmed, 0, 12) : Promise.resolve(null),
+      ])
+        .then(([trackPage, artistPage, albumPage]) => {
+          if (cancelled) return;
+          const foundTracks = (trackPage?.tracks ?? []).map((track) => ({
+            type: "track" as const,
+            track,
+          }));
+          if (!trimmed || !includeCollections) {
+            setSqlResults(foundTracks);
+            return;
+          }
+          const normalizedQuery = normalizeSearchText(trimmed);
+          const scoredTracks = foundTracks.map(({ track }) => ({
+            result: { type: "track" as const, track },
+            label: track.title,
+            score: bestFieldScore(
+              [
+                { value: normalizeSearchText(track.title), weight: 0 },
+                { value: normalizeSearchText(track.artist), weight: 3 },
+                { value: normalizeSearchText(track.album || ""), weight: 4 },
+                { value: normalizeSearchText(track.fileName), weight: 5 },
+              ],
+              normalizedQuery,
+            ),
+          }));
+          const scoredArtists = (artistPage?.items ?? []).map((item) => {
+            const artist = artistSummaryToLibraryArtist(item);
+            return {
+              result: { type: "artist" as const, artist },
+              label: artist.name,
+              score: bestFieldScore(
+                [{ value: normalizeSearchText(artist.name), weight: 0 }],
+                normalizedQuery,
+              ),
+            };
+          });
+          const scoredAlbums = (albumPage?.items ?? []).map((item) => {
+            const album = albumSummaryToLibraryAlbum(item);
+            return {
+              result: { type: "album" as const, album },
+              label: album.title,
+              score: bestFieldScore(
+                [
+                  { value: normalizeSearchText(album.title), weight: 0 },
+                  { value: normalizeSearchText(album.artist), weight: 2 },
+                ],
+                normalizedQuery,
+              ),
+            };
+          });
+          setSqlResults(bestResults([...scoredTracks, ...scoredArtists, ...scoredAlbums], 24));
+        })
+        .catch(() => undefined);
+    }, 50);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isScoped, isSoundCloud, libraryMode, pagedMode, query, scopeQuery]);
+
   const results = useMemo<SearchResult[]>(() => {
     if (isSoundCloud) {
       return soundcloudResults?.query === soundcloudQuery
         ? soundcloudResults.tracks.map((track) => ({ type: "track" as const, track }))
         : [];
+    }
+    if (pagedMode) {
+      return sqlResults ?? [];
     }
     const normalizedQuery = normalizeSearchText(query);
     if (!normalizedQuery) {
@@ -279,12 +379,14 @@ export function TrackSearchDialog({
     isScoped,
     isSoundCloud,
     libraryMode,
+    pagedMode,
     query,
     searchableAlbums,
     searchableArtists,
     searchableTracks,
     soundcloudQuery,
     soundcloudResults,
+    sqlResults,
   ]);
 
   useEffect(() => {

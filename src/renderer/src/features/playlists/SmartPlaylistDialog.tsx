@@ -38,6 +38,7 @@ function newRule(field: SmartPlaylistField = "genre"): SmartPlaylistRule {
 export function SmartPlaylistDialog({
   initial,
   tracks,
+  pagedMode = false,
   favoriteTrackIds,
   tags,
   onSave,
@@ -45,6 +46,7 @@ export function SmartPlaylistDialog({
 }: {
   initial?: SmartPlaylistDraft;
   tracks: LibraryTrack[];
+  pagedMode?: boolean;
   favoriteTrackIds: string[];
   tags: LibraryTag[];
   onSave: (draft: SmartPlaylistDraft) => void;
@@ -63,10 +65,30 @@ export function SmartPlaylistDialog({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
-  const matchCount = useMemo(() => {
+  const [sqlMatchCount, setSqlMatchCount] = useState<number | null>(null);
+  useEffect(() => {
+    const countDraft = window.playhead?.countSmartPlaylistDraft;
+    if (!pagedMode || !countDraft) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void countDraft(match, rules)
+        .then((count) => {
+          if (!cancelled && count !== null) setSqlMatchCount(count);
+        })
+        .catch(() => undefined);
+    }, 60);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [match, pagedMode, rules]);
+
+  const localMatchCount = useMemo(() => {
+    if (pagedMode) return 0;
     const context = buildSmartPlaylistContext(favoriteTrackIds, tags);
     return tracks.filter((track) => matchesSmartPlaylist(track, { match, rules }, context)).length;
-  }, [favoriteTrackIds, match, rules, tags, tracks]);
+  }, [favoriteTrackIds, match, pagedMode, rules, tags, tracks]);
+  const matchCount = pagedMode ? (sqlMatchCount ?? 0) : localMatchCount;
 
   const updateRule = (id: string, change: Partial<SmartPlaylistRule>) =>
     setRules((current) =>

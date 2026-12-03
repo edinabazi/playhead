@@ -83,16 +83,23 @@ const api: PlayheadApi = {
   },
   getAppVersion: () => ipcRenderer.invoke("app:get-version"),
   getLibraryState: () => ipcRenderer.invoke("library:get-state"),
+  getLibraryShellState: () => ipcRenderer.invoke("library:get-shell-state"),
   saveLibraryState: (state: LibraryState) => ipcRenderer.invoke("library:save-state", state),
   saveLibraryPatch: (patch) => ipcRenderer.invoke("library:save-patch", patch),
   queryLibraryTracks: (query) => ipcRenderer.invoke("library:query-tracks", query),
   queryLibraryTrackIds: (query) => ipcRenderer.invoke("library:query-track-ids", query),
+  queryLibraryTrackIndex: (query, trackId) =>
+    ipcRenderer.invoke("library:query-track-index", query, trackId),
   getLibraryTracksByIds: (ids) => ipcRenderer.invoke("library:get-tracks-by-ids", ids),
   listLibraryArtists: (search, offset, limit) =>
     ipcRenderer.invoke("library:list-artists", search, offset, limit),
   listLibraryAlbums: (search, offset, limit) =>
     ipcRenderer.invoke("library:list-albums", search, offset, limit),
   getLibrarySummary: () => ipcRenderer.invoke("library:get-summary"),
+  countSmartPlaylistDraft: (match, rules, nowMs) =>
+    ipcRenderer.invoke("library:count-smart-playlist-draft", match, rules, nowMs),
+  getLibraryFolderTrees: () => ipcRenderer.invoke("library:get-folder-trees"),
+  findLibraryDuplicates: () => ipcRenderer.invoke("library:find-duplicates"),
   analyzeAudioFile: (path, request, jobId) =>
     ipcRenderer.invoke("library:analyze-audio", path, request, jobId),
   cancelAudioAnalysis: (jobId) => ipcRenderer.invoke("library:cancel-audio-analysis", jobId),

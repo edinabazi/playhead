@@ -85,6 +85,7 @@ export type NativeTrackQuery = {
   sortDirection?: "asc" | "desc";
   offset?: number;
   limit?: number;
+  skipCount?: boolean;
   nowMs?: number;
 };
 
@@ -99,6 +100,7 @@ export type NativeArtistSummary = {
   name: string;
   trackCount: number;
   artworkSrc?: string | null;
+  artworkSrcs?: string[];
 };
 
 export type NativeArtistPage = {
@@ -126,4 +128,18 @@ export type NativeLibrarySummary = {
   albumCount: number;
   favoriteCount: number;
   totalDuration: number;
+};
+
+export type NativeFolderTreeNode = {
+  path: string;
+  name: string;
+  trackCount: number;
+  directTrackCount: number;
+  children: NativeFolderTreeNode[];
+};
+
+export type NativeLibraryShell<TState = unknown> = {
+  state: TState;
+  summary: NativeLibrarySummary;
+  folderTrees: NativeFolderTreeNode[];
 };

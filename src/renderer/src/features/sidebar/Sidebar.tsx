@@ -79,6 +79,7 @@ function moveSidebarGroup(
 export function Sidebar({
   folders,
   tracks,
+  folderTrees: precomputedFolderTrees,
   showSubfolders,
   expandedFolderPaths,
   libraryMode,
@@ -128,6 +129,7 @@ export function Sidebar({
 }: {
   folders: LibraryFolder[];
   tracks: LibraryState["tracks"];
+  folderTrees?: FolderTreeNode[];
   showSubfolders: boolean;
   expandedFolderPaths: string[];
   libraryMode: LibraryMode;
@@ -200,8 +202,10 @@ export function Sidebar({
     () =>
       isLibraryMode || !showSubfolders
         ? []
-        : folders.map((folder) => getFolderTree(folder, tracks)),
-    [folders, isLibraryMode, showSubfolders, tracks],
+        : precomputedFolderTrees
+          ? precomputedFolderTrees
+          : folders.map((folder) => getFolderTree(folder, tracks)),
+    [folders, isLibraryMode, precomputedFolderTrees, showSubfolders, tracks],
   );
   const hasSubfolders = showSubfolders && folderTrees.some((tree) => tree.children.length > 0);
   const expandedFolderPathSet = useMemo(() => new Set(expandedFolderPaths), [expandedFolderPaths]);

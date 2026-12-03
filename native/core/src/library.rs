@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
 
-const SCHEMA_VERSION: &str = "2";
+const SCHEMA_VERSION: &str = "3";
 const UNKNOWN_ARTIST: &str = "Unknown Artist";
 const UNKNOWN_ALBUM: &str = "Unknown Album";
 const DAY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
@@ -57,6 +57,8 @@ pub struct TrackQuery {
     pub sort_direction: Option<String>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
+    /// Skip the `COUNT(*)` / `SUM(duration)` query (used when scrolling past page 0).
+    pub skip_count: Option<bool>,
     /// Override current timestamp (epoch ms) for deterministic `inLastDays` smart-playlist queries.
     pub now_ms: Option<i64>,
 }
@@ -77,6 +79,7 @@ pub struct ArtistSummary {
     pub name: String,
     pub track_count: u64,
     pub artwork_src: Option<String>,
+    pub artwork_srcs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -104,7 +107,7 @@ pub struct AlbumPage {
     pub items: Vec<AlbumSummary>,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibrarySummary {
     pub track_count: u64,
@@ -353,6 +356,8 @@ impl LibraryDb {
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -32000;
+             PRAGMA mmap_size = 268435456;
              CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS tracks (
                  id TEXT PRIMARY KEY,
@@ -415,7 +420,8 @@ impl LibraryDb {
         )?;
         ensure_track_columns(&connection)?;
         create_indexes(&connection)?;
-        migrate_v1_if_needed(&mut connection)?;
+        migrate_if_needed(&mut connection)?;
+        ensure_fts(&connection)?;
         Ok(Self { connection })
     }
 
@@ -455,6 +461,29 @@ impl LibraryDb {
             json.push_str(row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?);
         }
         json.push('}');
+        let mut statement = self
+            .connection
+            .prepare("SELECT key, json FROM state ORDER BY key")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let key: String = row.get(0)?;
+            if key == "tracks" {
+                continue;
+            }
+            json.push(',');
+            push_json_string(&mut json, &key);
+            json.push(':');
+            json.push_str(row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?);
+        }
+        json.push('}');
+        Ok(json)
+    }
+
+    /// Returns only the non-track `LibraryState` keys (`tracks` is `{}`), so startup at 100k+
+    /// tracks transfers kilobytes instead of tens of megabytes.
+    pub fn load_shell_json(&self) -> Result<String> {
+        let mut json = String::with_capacity(16 * 1024);
+        json.push_str("{\"tracks\":{}");
         let mut statement = self
             .connection
             .prepare("SELECT key, json FROM state ORDER BY key")?;
@@ -569,6 +598,13 @@ impl LibraryDb {
                 params![SCHEMA_VERSION],
             )?;
         }
+        let summary_dirty = patch.replace_tracks
+            || !patch.upserts.is_empty()
+            || !patch.deletes.is_empty()
+            || patch.state.iter().any(|(k, _)| k == "favoriteTrackIds");
+        if summary_dirty {
+            transaction.execute("DELETE FROM meta WHERE key = 'summary'", [])?;
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -590,15 +626,25 @@ impl LibraryDb {
         let Some(built) = self.build_track_query(query)? else {
             return Ok(TrackPage::default());
         };
-        let count_sql = format!(
-            "SELECT COUNT(*), COALESCE(SUM(t.duration), 0.0) {} {}",
-            built.from_clause, built.where_clause
-        );
-        let (total, total_duration): (i64, f64) = self.connection.query_row(
-            &count_sql,
-            params_from_iter(built.params.iter()),
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
+        let (total, total_duration) = if query.skip_count.unwrap_or(false) {
+            (0i64, 0.0f64)
+        } else if query.source_type == "library-tracks"
+            && search_tokens(query.search.as_deref()).is_empty()
+        {
+            // Fast path: reuse the cached O(1) library summary instead of scanning 100k rows.
+            let summary = self.library_summary()?;
+            (summary.track_count as i64, summary.total_duration)
+        } else {
+            let count_sql = format!(
+                "SELECT COUNT(*), COALESCE(SUM(t.duration), 0.0) {} {}",
+                built.from_clause, built.where_clause
+            );
+            self.connection.query_row(
+                &count_sql,
+                params_from_iter(built.params.iter()),
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?
+        };
         let offset = query.offset.unwrap_or(0) as i64;
         let limit = query.limit.unwrap_or(200).min(100_000) as i64;
         let mut page_params = built.params;
@@ -703,7 +749,7 @@ impl LibraryDb {
         params_vec.push(SqlValue::Integer(offset as i64));
         let sql = format!(
             "SELECT artist_id, MIN(artist_display), COUNT(*),
-                    MAX(CASE WHEN artwork_src != '' THEN artwork_src ELSE NULL END)
+                    GROUP_CONCAT(DISTINCT CASE WHEN artwork_src != '' THEN artwork_src ELSE NULL END)
              FROM tracks
              {where_sql}
              GROUP BY artist_id
@@ -714,11 +760,21 @@ impl LibraryDb {
         );
         let mut stmt = self.connection.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(params_vec.iter()), |row| {
+            let raw_art: Option<String> = row.get(3)?;
+            let artwork_srcs: Vec<String> = raw_art
+                .unwrap_or_default()
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .take(4)
+                .map(str::to_string)
+                .collect();
+            let artwork_src = artwork_srcs.first().cloned();
             Ok(ArtistSummary {
                 id: row.get(0)?,
                 name: row.get(1)?,
                 track_count: row.get::<_, i64>(2)?.max(0) as u64,
-                artwork_src: row.get(3)?,
+                artwork_src,
+                artwork_srcs,
             })
         })?;
         let mut items = Vec::new();
@@ -795,6 +851,17 @@ impl LibraryDb {
     }
 
     pub fn library_summary(&self) -> Result<LibrarySummary> {
+        if let Some(cached) = self
+            .connection
+            .query_row("SELECT value FROM meta WHERE key = 'summary'", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .optional()?
+        {
+            if let Ok(summary) = serde_json::from_str::<LibrarySummary>(&cached) {
+                return Ok(summary);
+            }
+        }
         let (track_count, artist_count, album_count, total_duration): (i64, i64, i64, f64) =
             self.connection.query_row(
                 "SELECT COUNT(*), COUNT(DISTINCT artist_id), COUNT(DISTINCT album_id),
@@ -808,13 +875,191 @@ impl LibraryDb {
             [],
             |row| row.get(0),
         )?;
-        Ok(LibrarySummary {
+        let summary = LibrarySummary {
             track_count: track_count.max(0) as u64,
             artist_count: artist_count.max(0) as u64,
             album_count: album_count.max(0) as u64,
             favorite_count: favorite_count.max(0) as u64,
             total_duration,
-        })
+        };
+        if let Ok(json) = serde_json::to_string(&summary) {
+            let _ = self.connection.execute(
+                "INSERT INTO meta (key, value) VALUES ('summary', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![json],
+            );
+        }
+        Ok(summary)
+    }
+
+    /// Returns the 0-based index of `track_id` inside `query`, or `None` if absent.
+    pub fn query_track_index(&self, query: &TrackQuery, track_id: &str) -> Result<Option<u64>> {
+        let Some(built) = self.build_track_query(query)? else {
+            return Ok(None);
+        };
+        let sql = format!(
+            "SELECT t.id {} {} {}",
+            built.from_clause, built.where_clause, built.order_clause
+        );
+        let mut stmt = self.connection.prepare(&sql)?;
+        let mut rows = stmt.query(params_from_iter(built.params.iter()))?;
+        let mut index = 0u64;
+        while let Some(row) = rows.next()? {
+            let id = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+            if id == track_id {
+                return Ok(Some(index));
+            }
+            index += 1;
+        }
+        Ok(None)
+    }
+
+    /// Counts how many tracks match an unsaved smart-playlist draft (for live preview).
+    pub fn count_smart_playlist_draft(
+        &self,
+        match_mode: &str,
+        rules_json: &str,
+        now_ms: Option<i64>,
+    ) -> Result<u64> {
+        let rules: Vec<SmartPlaylistRule> = serde_json::from_str(rules_json).unwrap_or_default();
+        if rules.is_empty() {
+            return Ok(0);
+        }
+        let now_ms = now_ms.unwrap_or_else(current_epoch_ms);
+        let mut params_vec: Vec<SqlValue> = Vec::new();
+        let mut rule_sqls = Vec::with_capacity(rules.len());
+        for rule in &rules {
+            rule_sqls.push(smart_rule_sql(rule, now_ms, &mut params_vec));
+        }
+        let joiner = if match_mode == "any" { " OR " } else { " AND " };
+        let sql = format!("SELECT COUNT(*) FROM tracks t WHERE ({})", rule_sqls.join(joiner));
+        let count: i64 = self.connection.query_row(
+            &sql,
+            params_from_iter(params_vec.iter()),
+            |row| row.get(0),
+        )?;
+        Ok(count.max(0) as u64)
+    }
+
+    /// Builds `FolderTreeNode` JSON for every library folder directly from SQLite paths.
+    pub fn get_folder_trees_json(&self) -> Result<String> {
+        let folders_json: Option<String> = self
+            .connection
+            .query_row("SELECT json FROM state WHERE key = 'folders'", [], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        let Some(folders_json) = folders_json else {
+            return Ok("[]".to_string());
+        };
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct FolderHeader {
+            id: String,
+            name: String,
+            path: String,
+        }
+        let folders: Vec<FolderHeader> = serde_json::from_str(&folders_json).unwrap_or_default();
+        let mut trees: Vec<FolderTreeNodeOut> = Vec::with_capacity(folders.len());
+        let mut stmt = self.connection.prepare(
+            "SELECT t.path FROM folder_tracks ft JOIN tracks t ON t.id = ft.track_id WHERE ft.folder_id = ?1",
+        )?;
+        for folder in folders {
+            let base = folder.path.trim_end_matches(['/', '\\']);
+            let mut root = FolderTreeNodeOut {
+                path: folder.path.clone(),
+                name: folder.name,
+                track_count: 0,
+                direct_track_count: 0,
+                children: Vec::new(),
+            };
+            let mut rows = stmt.query(params![folder.id])?;
+            while let Some(row) = rows.next()? {
+                let track_path = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+                if !track_path.starts_with(base) {
+                    continue;
+                }
+                let rest = &track_path[base.len()..];
+                let Some(sep) = rest.chars().next().filter(|c| *c == '/' || *c == '\\') else {
+                    continue;
+                };
+                let after_sep = &rest[sep.len_utf8()..];
+                let segments: Vec<&str> = after_sep
+                    .split(['/', '\\'])
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if segments.is_empty() {
+                    continue;
+                }
+                let dir_names = &segments[..segments.len() - 1];
+                root.track_count += 1;
+                insert_folder_path(&mut root, base, sep, dir_names);
+            }
+            sort_folder_tree(&mut root);
+            trees.push(root);
+        }
+        Ok(serde_json::to_string(&trees).unwrap_or_else(|_| "[]".to_string()))
+    }
+
+    /// Finds duplicate local tracks (matching `duplicates.ts`: normalized artist+title and
+    /// duration within 3 s). Returns groups of raw track JSON strings, largest groups first.
+    pub fn find_duplicate_groups(&self) -> Result<Vec<Vec<String>>> {
+        let mut stmt = self.connection.prepare(
+            "SELECT title, artist, duration, json FROM tracks WHERE title != ''",
+        )?;
+        let mut by_name: HashMap<String, Vec<(f64, String, String)>> = HashMap::new();
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let json = row.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
+            if json.contains("\"soundcloud\"") {
+                // Skip remote SoundCloud tracks (matches duplicates.ts).
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(json) {
+                    if v.get("soundcloud").is_some_and(|s| !s.is_null())
+                        || v.get("source").and_then(|s| s.as_str()) == Some("soundcloud")
+                    {
+                        continue;
+                    }
+                }
+            }
+            let title: String = row.get(0)?;
+            let norm_title = normalize_dup_text(&title);
+            if norm_title.is_empty() {
+                continue;
+            }
+            let artist: String = row.get(1)?;
+            let key = format!("{}|{norm_title}", normalize_dup_text(&artist));
+            let duration: f64 = row.get(2)?;
+            by_name
+                .entry(key)
+                .or_default()
+                .push((duration, title, json.to_string()));
+        }
+
+        let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+        for mut candidates in by_name.into_values() {
+            if candidates.len() < 2 {
+                continue;
+            }
+            candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut run = vec![candidates[0].clone()];
+            for item in candidates.into_iter().skip(1) {
+                if (item.0 - run.last().unwrap().0).abs() <= 3.0 {
+                    run.push(item);
+                } else {
+                    if run.len() > 1 {
+                        let first_title = run[0].1.to_lowercase();
+                        groups.push((first_title, run.into_iter().map(|r| r.2).collect()));
+                    }
+                    run = vec![item];
+                }
+            }
+            if run.len() > 1 {
+                let first_title = run[0].1.to_lowercase();
+                groups.push((first_title, run.into_iter().map(|r| r.2).collect()));
+            }
+        }
+        groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
+        Ok(groups.into_iter().map(|(_, g)| g).collect())
     }
 
     fn load_smart_playlist(&self, id: &str) -> Result<Option<SmartPlaylist>> {
@@ -955,7 +1200,24 @@ impl LibraryDb {
             _ => return Ok(None),
         };
 
-        for token in search_tokens(query.search.as_deref()) {
+        let tokens = search_tokens(query.search.as_deref());
+        let mut fts_terms: Vec<String> = Vec::new();
+        let mut short_tokens: Vec<String> = Vec::new();
+        for token in tokens {
+            if token.chars().count() >= 3 {
+                fts_terms.push(format!("\"{}\"", token.replace('"', "\"\"")));
+            } else {
+                short_tokens.push(token);
+            }
+        }
+        if !fts_terms.is_empty() {
+            params_vec.push(SqlValue::Text(fts_terms.join(" AND ")));
+            conditions.push(format!(
+                "t.rowid IN (SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH ?{})",
+                params_vec.len()
+            ));
+        }
+        for token in short_tokens {
             params_vec.push(SqlValue::Text(token));
             conditions.push(format!("instr(t.search_text, ?{}) > 0", params_vec.len()));
         }
@@ -1177,6 +1439,18 @@ fn ensure_track_columns(connection: &Connection) -> Result<()> {
 fn create_indexes(connection: &Connection) -> Result<()> {
     connection.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_tracks_title ON tracks(title COLLATE NOCASE);
+         CREATE INDEX IF NOT EXISTS idx_tracks_title_sort ON tracks((title = ''), title COLLATE NOCASE);
+         CREATE INDEX IF NOT EXISTS idx_tracks_title_sort_desc ON tracks((title = '') ASC, title COLLATE NOCASE DESC);
+         CREATE INDEX IF NOT EXISTS idx_tracks_artist_sort ON tracks((artist = ''), artist COLLATE NOCASE, title COLLATE NOCASE);
+         CREATE INDEX IF NOT EXISTS idx_tracks_artist_sort_desc ON tracks((artist = '') ASC, artist COLLATE NOCASE DESC, title COLLATE NOCASE ASC);
+         CREATE INDEX IF NOT EXISTS idx_tracks_album_sort ON tracks((album = ''), album COLLATE NOCASE, title COLLATE NOCASE);
+         CREATE INDEX IF NOT EXISTS idx_tracks_album_sort_desc ON tracks((album = '') ASC, album COLLATE NOCASE DESC, title COLLATE NOCASE ASC);
+         CREATE INDEX IF NOT EXISTS idx_tracks_bpm_sort ON tracks((bpm IS NULL), bpm, title COLLATE NOCASE);
+         CREATE INDEX IF NOT EXISTS idx_tracks_bpm_sort_desc ON tracks((bpm IS NULL) ASC, bpm DESC, title COLLATE NOCASE ASC);
+         CREATE INDEX IF NOT EXISTS idx_tracks_year_sort ON tracks((year IS NULL), year, title COLLATE NOCASE);
+         CREATE INDEX IF NOT EXISTS idx_tracks_year_sort_desc ON tracks((year IS NULL) ASC, year DESC, title COLLATE NOCASE ASC);
+         CREATE INDEX IF NOT EXISTS idx_tracks_artist_cover ON tracks(artist_id, artist_display, artwork_src);
+         CREATE INDEX IF NOT EXISTS idx_tracks_album_cover ON tracks(album_id, album_display, artist_display, year, artwork_src);
          CREATE INDEX IF NOT EXISTS idx_tracks_artist_id ON tracks(artist_id, title COLLATE NOCASE);
          CREATE INDEX IF NOT EXISTS idx_tracks_album_id ON tracks(album_id, disk_number, track_number, title COLLATE NOCASE);
          CREATE INDEX IF NOT EXISTS idx_tracks_folder_id ON tracks(folder_id);
@@ -1192,12 +1466,54 @@ fn create_indexes(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn migrate_v1_if_needed(connection: &mut Connection) -> Result<()> {
+fn ensure_fts(connection: &Connection) -> Result<()> {
+    let exists: bool = connection
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tracks_fts'",
+            [],
+            |_| Ok(true),
+        )
+        .optional()?
+        .unwrap_or(false);
+    connection.execute_batch(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts USING fts5(
+             search_text,
+             content='tracks',
+             content_rowid='rowid',
+             tokenize='trigram'
+         );
+         CREATE TRIGGER IF NOT EXISTS tracks_fts_ai AFTER INSERT ON tracks BEGIN
+             INSERT INTO tracks_fts(rowid, search_text) VALUES (new.rowid, new.search_text);
+         END;
+         CREATE TRIGGER IF NOT EXISTS tracks_fts_ad AFTER DELETE ON tracks BEGIN
+             INSERT INTO tracks_fts(tracks_fts, rowid, search_text) VALUES ('delete', old.rowid, old.search_text);
+         END;
+         CREATE TRIGGER IF NOT EXISTS tracks_fts_au AFTER UPDATE OF search_text ON tracks BEGIN
+             INSERT INTO tracks_fts(tracks_fts, rowid, search_text) VALUES ('delete', old.rowid, old.search_text);
+             INSERT INTO tracks_fts(rowid, search_text) VALUES (new.rowid, new.search_text);
+         END;",
+    )?;
+    if !exists {
+        connection.execute("INSERT INTO tracks_fts(tracks_fts) VALUES ('rebuild')", [])?;
+    }
+    Ok(())
+}
+
+fn migrate_if_needed(connection: &mut Connection) -> Result<()> {
     let version: Option<String> = connection
         .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |row| row.get(0))
         .optional()?;
-    if version.as_deref() != Some("1") {
-        return Ok(());
+    match version.as_deref() {
+        Some("1") => {}
+        Some("2") => {
+            connection.execute(
+                "UPDATE meta SET value = ?1 WHERE key = 'schema'",
+                params![SCHEMA_VERSION],
+            )?;
+            let _ = connection.execute("DELETE FROM meta WHERE key = 'summary'", []);
+            return Ok(());
+        }
+        _ => return Ok(()),
     }
     let tx = connection.transaction()?;
     {
@@ -1339,6 +1655,63 @@ fn sync_state_index(tx: &Transaction<'_>, key: &str, json: &str) -> Result<()> {
         _ => {}
     }
     Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FolderTreeNodeOut {
+    path: String,
+    name: String,
+    track_count: u64,
+    direct_track_count: u64,
+    children: Vec<FolderTreeNodeOut>,
+}
+
+fn insert_folder_path(node: &mut FolderTreeNodeOut, base: &str, sep: char, dirs: &[&str]) {
+    let mut current = node;
+    let mut path = base.to_string();
+    for dir in dirs {
+        path.push(sep);
+        path.push_str(dir);
+        let next_idx = if let Some(idx) = current.children.iter().position(|c| c.path == path) {
+            idx
+        } else {
+            current.children.push(FolderTreeNodeOut {
+                path: path.clone(),
+                name: (*dir).to_string(),
+                track_count: 0,
+                direct_track_count: 0,
+                children: Vec::new(),
+            });
+            current.children.len() - 1
+        };
+        current = &mut current.children[next_idx];
+        current.track_count += 1;
+    }
+    current.direct_track_count += 1;
+}
+
+fn sort_folder_tree(node: &mut FolderTreeNodeOut) {
+    node.children.sort_by_key(|a| a.name.to_lowercase());
+    for child in &mut node.children {
+        sort_folder_tree(child);
+    }
+}
+
+fn normalize_dup_text(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut prev_space = true;
+    for ch in value.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_alphanumeric() {
+            out.push(lower);
+            prev_space = false;
+        } else if !prev_space {
+            out.push(' ');
+            prev_space = true;
+        }
+    }
+    out.trim().to_string()
 }
 
 fn push_json_string(out: &mut String, value: &str) {
