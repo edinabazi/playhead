@@ -119,7 +119,7 @@ impl PlayheadApp {
                     library_on_quit.update(cx, |library, cx| library.flush(cx));
                     async {}
                 }));
-                let now_playing = NowPlaying::start(playback.clone(), cx);
+                let now_playing = NowPlaying::start(playback.clone(), window, cx);
                 Ok(Views {
                     library,
                     sidebar,

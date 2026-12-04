@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::{unbounded, UnboundedReceiver};
 use futures::StreamExt;
-use gpui_kit::{App, AppContext, Context, Entity, Subscription, Task};
+use gpui_kit::{App, AppContext, Context, Entity, Subscription, Task, Window};
 use souvlaki::{
     MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
     SeekDirection,
@@ -34,11 +34,23 @@ pub struct NowPlaying {
 impl NowPlaying {
     /// Registers with the system. Returns `None` where it is not available (no D-Bus session,
     /// no window handle on Windows), which leaves the app working without media keys.
-    pub fn start(playback: Entity<PlaybackStore>, cx: &mut App) -> Option<Entity<Self>> {
+    pub fn start(
+        playback: Entity<PlaybackStore>,
+        window: &Window,
+        cx: &mut App,
+    ) -> Option<Entity<Self>> {
+        // SMTC belongs to a window on Windows; the other systems take none.
+        #[cfg(target_os = "windows")]
+        let hwnd = super::win32::handle(window);
+        #[cfg(not(target_os = "windows"))]
+        let hwnd = {
+            let _ = window;
+            None
+        };
         let config = PlatformConfig {
             display_name: "Playhead",
             dbus_name: "playhead",
-            hwnd: None,
+            hwnd,
         };
         let mut controls = match MediaControls::new(config) {
             Ok(controls) => controls,

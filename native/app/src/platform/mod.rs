@@ -14,3 +14,7 @@ pub fn file_manager_name() -> &'static str {
 pub mod about;
 pub mod menu;
 pub mod now_playing;
+#[cfg(target_os = "windows")]
+pub mod tray;
+#[cfg(target_os = "windows")]
+pub mod win32;

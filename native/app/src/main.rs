@@ -44,10 +44,12 @@ fn main() {
         let _ = main.update(cx, |_, window, cx| {
             window.on_window_should_close(cx, |_, cx| {
                 platform::menu::close_window(cx);
-                // On macOS the app hid itself; the window stays for the Dock to show again.
-                !cfg!(target_os = "macos")
+                // The window stays, hidden, for the Dock or the tray to show again.
+                !platform::menu::close_keeps_running()
             });
         });
+        #[cfg(target_os = "windows")]
+        platform::tray::install(cx);
         cx.activate(true);
     });
 }

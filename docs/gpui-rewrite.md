@@ -339,6 +339,13 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   is active, resting otherwise; the track list ticks only while a track plays, the queue only
   while its panel is open. Dialogs and the Sound panel animate in with Framer Motion's springs,
   sampled into GPUI easings (`widgets/motion.rs`).
+  Windows gets Electron's tray (`platform/tray.rs`, through `tray-icon`): the Playhead icon
+  with "Open Playhead" and "Quit Playhead", and a left click brings the window back. Closing the
+  window there hides it into the tray through its Win32 handle (`platform/win32.rs`), since
+  GPUI's `hide` does nothing on Windows, and the same handle now goes to `souvlaki` so SMTC
+  media controls can start. None of this is compiled into the macOS build: it was type-checked
+  with clippy for `x86_64-pc-windows-msvc` in a scratch crate against the real `tray-icon`,
+  `windows` and `raw-window-handle` APIs (GPUI stubbed), and has not been run on Windows.
 
 ## Parity list
 
@@ -397,10 +404,14 @@ screen and what differs.
 - Menu: run unbuilt (`cargo run`), macOS titles the app menu "playhead-app"; a bundle shows
   "Playhead". Electron's Reload, Developer Tools and zoom items are left out.
 - Menu: Check for Updates shows a "not in this build yet" toast until the updater (M6).
-- Windows/Linux: there is no tray yet, so closing the window quits instead of hiding to the tray.
+- Windows: the tray, hide-on-close and SMTC are written but untested; they need a run on
+  Windows (build, close the window, click the tray icon, use both menu items, press a media key).
+- Linux: no tray, and closing the window quits. GPUI's Linux `hide` and `activate_window` only
+  log "not implemented", so a tray could not bring the window back; this waits on GPUI.
+- Windows/Linux: a second launch opens a second app instead of revealing the hidden window
+  (Electron holds a single-instance lock).
 - Media keys: Now Playing was exercised only through playback without errors; the system's Now
-  Playing widget and the media keys were not checked on screen. On Windows, media controls need
-  the window handle, which is not passed yet, so they are off there.
+  Playing widget and the media keys were not checked on screen.
 - Deep links: `playhead://` is registered only by a bundled app; links are logged and ignored
   until the SoundCloud sign-in (M6) needs them.
 - Drop: dropping folders on the window was not exercised on screen, and there is no drag-over

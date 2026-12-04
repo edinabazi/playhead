@@ -29,15 +29,31 @@ fn with_window(cx: &mut App, act: impl FnOnce(&mut Window)) {
     }
 }
 
-/// Hides the app instead of closing the window, so playback keeps going (macOS). Elsewhere
-/// there is no tray yet to bring the window back, so the window closes and the app quits.
+/// Hides the app instead of closing the window, so playback keeps going: on macOS the Dock icon
+/// brings it back, on Windows the tray does. GPUI cannot hide a window on Linux, so there the
+/// window closes and the app quits.
 pub fn close_window(cx: &mut App) {
     if cfg!(target_os = "macos") {
         cx.hide();
+    } else if cfg!(target_os = "windows") {
+        hide_into_tray(cx);
     } else {
         cx.quit();
     }
 }
+
+/// Whether closing the window keeps the app running (and the window, hidden).
+pub fn close_keeps_running() -> bool {
+    cfg!(any(target_os = "macos", target_os = "windows"))
+}
+
+#[cfg(target_os = "windows")]
+fn hide_into_tray(cx: &mut App) {
+    with_window(cx, |window| super::win32::hide(window));
+}
+
+#[cfg(not(target_os = "windows"))]
+fn hide_into_tray(_: &mut App) {}
 
 pub fn install(cx: &mut App) {
     cx.on_action(|_: &About, cx| super::about::show(cx));

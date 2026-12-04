@@ -29,3 +29,11 @@ futures = "0.3"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSDictionary", "NSData"] }
 objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSResponder", "NSImage"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# The tray Electron shows on Windows, and the window handle to hide the window into it and to
+# give SMTC. GPUI has neither a tray nor a way to hide one window there.
+tray-icon = { version = "0.21", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+raw-window-handle = "0.6"
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
