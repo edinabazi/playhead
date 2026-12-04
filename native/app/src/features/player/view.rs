@@ -3,8 +3,8 @@
 //! sends every action back to them.
 
 use gpui_kit::{
-    deferred, div, prelude::*, px, AnyElement, Context, Entity, FontWeight, IntoElement,
-    ParentElement, Render, Styled, Window,
+    deferred, div, prelude::*, px, AnimationExt, AnyElement, Context, Entity, FontWeight,
+    IntoElement, ParentElement, Render, Styled, Window,
 };
 use playhead_model::actions::toggle_favorite;
 use std::time::{Duration, Instant};
@@ -21,6 +21,7 @@ use super::transport::Transport;
 use super::waveform::WaveformStrip;
 use crate::stores::{LibraryStore, LyricsStore, PlaybackStore};
 use crate::theme;
+use crate::widgets::motion;
 use crate::window as frame;
 
 const REOPEN_GUARD: Duration = Duration::from_millis(300);
@@ -250,7 +251,17 @@ impl Render for Player {
                     .absolute()
                     .top(px(sound_top))
                     .right(px(16.0 + 3.0 * 44.0))
-                    .child(panel),
+                    .child(panel)
+                    // `SoundPanel.tsx`: drops 6 px into place on a spring as it fades in.
+                    .with_animation(
+                        "sound-panel-in",
+                        motion::spring(520.0, 36.0, 0.6),
+                        move |wrapper, progress| {
+                            wrapper
+                                .top(px(sound_top - 6.0 * (1.0 - progress)))
+                                .opacity(progress.clamp(0.0, 1.0))
+                        },
+                    ),
             )
             .with_priority(1)
         });

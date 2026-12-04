@@ -36,6 +36,8 @@ pub struct TrackRow {
     pub musical_key: Option<String>,
     pub active: bool,
     pub playing: bool,
+    /// Where the playing bars are in their motion, or `None` to rest.
+    pub bars_time: Option<f64>,
     pub selected: bool,
     pub favorite: bool,
     pub list: Entity<TrackList>,
@@ -67,7 +69,7 @@ impl TrackRow {
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme::text_secondary());
         if self.active && self.playing {
-            cell.child(NowPlayingBars::default())
+            cell.child(NowPlayingBars::new(self.bars_time))
         } else {
             cell.child((self.index + 1).to_string())
         }

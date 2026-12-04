@@ -88,7 +88,7 @@ impl QueuePanel {
                         .justify_center()
                         .rounded(px(6.0))
                         .bg(theme::black(0.38))
-                        .child(NowPlayingBars::large()),
+                        .child(NowPlayingBars::large(self.bars_time)),
                 )
             });
         let text = div()

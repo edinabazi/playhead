@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::{
-    div, prelude::*, px, uniform_list, AnyElement, Context, Entity, FontWeight, IntoElement,
+    div, prelude::*, px, uniform_list, AnyElement, App, Context, Entity, FontWeight, IntoElement,
     MouseButton, ParentElement, Render, Styled, Subscription, Window,
 };
 use playhead_model::list::DropEdge;
@@ -17,6 +17,7 @@ use crate::features::tracks::DraggedTracks;
 use crate::stores::playback::QueuePosition;
 use crate::stores::{LibraryStore, PlaybackStore};
 use crate::theme;
+use crate::widgets::now_playing::{bars_time, BarsTicker};
 
 pub struct QueuePanel {
     library: Entity<LibraryStore>,
@@ -25,6 +26,9 @@ pub struct QueuePanel {
     /// The row being dragged and where it would land.
     pub(super) dragging: Option<String>,
     pub(super) drop: Option<(String, DropEdge)>,
+    bars: BarsTicker,
+    /// Where the now-playing bars are in their motion this frame.
+    pub(super) bars_time: Option<f64>,
     _observe: Subscription,
 }
 
@@ -44,6 +48,8 @@ impl QueuePanel {
             tracks: HashMap::new(),
             dragging: None,
             drop: None,
+            bars: BarsTicker::default(),
+            bars_time: None,
             _observe: observe,
         };
         panel.load_tracks(cx);
@@ -84,6 +90,16 @@ impl QueuePanel {
                 .extend(tracks.into_iter().map(|track| (track.id.clone(), track))),
             Err(error) => log::warn!("could not load queue tracks: {error}"),
         }
+    }
+
+    fn is_open(&self, cx: &App) -> bool {
+        self.library
+            .read(cx)
+            .shell()
+            .settings
+            .session
+            .queue
+            .panel_open
     }
 
     fn label(text: &'static str) -> impl IntoElement {
@@ -139,7 +155,11 @@ impl QueuePanel {
 }
 
 impl Render for QueuePanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The panel only draws while open; the bars stop with it.
+        self.bars
+            .keep(true, window, cx, |panel, cx| panel.is_open(cx));
+        self.bars_time = bars_time(window);
         if !cx.has_active_drag() && (self.dragging.is_some() || self.drop.is_some()) {
             self.dragging = None;
             self.drop = None;

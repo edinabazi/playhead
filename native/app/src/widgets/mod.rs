@@ -11,6 +11,7 @@ pub mod button;
 pub mod drag_pill;
 pub mod drop_line;
 pub mod modal;
+pub mod motion;
 pub mod now_playing;
 pub mod select;
 pub mod switch;

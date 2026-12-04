@@ -22,6 +22,7 @@ use super::layout::ColumnLayout;
 use super::row::TrackRow;
 use super::row_menu::RowMenuState;
 use crate::stores::{LibraryStore, TrackListStore};
+use crate::widgets::now_playing::{bars_time, BarsTicker};
 
 #[derive(Clone, Debug)]
 pub enum RowAction {
@@ -68,6 +69,7 @@ pub struct TrackList {
     title_width: Option<f32>,
     /// The row dragged tracks would land next to, while a playlist is reordered.
     pub(super) drop_target: Option<(String, DropEdge)>,
+    bars: BarsTicker,
     _observe: [Subscription; 2],
 }
 
@@ -88,6 +90,7 @@ impl TrackList {
             playing: false,
             title_width: None,
             drop_target: None,
+            bars: BarsTicker::default(),
             _observe: observe,
         }
     }
@@ -313,6 +316,10 @@ impl TrackList {
 impl Render for TrackList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.clear_drop_after_drag(window, cx);
+        let bars_running = self.playing && self.active_track_id.is_some();
+        self.bars
+            .keep(bars_running, window, cx, |list, _| list.playing);
+        let bars_time = bars_time(window);
         let reorderable = self.reorderable_playlist(cx).is_some();
         let settings = self
             .library
@@ -366,6 +373,7 @@ impl Render for TrackList {
                                 drop_edge,
                                 active: this.active_track_id.as_deref() == Some(track.id.as_str()),
                                 playing: this.playing,
+                                bars_time,
                                 selected,
                                 favorite: shell.is_favorite(&track.id),
                                 musical_key: shell.track_keys.get(&track.id).cloned(),

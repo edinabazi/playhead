@@ -5,11 +5,11 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    deferred, div, prelude::*, px, AnyElement, App, FontWeight, Hsla, IntoElement, MouseButton,
-    ParentElement, SharedString, Styled, Window,
+    deferred, div, prelude::*, px, AnimationExt, AnyElement, App, FontWeight, Hsla, IntoElement,
+    MouseButton, ParentElement, SharedString, Styled, Window,
 };
 
-use super::{Icon, IconButton};
+use super::{motion, Icon, IconButton};
 use crate::theme;
 
 pub type CloseHandler = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
@@ -58,6 +58,7 @@ pub fn modal(frame: Frame, panel: impl IntoElement, on_close: CloseHandler) -> A
             .child(
                 div()
                     .id("modal-panel")
+                    .relative()
                     .w_full()
                     .max_w(px(frame.width))
                     .overflow_hidden()
@@ -68,7 +69,22 @@ pub fn modal(frame: Frame, panel: impl IntoElement, on_close: CloseHandler) -> A
                     .p(px(frame.padding))
                     .shadow_2xl()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(panel),
+                    .child(panel)
+                    // `dialogPanelMotion`: rises 18 px on a spring and fades in over 140 ms.
+                    .with_animations(
+                        "modal-panel-in",
+                        vec![motion::spring(520.0, 38.0, 0.78), motion::fade(140)],
+                        |panel, index, progress| match index {
+                            0 => panel.top(px(18.0 * (1.0 - progress))),
+                            _ => panel.opacity(progress),
+                        },
+                    ),
+            )
+            // `dialogOverlayMotion`: the scrim fades in over 160 ms.
+            .with_animation(
+                "modal-backdrop-in",
+                motion::fade(160),
+                |backdrop, progress| backdrop.opacity(progress),
             ),
     )
     .with_priority(2)

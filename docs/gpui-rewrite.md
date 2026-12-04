@@ -334,6 +334,11 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   rename (Enter or leaving the field saves, Escape cancels), pick one of the eight colours or
   delete. The bubble waits 250 ms before hiding so the pointer can reach it. Renaming a marker to
   "Drop", making it blue and deleting it each saved to the scratch library's `trackMarkers`.
+  The playing bars move as in Electron (`model::bars`, `widgets/now_playing.rs`): the same
+  keyframes, per-bar delays and 2.18 s cycle, ticked ten times a second only while the window
+  is active, resting otherwise; the track list ticks only while a track plays, the queue only
+  while its panel is open. Dialogs and the Sound panel animate in with Framer Motion's springs,
+  sampled into GPUI easings (`widgets/motion.rs`).
 
 ## Parity list
 
@@ -360,7 +365,7 @@ screen and what differs.
   the native list shrinks the resized columns toward their minimum widths instead. Resizing has
   no keyboard control (Electron's arrow keys, Home and Escape on the handle).
 - Track list: no loading skeleton rows; pages load synchronously from SQLite.
-- Track list: the playing bars are static, not animated, and the index/bars swap has no fade.
+- Track list: the index/bars swap has no fade or blur; the bars appear in place of the number.
 - Track list: on Linux the row menu says "Show in File Manager" where Electron says "Show in
 - Menus: gpui-component popups replace the renderer's dropdowns; spacing and the blur backdrop
   differ slightly, and submenus open where gpui-component places them.
@@ -372,7 +377,7 @@ screen and what differs.
 - Player: the marker rename field is gpui-component's input at its smallest (20 px), held
   inside the bubble by a negative margin; Electron's field is a few pixels shorter.
 - Player: the Sound panel has no backdrop blur (GPUI has none for elements), so the list shows
-  faintly through its 96 % background; it opens and closes without the spring animation.
+  faintly through its 96 % background; it opens with Electron's spring but closes at once.
 - Player: the level meter glow is a soft halo quad, not a canvas shadow blur.
 - Player: the meters, waveform reveal and play button have no enter/exit animations.
 - Player: SoundCloud comments on the waveform and the comment composer wait for M6.
@@ -386,7 +391,8 @@ screen and what differs.
 - Metadata: Comment is a single-line field; Save was only exercised in tests, never against the
   real music folder the scratch library points at.
 - Dialogs: no backdrop blur, so the glass panels use a higher alpha (98 %) than Electron's.
-- Dialogs and panels: open and close without animation.
+- Dialogs: they open with Electron's scrim fade and the panel's spring rise and fade, without
+  the slight scale and blur (GPUI elements have neither), and close at once with no exit motion.
 - Menus: context menus use gpui-component's lighter styling.
 - Menu: run unbuilt (`cargo run`), macOS titles the app menu "playhead-app"; a bundle shows
   "Playhead". Electron's Reload, Developer Tools and zoom items are left out.
