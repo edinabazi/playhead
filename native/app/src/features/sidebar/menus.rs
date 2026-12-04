@@ -1,98 +1,119 @@
-//! Right-click menus on sidebar rows (`SidebarContextMenu.tsx`).
+//! Right-click menus on sidebar rows (`SidebarContextMenu.tsx`): a 248 px `Dropdown` at the
+//! pointer, no separators, Export opening a `w-48` submenu of formats.
 
-use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
-use gpui_kit::{div, AnyElement, Entity, IntoElement, ParentElement};
+use gpui_kit::{
+    div, AnyElement, App, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
+};
 use playhead_model::playlist_format::PlaylistFormat;
 
 use super::groups::GroupContext;
 use super::item::SidebarItem;
 use super::view::{Sidebar, SidebarEvent};
+use crate::widgets::menu::{self, MenuItem, MenuMotion, MenuSpec, Placement};
+use crate::widgets::Icon;
 
-fn emit(
-    sidebar: &Entity<Sidebar>,
-    event: SidebarEvent,
-) -> impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static {
+fn emit(sidebar: &Entity<Sidebar>, icon: Icon, label: &str, event: SidebarEvent) -> MenuItem {
     let sidebar = sidebar.clone();
-    move |_, _, cx| sidebar.update(cx, |_, cx| cx.emit(event.clone()))
+    MenuItem::new(icon, label.to_string())
+        .on_select(move |_, cx| sidebar.update(cx, |_, cx| cx.emit(event.clone())))
+}
+
+/// `item` with `build`'s menu on right-click.
+fn with_menu(
+    item: SidebarItem,
+    owner: String,
+    build: impl Fn(&App) -> MenuSpec + Clone + 'static,
+) -> AnyElement {
+    div()
+        .child(item)
+        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            let build = build.clone();
+            menu::open(
+                owner.clone(),
+                Placement::Pointer(event.position),
+                MenuMotion::None,
+                build,
+                window,
+                cx,
+            );
+        })
+        .into_any_element()
 }
 
 pub fn folder_menu(item: SidebarItem, id: &str, context: &GroupContext) -> AnyElement {
-    let sidebar = context.sidebar.clone();
-    let id = id.to_string();
-    div()
-        .child(item)
-        .context_menu(move |menu, _, _| {
-            menu.item(
-                PopupMenuItem::new("Remove folder from Playhead")
-                    .on_click(emit(&sidebar, SidebarEvent::RemoveFolder(id.clone()))),
-            )
-        })
-        .into_any_element()
+    let (sidebar, id) = (context.sidebar.clone(), id.to_string());
+    with_menu(item, format!("folder-menu-{id}"), move |_| {
+        MenuSpec::new(248.0).item(emit(
+            &sidebar,
+            Icon::X,
+            "Remove folder from Playhead",
+            SidebarEvent::RemoveFolder(id.clone()),
+        ))
+    })
 }
 
 pub fn playlist_menu(item: SidebarItem, id: &str, context: &GroupContext) -> AnyElement {
-    let sidebar = context.sidebar.clone();
-    let id = id.to_string();
-    div()
-        .child(item)
-        .context_menu(move |menu, window, cx| {
-            let export_sidebar = sidebar.clone();
-            let export_id = id.clone();
-            menu.item(
-                PopupMenuItem::new("Rename Playlist")
-                    .on_click(emit(&sidebar, SidebarEvent::RenamePlaylist(id.clone()))),
-            )
-            .submenu("Export Playlist", window, cx, move |menu, _, _| {
-                PlaylistFormat::EXPORT.iter().fold(menu, |menu, format| {
-                    menu.item(PopupMenuItem::new(format.label()).on_click(emit(
-                        &export_sidebar,
-                        SidebarEvent::ExportPlaylist(export_id.clone(), *format),
-                    )))
-                })
-            })
-            .separator()
+    let (sidebar, id) = (context.sidebar.clone(), id.to_string());
+    with_menu(item, format!("playlist-menu-{id}"), move |_| {
+        let (export_sidebar, export_id) = (sidebar.clone(), id.clone());
+        MenuSpec::new(248.0)
+            .item(emit(
+                &sidebar,
+                Icon::Pencil,
+                "Rename Playlist",
+                SidebarEvent::RenamePlaylist(id.clone()),
+            ))
             .item(
-                PopupMenuItem::new("Delete Playlist")
-                    .on_click(emit(&sidebar, SidebarEvent::DeletePlaylist(id.clone()))),
+                MenuItem::new(Icon::Download, "Export Playlist").submenu(move |_| {
+                    MenuSpec::new(192.0).items(PlaylistFormat::EXPORT.iter().map(|format| {
+                        let event = SidebarEvent::ExportPlaylist(export_id.clone(), *format);
+                        emit(&export_sidebar, Icon::ListMusic, format.label(), event)
+                    }))
+                }),
             )
-        })
-        .into_any_element()
+            .item(emit(
+                &sidebar,
+                Icon::Trash,
+                "Delete Playlist",
+                SidebarEvent::DeletePlaylist(id.clone()),
+            ))
+    })
 }
 
 pub fn smart_playlist_menu(item: SidebarItem, id: &str, context: &GroupContext) -> AnyElement {
-    let sidebar = context.sidebar.clone();
-    let id = id.to_string();
-    div()
-        .child(item)
-        .context_menu(move |menu, _, _| {
-            menu.item(
-                PopupMenuItem::new("Edit Smart Playlist")
-                    .on_click(emit(&sidebar, SidebarEvent::EditSmartPlaylist(id.clone()))),
-            )
-            .separator()
-            .item(PopupMenuItem::new("Delete Smart Playlist").on_click(emit(
+    let (sidebar, id) = (context.sidebar.clone(), id.to_string());
+    with_menu(item, format!("smart-menu-{id}"), move |_| {
+        MenuSpec::new(248.0)
+            .item(emit(
                 &sidebar,
+                Icon::ListFilter,
+                "Edit Smart Playlist",
+                SidebarEvent::EditSmartPlaylist(id.clone()),
+            ))
+            .item(emit(
+                &sidebar,
+                Icon::Trash,
+                "Delete Smart Playlist",
                 SidebarEvent::DeleteSmartPlaylist(id.clone()),
-            )))
-        })
-        .into_any_element()
+            ))
+    })
 }
 
 pub fn tag_menu(item: SidebarItem, id: &str, context: &GroupContext) -> AnyElement {
-    let sidebar = context.sidebar.clone();
-    let id = id.to_string();
-    div()
-        .child(item)
-        .context_menu(move |menu, _, _| {
-            menu.item(
-                PopupMenuItem::new("Rename Tag")
-                    .on_click(emit(&sidebar, SidebarEvent::RenameTag(id.clone()))),
-            )
-            .separator()
-            .item(
-                PopupMenuItem::new("Delete Tag")
-                    .on_click(emit(&sidebar, SidebarEvent::DeleteTag(id.clone()))),
-            )
-        })
-        .into_any_element()
+    let (sidebar, id) = (context.sidebar.clone(), id.to_string());
+    with_menu(item, format!("tag-menu-{id}"), move |_| {
+        MenuSpec::new(248.0)
+            .item(emit(
+                &sidebar,
+                Icon::Pencil,
+                "Rename Tag",
+                SidebarEvent::RenameTag(id.clone()),
+            ))
+            .item(emit(
+                &sidebar,
+                Icon::Trash,
+                "Delete Tag",
+                SidebarEvent::DeleteTag(id.clone()),
+            ))
+    })
 }

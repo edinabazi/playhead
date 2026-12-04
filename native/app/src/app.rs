@@ -57,6 +57,8 @@ pub struct PlayheadApp {
     views: Result<Views, SharedString>,
     /// Open dialogs, drawn over everything; the last one is on top.
     dialogs: Vec<dialogs::OpenDialog>,
+    /// The open menu, over the dialogs.
+    menus: Option<Entity<crate::widgets::menu::MenuHost>>,
     /// The Appearance pane's transparency while its slider moves.
     transparency_preview: Option<f64>,
     save_frame: Option<Task<()>>,
@@ -150,6 +152,7 @@ impl PlayheadApp {
             focus,
             views,
             dialogs: Vec::new(),
+            menus: crate::widgets::menu::host(cx),
             transparency_preview: None,
             save_frame: None,
             _subscriptions: subscriptions,
@@ -185,6 +188,7 @@ impl PlayheadApp {
                 .iter()
                 .map(|dialog| dialog.view.clone().into_any_element()),
         );
+        overlays.extend(self.menus.clone().map(IntoElement::into_any_element));
         overlays
     }
 
@@ -229,6 +233,12 @@ impl PlayheadApp {
                     .min_h_0()
                     .gap(px(theme::MAIN_GAP))
                     .child(views.player.clone())
+                    // Electron keeps the player's track menu host, an empty element, in this
+                    // column while a track is loaded; its gap moves the list 10 px down.
+                    .when(
+                        views.playback.read(cx).status().track_id.is_some(),
+                        |column| column.child(div()),
+                    )
                     // Lists, lyrics and the browser are `no-drag` in Electron.
                     .child(
                         frame::no_drag(div())

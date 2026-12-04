@@ -3,11 +3,11 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu};
+use std::cell::Cell;
+
 use gpui_kit::{
-    div, prelude::*, px, Anchor, App, ClickEvent, Entity, FontWeight, IntoElement, RenderOnce,
-    SharedString, Styled, Window,
+    div, prelude::*, px, App, Bounds, ClickEvent, Entity, FontWeight, IntoElement, MouseButton,
+    Pixels, RenderOnce, SharedString, Styled, Window,
 };
 use playhead_model::list::DropEdge;
 use playhead_model::records::LibraryTrack;
@@ -23,6 +23,7 @@ use crate::widgets::artwork::Artwork;
 use crate::widgets::drag_pill::DragPill;
 use crate::widgets::drop_line::drop_line;
 use crate::widgets::icon::{icon, Icon};
+use crate::widgets::menu::{self, Align, MenuMotion, Placement};
 use crate::widgets::now_playing::NowPlayingBars;
 
 #[derive(IntoElement)]
@@ -155,15 +156,7 @@ impl TrackRow {
                         RowAction::ToggleFavorite(self.track.id.clone()),
                     )),
             )
-            .child(
-                Button::new("row-menu")
-                    .ghost()
-                    .compact()
-                    .child(icon(Icon::Ellipsis, 18.0, theme::text_secondary()))
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
-                        row_menu::build(menu, &menu_list, &menu_state, window, cx)
-                    }),
-            )
+            .child(menu_trigger(menu_list, menu_state))
     }
 }
 
@@ -235,8 +228,63 @@ impl RenderOnce for TrackRow {
         div()
             .py(px(0.0))
             .child(row)
-            .context_menu(move |menu, window, cx| {
-                row_menu::build(menu, &menu_list, &menu_state, window, cx)
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                let (list, state) = (menu_list.clone(), menu_state.clone());
+                menu::open(
+                    menu_owner(&state),
+                    Placement::Pointer(event.position),
+                    MenuMotion::None,
+                    move |cx| row_menu::spec(&list, &state, cx),
+                    window,
+                    cx,
+                );
             })
     }
+}
+
+fn menu_owner(state: &RowMenuState) -> SharedString {
+    SharedString::from(format!("track-menu-{}", state.track_id))
+}
+
+/// The "…" button (`grid size-[18px] text-muted-foreground hover:text-foreground`): the menu
+/// opens with its right edge on the button's, 8 px below it.
+fn menu_trigger(list: Entity<TrackList>, state: RowMenuState) -> impl IntoElement {
+    let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let probe = bounds.clone();
+    div()
+        .on_children_prepainted(move |children, _, _| {
+            if let Some(child) = children.first() {
+                probe.set(*child);
+            }
+        })
+        .child(
+            div()
+                .id("row-menu")
+                .group("row-menu")
+                .flex()
+                .size(px(18.0))
+                .items_center()
+                .justify_center()
+                .child(
+                    icon(Icon::Ellipsis, 18.0, theme::text_secondary())
+                        .group_hover("row-menu", |style| style.text_color(theme::foreground())),
+                )
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    let (list, state) = (list.clone(), state.clone());
+                    let placement = Placement::Below {
+                        trigger: bounds.get(),
+                        align: Align::Right,
+                        gap: 8.0,
+                    };
+                    menu::toggle(
+                        menu_owner(&state),
+                        placement,
+                        MenuMotion::None,
+                        move |cx| row_menu::spec(&list, &state, cx),
+                        window,
+                        cx,
+                    );
+                }),
+        )
 }

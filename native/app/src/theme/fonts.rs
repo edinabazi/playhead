@@ -3,7 +3,9 @@
 
 use gpui_kit::{App, SharedString};
 
-pub const MONO_FAMILY: &str = "Geist Mono";
+/// The bundled file names its family "Geist Mono Medium" (name ID 1) and has no typographic
+/// family entry, so "Geist Mono" matches nothing and falls back to the system font.
+pub const MONO_FAMILY: &str = "Geist Mono Medium";
 
 /// The UI font family for this platform.
 pub fn sans_family() -> SharedString {

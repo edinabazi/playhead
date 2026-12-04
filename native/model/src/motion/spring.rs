@@ -160,6 +160,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn presets_resolve_to_framers_numbers() {
+        // `findSpring` in motion-dom 12.43 gives these for `springs.fast` and `.moderate`.
+        let fast = Spring::from_duration(0.08, 0.0);
+        assert!(
+            (fast.stiffness - 13321.24).abs() < 1.0,
+            "{}",
+            fast.stiffness
+        );
+        assert!((fast.damping - 230.84).abs() < 0.1, "{}", fast.damping);
+        let moderate = Spring::from_duration(0.16, 0.15);
+        assert!(
+            (moderate.stiffness - 2949.61).abs() < 1.0,
+            "{}",
+            moderate.stiffness
+        );
+        assert!(
+            (moderate.damping - 92.33).abs() < 0.1,
+            "{}",
+            moderate.damping
+        );
+    }
+
+    #[test]
     fn duration_springs_end_at_their_duration() {
         let spring = Spring::from_duration(0.16, 0.15);
         assert_eq!(spring.settle_time(0.0), 0.16);

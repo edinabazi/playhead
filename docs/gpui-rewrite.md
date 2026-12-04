@@ -346,6 +346,20 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   media controls can start. None of this is compiled into the macOS build: it was type-checked
   with clippy for `x86_64-pc-windows-msvc` in a scratch crate against the real `tray-icon`,
   `windows` and `raw-window-handle` APIs (GPUI stubbed), and has not been run on Windows.
+  Menus are Playhead's own (`widgets/menu/`), ported from `dropdown.tsx` and `menu-item.tsx`:
+  the 96 % black panel with its white/12 border, 12 px radius and shadow, separators and
+  labels, one highlight shared by the items that moves between them on `springs.fast` and fades
+  in over 80 ms and out over 60 ms (`model::motion::Highlight`), the nearest item lit while the
+  pointer is in the gaps (`model::proximity`), bold labels and drawn-in checks for checked
+  items, submenus beside their item on the side Electron picks (`model::menu_position`), and
+  arrows, Home, End, Enter and Escape. The row, column, sleep, lyrics and sidebar menus and the
+  smart playlist dialog's selects use it, each with its renderer motion; no gpui-component menu
+  or button is left. Each was compared with Electron on the same scratch library, driven there
+  over the DevTools protocol (`shots/cmp-*.png` in the session scratchpad). The comparison caught
+  Geist Mono never being used (the bundled file's family is "Geist Mono Medium", so counts and
+  times fell back to the system font), sidebar rows missing `SidebarDisclosure`'s 4 px gap and top
+  padding, and the track list sitting 10 px higher than Electron's, whose main column keeps an
+  empty menu host (and its gap) while a track is loaded.
 
 ## Parity list
 
@@ -374,8 +388,20 @@ screen and what differs.
 - Track list: no loading skeleton rows; pages load synchronously from SQLite.
 - Track list: the index/bars swap has no fade or blur; the bars appear in place of the number.
 - Track list: on Linux the row menu says "Show in File Manager" where Electron says "Show in
-- Menus: gpui-component popups replace the renderer's dropdowns; spacing and the blur backdrop
-  differ slightly, and submenus open where gpui-component places them.
+  Finder".
+- Menus: Playhead's own menu (`widgets/menu/`) replaces every gpui-component menu and select.
+  Placement uses the menu's real height where Electron estimates 224 (rows), 176 (sidebar),
+  56 (lyrics) or 136 (sleep) px, so a menu near the bottom can flip above a few pixels sooner
+  or later than Electron's. Submenus are kept 8 px inside the window instead of overflowing it.
+  Long labels truncate instead of wrapping. With nothing highlighted, the arrow keys start
+  from the first or last item.
+- Menus: the sleep menu rises and fades on Electron's spring but without its 0.98 scale.
+- Menus: the smart playlist dialog's selects open a Playhead menu, not the native popup
+  Electron's `<select>` shows.
+- Player: right-clicking the track title in the player does not open the row menu yet.
+- Fonts: the bundled Inter Medium and SemiBold files name their families "Inter Medium" and
+  "Inter SemiBold", so on Windows and Linux the "Inter" family may only find Regular; not
+  checked on those systems.
 - Artwork: Electron's dev build showed broken images for cached covers in the reference
   screenshot; the GPUI app shows the covers.
 - Player: loudness measured for Normalize volume is kept for the session only; Electron keeps it
@@ -400,7 +426,6 @@ screen and what differs.
 - Dialogs: no backdrop blur, so the glass panels use a higher alpha (98 %) than Electron's.
 - Dialogs: they open with Electron's scrim fade and the panel's spring rise and fade, without
   the slight scale and blur (GPUI elements have neither), and close at once with no exit motion.
-- Menus: context menus use gpui-component's lighter styling.
 - Menu: run unbuilt (`cargo run`), macOS titles the app menu "playhead-app"; a bundle shows
   "Playhead". Electron's Reload, Developer Tools and zoom items are left out.
 - Menu: Check for Updates shows a "not in this build yet" toast until the updater (M6).

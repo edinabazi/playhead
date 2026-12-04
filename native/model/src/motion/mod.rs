@@ -4,10 +4,12 @@
 
 mod animated;
 mod bezier;
+mod highlight;
 mod spring;
 
 pub use animated::Animated;
 pub use bezier::CubicBezier;
+pub use highlight::{Highlight, Rect};
 pub use spring::Spring;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,9 +53,9 @@ impl Transition {
         Self::Tween { duration, ease }
     }
 
-    /// `{ duration }` with no ease: Framer's keyframes default, `easeInOut`.
+    /// `{ duration }` with no ease: `animateMotionValue` defaults every value to `easeOut`.
     pub fn duration(duration: f64) -> Self {
-        Self::tween(duration, CubicBezier::EASE_IN_OUT)
+        Self::tween(duration, CubicBezier::EASE_OUT)
     }
 
     /// What Framer uses when a component sets no transition: an under-damped spring for x, y

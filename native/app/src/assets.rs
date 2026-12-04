@@ -20,6 +20,9 @@ impl AssetSource for Assets {
         if let Some(file) = Embedded::get(path) {
             return Ok(Some(file.data));
         }
+        if let Some(icon) = stroked_icon(path) {
+            return Ok(Some(icon));
+        }
         gpui_kit::assets::Assets.load(path)
     }
 
@@ -33,6 +36,17 @@ impl AssetSource for Assets {
         items.dedup();
         Ok(items)
     }
+}
+
+/// `icons/stroke-1.5/x.svg`: a bundled icon drawn with another stroke width, for the places the
+/// renderer passes `strokeWidth` (menu items go from 1.5 to 2 when lit).
+fn stroked_icon(path: &str) -> Option<Cow<'static, [u8]>> {
+    let rest = path.strip_prefix("icons/stroke-")?;
+    let (width, name) = rest.split_once('/')?;
+    let file = Embedded::get(&format!("icons/{name}"))?;
+    let svg = std::str::from_utf8(&file.data).ok()?;
+    let svg = svg.replace("stroke-width=\"1.7\"", &format!("stroke-width=\"{width}\""));
+    Some(Cow::Owned(svg.into_bytes()))
 }
 
 pub fn font_files() -> Vec<Cow<'static, [u8]>> {

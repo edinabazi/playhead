@@ -2,6 +2,7 @@
 
 pub mod icon;
 pub mod icon_button;
+pub mod menu;
 
 pub use icon::Icon;
 pub use icon_button::IconButton;
@@ -10,6 +11,7 @@ pub mod artwork;
 pub mod button;
 pub mod drag_pill;
 pub mod drop_line;
+pub mod ghost_button;
 pub mod modal;
 pub mod motion;
 pub mod now_playing;

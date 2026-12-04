@@ -77,6 +77,7 @@ impl DuplicatesDialog {
                     .min_w_0()
                     .truncate()
                     .font_family(theme::mono_family())
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
                     .child(track.path.clone()),
             )
             .child(div().flex_none().child(info))

@@ -98,6 +98,7 @@ pub fn curve(settings: EqualizerSettings) -> impl IntoElement {
             .text_size(px(10.0))
             .line_height(px(10.0))
             .font_family(theme::mono_family())
+            .font_weight(gpui_kit::FontWeight::MEDIUM)
             .text_color(theme::text_tertiary())
             .child(label)
     };
@@ -144,6 +145,7 @@ pub fn band_slider(
             .text_size(px(10.0))
             .line_height(px(10.0))
             .font_family(theme::mono_family())
+            .font_weight(gpui_kit::FontWeight::MEDIUM)
             .text_color(color)
             .child(text)
     };

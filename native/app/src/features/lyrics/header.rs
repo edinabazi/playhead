@@ -1,15 +1,47 @@
 //! The Lyrics panel's top row: title, where the lyrics came from, the options menu
 //! (`LyricsMenu.tsx`) and the button back to the library.
 
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::component::Disableable;
-use gpui_kit::{div, prelude::*, px, Anchor, AnyElement, Context, FontWeight, IntoElement, Styled};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::{
+    div, prelude::*, px, AnyElement, Bounds, Context, Entity, FontWeight, IntoElement, Pixels,
+    SharedString, Styled,
+};
 use playhead_model::lyrics::LyricsSource;
 
 use super::panel::LyricsPanel;
+use crate::stores::LyricsStore;
 use crate::theme;
+use crate::widgets::ghost_button::ghost_icon_button;
 use crate::widgets::icon::{icon, Icon};
+use crate::widgets::menu::{self, Align, MenuItem, MenuMotion, MenuSpec, Placement};
+
+const MENU: &str = "lyrics-options";
+
+/// `LyricsMenu`: 224 px, right edges lined up, 4 px (`mt-1`) under the button.
+fn options(store: &Entity<LyricsStore>, custom: bool) -> MenuSpec {
+    let item = |icon, label: &str, run: fn(&mut LyricsStore, &mut Context<LyricsStore>)| {
+        let store = store.clone();
+        MenuItem::new(icon, label.to_string()).on_select(move |_, cx| store.update(cx, run))
+    };
+    let menu = MenuSpec::new(224.0)
+        .item(item(
+            Icon::FolderOpen,
+            "Choose lyrics file…",
+            |store, cx| store.choose_file(cx),
+        ))
+        .item(item(Icon::RotateCcw, "Reload lyrics", |store, cx| {
+            store.refresh(cx)
+        }));
+    if custom {
+        menu.item(item(Icon::Music, "Use automatic lyrics", |store, cx| {
+            store.use_file(None, cx)
+        }))
+    } else {
+        menu
+    }
+}
 
 /// "Synced · Embedded", "Text · song.lrc" or "Loading…".
 fn status(panel: &LyricsPanel, cx: &Context<LyricsPanel>) -> String {
@@ -38,6 +70,10 @@ pub fn header(panel: &LyricsPanel, cx: &mut Context<LyricsPanel>) -> AnyElement 
     let disabled = !store.local() || store.choosing();
     let menu_store = panel.lyrics.clone();
     let close_store = panel.lyrics.clone();
+    let open = menu::is_open(MENU, cx);
+    let tooltip = (!open).then(|| SharedString::from("Lyrics options"));
+    let trigger = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let probe = trigger.clone();
     div()
         .mx(px(16.0))
         .h(px(44.0))
@@ -65,42 +101,46 @@ pub fn header(panel: &LyricsPanel, cx: &mut Context<LyricsPanel>) -> AnyElement 
                 .child(status(panel, cx)),
         )
         .child(
-            Button::new("lyrics-options")
-                .ghost()
-                .compact()
-                .tooltip("Lyrics options")
-                .disabled(disabled)
-                .child(icon(Icon::Ellipsis, 16.0, theme::text_secondary()))
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                    let (choose, reload, automatic) =
-                        (menu_store.clone(), menu_store.clone(), menu_store.clone());
-                    let menu = menu
-                        .item(PopupMenuItem::new("Choose lyrics file…").on_click(
-                            move |_, _, cx| choose.update(cx, |store, cx| store.choose_file(cx)),
-                        ))
-                        .item(
-                            PopupMenuItem::new("Reload lyrics").on_click(move |_, _, cx| {
-                                reload.update(cx, |store, cx| store.refresh(cx))
-                            }),
-                        );
-                    if custom {
-                        menu.item(PopupMenuItem::new("Use automatic lyrics").on_click(
-                            move |_, _, cx| {
-                                automatic.update(cx, |store, cx| store.use_file(None, cx))
-                            },
-                        ))
-                    } else {
-                        menu
+            div()
+                .on_children_prepainted(move |children, _, _| {
+                    if let Some(button) = children.first() {
+                        probe.set(*button);
                     }
-                }),
+                })
+                .child(
+                    // Unlike the columns button, Electron's lyrics trigger is not held lit while open.
+                    ghost_icon_button(MENU, Icon::Ellipsis, 32.0, 1.7, false, disabled, tooltip)
+                        .when(!disabled, |button| {
+                            button.on_click(move |_, window, cx| {
+                                let store = menu_store.clone();
+                                let placement = Placement::Below {
+                                    trigger: trigger.get(),
+                                    align: Align::Right,
+                                    gap: 4.0,
+                                };
+                                menu::toggle(
+                                    MENU,
+                                    placement,
+                                    MenuMotion::Lyrics,
+                                    move |_| options(&store, custom),
+                                    window,
+                                    cx,
+                                );
+                            })
+                        }),
+                ),
         )
         .child(
-            Button::new("lyrics-close")
-                .ghost()
-                .compact()
-                .tooltip("Back to library")
-                .child(icon(Icon::X, 14.0, theme::text_secondary()))
-                .on_click(move |_, _, cx| close_store.update(cx, |store, cx| store.close(cx))),
+            ghost_icon_button(
+                "lyrics-close",
+                Icon::X,
+                32.0,
+                1.7,
+                false,
+                false,
+                Some("Back to library".into()),
+            )
+            .on_click(move |_, _, cx| close_store.update(cx, |store, cx| store.close(cx))),
         )
         .into_any_element()
 }

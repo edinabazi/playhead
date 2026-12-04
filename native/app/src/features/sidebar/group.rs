@@ -185,6 +185,16 @@ impl RenderOnce for SidebarGroup {
                             .children(actions),
                     ),
             )
-            .when(!self.collapsed, |section| section.children(self.children))
+            // `SidebarDisclosure`'s body: `flex flex-col gap-1 pt-1`.
+            .when(!self.collapsed, |section| {
+                section.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .pt(px(4.0))
+                        .children(self.children),
+                )
+            })
     }
 }

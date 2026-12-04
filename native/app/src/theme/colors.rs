@@ -27,6 +27,14 @@ pub fn menu_item_foreground() -> Hsla {
 pub fn menu_hover() -> Hsla {
     white(0.14)
 }
+/// The menus' `bg-[rgba(10,10,10,0.96)]`.
+pub fn menu_background() -> Hsla {
+    rgba(0x0a0a_0af5).into()
+}
+/// Menus' `border-border/60`.
+pub fn menu_border() -> Hsla {
+    white(0.12)
+}
 pub fn border() -> Hsla {
     white(0.2)
 }

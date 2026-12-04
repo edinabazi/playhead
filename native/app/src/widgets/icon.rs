@@ -1,6 +1,6 @@
 //! Lucide icons, the set the Electron UI uses, bundled under `assets/icons`.
 
-use gpui_kit::{px, svg, Hsla, Styled, Svg};
+use gpui_kit::{px, svg, Hsla, SharedString, Styled, Svg};
 
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -212,6 +212,16 @@ impl Icon {
 pub fn icon(name: Icon, size: f32, color: Hsla) -> Svg {
     svg()
         .path(name.path())
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
+}
+
+/// An icon drawn with `stroke` instead of the bundled 1.7 (`strokeWidth` in the renderer).
+pub fn icon_stroke(name: Icon, size: f32, color: Hsla, stroke: f32) -> Svg {
+    let file = name.path().trim_start_matches("icons/");
+    svg()
+        .path(SharedString::from(format!("icons/stroke-{stroke}/{file}")))
         .size(px(size))
         .flex_none()
         .text_color(color)

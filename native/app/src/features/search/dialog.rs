@@ -181,6 +181,7 @@ impl SearchDialog {
         let mono = |text: &'static str| {
             div()
                 .font_family(theme::mono_family())
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
                 .text_size(px(10.0))
                 .text_color(theme::text_secondary())
                 .child(text)

@@ -179,6 +179,7 @@ fn watched_folders(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> A
                     .child(
                         div()
                             .font_family(theme::mono_family())
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
                             .text_size(px(11.0))
                             .text_color(theme::text_secondary())
                             .child(folder.track_ids.len().to_string()),

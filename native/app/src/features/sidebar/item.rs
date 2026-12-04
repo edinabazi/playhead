@@ -169,6 +169,7 @@ impl RenderOnce for SidebarItem {
                     div()
                         .flex_none()
                         .font_family(theme::mono_family())
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_size(px(theme::TEXT_XS))
                         .text_color(theme::text_tertiary())
                         .child(detail),

@@ -35,6 +35,8 @@ fn main() {
             eprintln!("could not load the Playhead theme: {error}");
         }
         app::bind_keys(cx);
+        widgets::menu::install(cx);
+        widgets::menu::bind_keys(cx);
         platform::menu::install(cx);
         platform::about::set_dock_icon();
         let options = window::window_options(&paths, cx);

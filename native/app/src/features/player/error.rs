@@ -1,7 +1,5 @@
 //! The box that covers the waveform when a track cannot play (`PlaybackError.tsx`).
 
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::Sizable;
 use gpui_kit::{
     div, px, App, ClickEvent, FontWeight, IntoElement, ParentElement, RenderOnce, Styled, Window,
 };
@@ -9,6 +7,7 @@ use gpui_kit::{
 use playhead_model::failure::PlaybackFailure;
 
 use crate::theme;
+use crate::widgets::button::{Button, ButtonSize, ButtonVariant};
 use crate::widgets::icon::{icon, Icon};
 
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -59,19 +58,13 @@ impl RenderOnce for PlaybackError {
                     ),
             )
             .child(
-                Button::new("retry-playback")
-                    .with_variant(gpui_kit::component::button::ButtonVariant::Secondary)
-                    .small()
-                    .flex_none()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(icon(Icon::RotateCcw, 14.0, theme::foreground()))
-                            .child("Retry"),
-                    )
-                    .on_click(move |event, window, cx| on_retry(event, window, cx)),
+                div().flex_none().child(
+                    Button::new("retry-playback", "Retry")
+                        .variant(ButtonVariant::Secondary)
+                        .size(ButtonSize::Small)
+                        .leading(Icon::RotateCcw)
+                        .on_click(move |event, window, cx| on_retry(event, window, cx)),
+                ),
             )
     }
 }
