@@ -1,21 +1,35 @@
-//! Framer Motion's enter transitions as GPUI animations: springs sampled into easings
-//! (`sampled_easing`), and the short ease-out fades the dialogs use.
+//! Framer Motion in GPUI. Transitions come from `playhead_model::motion`, which resolves springs
+//! and eases the way Framer does; this turns them into GPUI animations (for elements that enter
+//! with `with_animation`) and gives retargetable values (`Animated`) a shared clock.
 
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
-use gpui_kit::{ease_out_quint, sampled_easing, Animation, SpringConfig};
+use gpui_kit::Animation;
+use playhead_model::motion::{CubicBezier, Transition};
 
-/// How close a sampled spring must get to rest before it counts as settled.
-const SPRING_EPSILON: f32 = 0.001;
-
-/// `{ type: "spring", stiffness, damping, mass }`, as a 0–1 progress that may overshoot.
-pub fn spring(stiffness: f32, damping: f32, mass: f32) -> Animation {
-    let (duration, easing) =
-        sampled_easing(SpringConfig::new(stiffness, damping, mass), SPRING_EPSILON);
-    Animation::new(duration).with_easing(easing)
+/// Seconds since the app started: the clock every `Animated` value runs on.
+pub fn now() -> f64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
-/// `{ duration, ease: [0.22, 1, 0.36, 1] }`, close to an ease-out quint.
+/// A GPUI animation that follows `transition` from 0 to 1 (springs may overshoot).
+pub fn animation(transition: Transition) -> Animation {
+    let length = transition.length(0.0);
+    Animation::new(Duration::from_secs_f64(length.max(0.001)))
+        .with_easing(move |t| transition.progress(f64::from(t) * length, 0.0) as f32)
+}
+
+/// `{ type: "spring", stiffness, damping, mass }`.
+pub fn spring(stiffness: f64, damping: f64, mass: f64) -> Animation {
+    animation(Transition::physics(stiffness, damping, mass))
+}
+
+/// `{ duration, ease: [0.22, 1, 0.36, 1] }`, the renderer's fade.
 pub fn fade(millis: u64) -> Animation {
-    Animation::new(Duration::from_millis(millis)).with_easing(ease_out_quint())
+    animation(Transition::tween(
+        millis as f64 / 1000.0,
+        CubicBezier(0.22, 1.0, 0.36, 1.0),
+    ))
 }

@@ -3,8 +3,6 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::OnceLock;
-use std::time::Instant;
 
 use gpui_kit::{div, prelude::*, px, App, Context, IntoElement, RenderOnce, Styled, Task, Window};
 use playhead_model::bars::{self, BarPose, DELAYS, TICK};
@@ -13,15 +11,9 @@ use crate::theme;
 
 const HEIGHTS: [f32; 4] = [5.0, 10.0, 7.0, 13.0];
 
-/// Seconds on the clock every set of bars shares, so they move together.
-fn clock() -> f64 {
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_secs_f64()
-}
-
 /// The time to draw the bars at: none in the background, where they rest.
 pub fn bars_time(window: &Window) -> Option<f64> {
-    window.is_window_active().then(clock)
+    window.is_window_active().then(super::motion::now)
 }
 
 #[derive(IntoElement)]

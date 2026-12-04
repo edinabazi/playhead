@@ -17,6 +17,7 @@ pub mod library_runtime;
 pub mod list;
 pub mod lyrics;
 pub mod metadata;
+pub mod motion;
 pub mod navigation;
 pub mod paths;
 pub mod playback_loop;
