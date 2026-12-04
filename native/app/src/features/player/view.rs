@@ -143,9 +143,10 @@ impl Player {
             .filter(|tag| tag.track_ids.contains(&id))
             .map(|tag| tag.name.clone())
             .collect();
+        let sound = shell.settings.sound();
         let sound_active = self.sound.is_some()
-            || shell.settings.sound().equalizer.enabled
-            || (shell.settings.playback.playback_rate - 1.0).abs() > f64::EPSILON;
+            || sound.equalizer.enabled
+            || (sound.playback_rate - 1.0).abs() > f64::EPSILON;
         let (library, playback, this) = (self.library.clone(), self.playback.clone(), cx.entity());
         let lyrics = self.lyrics.clone();
         let favorite_id = id.clone();
@@ -292,6 +293,10 @@ impl Render for Player {
                 Track::fade(Self::sound_spring()),
             ]
         };
+        // Settings can take the Sound panel away while it is open.
+        if !self.library.read(cx).shell().settings.appearance.tools.equalizer {
+            self.sound = None;
+        }
         let entering = self.sound.clone().map(|panel| {
             // `SoundPanel.tsx`: drops 6 px into place as it fades in.
             motion::together(

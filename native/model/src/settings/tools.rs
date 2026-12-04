@@ -10,8 +10,8 @@ use super::PlaybackSettings;
 pub struct PlayerTools {
     /// The Lyrics button and panel.
     pub lyrics: bool,
-    /// The equalizer in the Sound panel. Off, the panel keeps boost and speed and the
-    /// equalizer stops shaping the sound.
+    /// The Sound button and its panel: equalizer, volume boost and speed. Off, the button is
+    /// gone and none of them touches the sound.
     pub equalizer: bool,
     /// The Levels button and the meters above the player.
     pub level_meters: bool,
@@ -28,12 +28,15 @@ impl Default for PlayerTools {
 }
 
 impl PlayerTools {
-    /// The playback settings the audio should follow: with the equalizer turned off here, it
-    /// is bypassed whatever its own switch says, and comes back as it was when turned on.
+    /// The playback settings the audio should follow: with the Sound panel turned off here,
+    /// the equalizer, boost and speed are bypassed whatever they say, and come back as they
+    /// were when it is turned on.
     pub fn sound(&self, playback: &PlaybackSettings) -> PlaybackSettings {
         let mut sound = playback.clone();
         if !self.equalizer {
             sound.equalizer.enabled = false;
+            sound.volume_boost_enabled = false;
+            sound.playback_rate = 1.0;
         }
         sound
     }
@@ -50,16 +53,21 @@ mod tests {
     }
 
     #[test]
-    fn turning_the_equalizer_off_bypasses_it() {
+    fn turning_the_sound_panel_off_bypasses_it() {
         let mut playback = PlaybackSettings::default();
         playback.equalizer.enabled = true;
+        playback.volume_boost_enabled = true;
+        playback.playback_rate = 1.5;
         let off = PlayerTools {
             equalizer: false,
             ..PlayerTools::default()
         };
-        assert!(!off.sound(&playback).equalizer.enabled);
-        assert!(PlayerTools::default().sound(&playback).equalizer.enabled);
-        assert!(playback.equalizer.enabled);
+        let bypassed = off.sound(&playback);
+        assert!(!bypassed.equalizer.enabled && !bypassed.volume_boost_enabled);
+        assert_eq!(bypassed.playback_rate, 1.0);
+        let on = PlayerTools::default().sound(&playback);
+        assert!(on.equalizer.enabled && on.volume_boost_enabled);
+        assert_eq!(on.playback_rate, 1.5);
     }
 
     #[test]

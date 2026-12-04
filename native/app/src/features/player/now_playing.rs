@@ -61,11 +61,10 @@ impl RenderOnce for NowPlaying {
             favorite,
         } = self.actions;
         let anchor = self.sound_anchor;
-        let sound_tooltip = match (self.tools.equalizer, self.sound_active) {
-            (true, true) => "Hide equalizer",
-            (true, false) => "Show equalizer",
-            (false, true) => "Hide sound",
-            (false, false) => "Show sound",
+        let sound_tooltip = if self.sound_active {
+            "Hide sound"
+        } else {
+            "Show sound"
         };
         div()
             .flex()
@@ -89,23 +88,25 @@ impl RenderOnce for NowPlaying {
                     .flex_none()
                     .items_center()
                     .gap(px(theme::SPACE_2))
-                    .child(
-                        div()
-                            .on_children_prepainted(move |children, _, _| {
-                                if let Some(button) = children.first() {
-                                    anchor.set(*button);
-                                }
-                            })
-                            .child(
-                                player_button(
-                                    "sound",
-                                    Icon::SlidersHorizontal,
-                                    self.sound_active,
-                                    sound_tooltip,
-                                )
-                                .on_click(sound),
-                            ),
-                    )
+                    .when(self.tools.equalizer, |row| {
+                        row.child(
+                            div()
+                                .on_children_prepainted(move |children, _, _| {
+                                    if let Some(button) = children.first() {
+                                        anchor.set(*button);
+                                    }
+                                })
+                                .child(
+                                    player_button(
+                                        "sound",
+                                        Icon::SlidersHorizontal,
+                                        self.sound_active,
+                                        sound_tooltip,
+                                    )
+                                    .on_click(sound),
+                                ),
+                        )
+                    })
                     .when(self.tools.level_meters, |row| {
                         row.child(
                             player_button(

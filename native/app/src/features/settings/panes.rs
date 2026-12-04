@@ -204,8 +204,8 @@ pub fn appearance(
         tool_row(
             this,
             "tool-equalizer",
-            "Equalizer",
-            "In the Sound panel. Off leaves the sound untouched",
+            "Sound panel",
+            "Equalizer, boost and speed. Off leaves the sound untouched",
             |tools| &mut tools.equalizer,
             cx,
         ),
