@@ -237,6 +237,33 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
 
+    /// Reads one whole HTTP request: the headers, then exactly `Content-Length` bytes of body.
+    /// A single `read` can return before the body arrives, which left the SOAP action out.
+    fn read_request(stream: &mut std::net::TcpStream) -> String {
+        let mut data = Vec::new();
+        let mut buf = [0u8; 8192];
+        let header_end = loop {
+            if let Some(at) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                break at + 4;
+            }
+            let n = stream.read(&mut buf).unwrap();
+            assert!(n > 0, "connection closed before the headers ended");
+            data.extend_from_slice(&buf[..n]);
+        };
+        let headers = String::from_utf8_lossy(&data[..header_end]).to_ascii_lowercase();
+        let length = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        while data.len() < header_end + length {
+            let n = stream.read(&mut buf).unwrap();
+            assert!(n > 0, "connection closed before the body ended");
+            data.extend_from_slice(&buf[..n]);
+        }
+        String::from_utf8_lossy(&data).to_string()
+    }
+
     #[test]
     fn casts_local_file_end_to_end_to_mock_dlna_renderer() {
         let dir = std::env::temp_dir().join(format!("playhead-cast-dlna-{}", std::process::id()));
@@ -256,9 +283,7 @@ mod tests {
         let handle = thread::spawn(move || {
             for _ in 0..6 {
                 let (mut stream, _) = listener.accept().unwrap();
-                let mut buf = [0u8; 8192];
-                let n = stream.read(&mut buf).unwrap();
-                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let req = read_request(&mut stream);
                 let body = if req.starts_with("GET /desc.xml") {
                     r#"<root><device><friendlyName>Living Room Speaker</friendlyName><UDN>uuid:test-speaker</UDN><serviceList>
                            <service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>/av</controlURL></service>
