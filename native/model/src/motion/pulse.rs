@@ -1,6 +1,7 @@
 //! `waveform-skeleton-pulse` (`index.css`): the loading placeholder's bars swell and brighten
 //! in a wave that runs across them. 1.72 s, `cubic-bezier(0.45, 0, 0.25, 1)` on each keyframe
-//! step, played in reverse, each bar started `index / count` of a cycle early.
+//! step, played in reverse. Each bar starts `index / count` of a cycle later than the first, so
+//! the swell travels left to right (Electron's ran right to left).
 
 use super::CubicBezier;
 
@@ -17,7 +18,7 @@ const KEYFRAMES: [(f64, f64, f64); 5] = [
 
 /// A bar's `(scaleY, opacity)` at `time` seconds.
 pub fn waveform_pulse(time: f64, index: usize, count: usize) -> (f64, f64) {
-    let lead = index as f64 / count.max(1) as f64 * CYCLE;
+    let lead = -(index as f64) / count.max(1) as f64 * CYCLE;
     let iteration = ((time + lead) / CYCLE).rem_euclid(1.0);
     // `animation-direction: reverse`.
     let progress = 1.0 - iteration;
@@ -49,10 +50,11 @@ mod tests {
     }
 
     #[test]
-    fn later_bars_lead() {
+    fn the_swell_travels_left_to_right() {
+        // A bar further right reaches the same pose later.
         assert_eq!(
-            waveform_pulse(0.0, 32, 64),
-            waveform_pulse(CYCLE / 2.0, 0, 64)
+            waveform_pulse(CYCLE / 2.0, 32, 64),
+            waveform_pulse(0.0, 0, 64)
         );
     }
 }
