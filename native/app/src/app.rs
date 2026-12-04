@@ -1,18 +1,30 @@
 //! The root view: the sidebar and the main column side by side, and nothing else.
 
 use gpui_kit::{
-    div, linear_color_stop, linear_gradient, prelude::*, px, Context, IntoElement, ParentElement,
-    Render, Styled, Task, Window,
+    div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Entity,
+    IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Task, Window,
 };
 use playhead_model::paths::DataPaths;
 
-use crate::features::sidebar::SidebarHeader;
+use crate::features::library::{detail_header, LibraryBrowser};
+use crate::features::sidebar::{Sidebar, SidebarEvent};
+use crate::features::tracks::{TrackList, TrackListEvent};
+use crate::stores::{LibraryEvent, LibraryStore, TrackListStore};
 use crate::{theme, window as frame};
+
+/// The open library and the views over it. `None` when the database could not be opened.
+struct Views {
+    library: Entity<LibraryStore>,
+    sidebar: Entity<Sidebar>,
+    tracks: Entity<TrackList>,
+    browser: Entity<LibraryBrowser>,
+}
 
 pub struct PlayheadApp {
     paths: DataPaths,
-    app_transparency: f64,
+    views: Result<Views, SharedString>,
     save_frame: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl PlayheadApp {
@@ -22,17 +34,130 @@ impl PlayheadApp {
             this.save_frame = Some(frame::save_later(this.paths.window_state(), state, cx));
         })
         .detach();
+        let mut subscriptions = Vec::new();
+        let views = match LibraryStore::open(paths.clone()) {
+            Ok(store) => {
+                let library = cx.new(|_| store);
+                let track_store = cx.new(|cx| TrackListStore::new(library.clone(), cx));
+                let sidebar = cx.new(|cx| Sidebar::new(library.clone(), cx));
+                let tracks = cx.new(|cx| TrackList::new(track_store, cx));
+                let browser = cx.new(|cx| LibraryBrowser::new(library.clone(), cx));
+                subscriptions.push(cx.subscribe(&library, |_, _, event, _| {
+                    if let LibraryEvent::Toast(toast) = event {
+                        log::info!("toast: {toast:?}");
+                    }
+                }));
+                subscriptions.push(cx.subscribe(&sidebar, Self::on_sidebar));
+                subscriptions.push(cx.subscribe(&tracks, Self::on_tracks));
+                subscriptions.push(cx.observe(&library, |_, _, cx| cx.notify()));
+                Ok(Views {
+                    library,
+                    sidebar,
+                    tracks,
+                    browser,
+                })
+            }
+            Err(error) => Err(format!("Could not open the library: {error}").into()),
+        };
         Self {
             paths,
-            app_transparency: 95.0,
+            views,
             save_frame: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn app_transparency(&self, cx: &Context<Self>) -> f64 {
+        match &self.views {
+            Ok(views) => {
+                views
+                    .library
+                    .read(cx)
+                    .shell()
+                    .settings
+                    .appearance
+                    .app_transparency
+            }
+            Err(_) => 95.0,
+        }
+    }
+
+    fn on_sidebar(&mut self, _: Entity<Sidebar>, event: &SidebarEvent, cx: &mut Context<Self>) {
+        let Ok(views) = &self.views else { return };
+        use playhead_model::actions::{create_collection, CollectionKind};
+        match event {
+            SidebarEvent::CreatePlaylist => views.library.update(cx, |library, cx| {
+                library.update(cx, |shell| {
+                    create_collection(shell, CollectionKind::Playlist, "", &[])
+                })
+            }),
+            SidebarEvent::CreateTag => views.library.update(cx, |library, cx| {
+                library.update(cx, |shell| {
+                    create_collection(shell, CollectionKind::Tag, "", &[])
+                })
+            }),
+            SidebarEvent::ToggleQueue => views
+                .sidebar
+                .update(cx, |sidebar, cx| sidebar.toggle_queue(cx)),
+            // Dialogs, folder picking, import/export and the queue land in M4 and M5.
+            other => log::info!("sidebar action not wired yet: {other:?}"),
+        }
+    }
+
+    fn on_tracks(&mut self, _: Entity<TrackList>, event: &TrackListEvent, _: &mut Context<Self>) {
+        match event {
+            TrackListEvent::Play(id) => log::info!("play {id}"),
+            TrackListEvent::PlayNext(ids) | TrackListEvent::PlayLater(ids) => {
+                log::info!("queue {} tracks", ids.len())
+            }
+            TrackListEvent::Metadata(id) => log::info!("metadata {id}"),
+        }
+    }
+
+    fn sidebar_content(&self) -> AnyElement {
+        match &self.views {
+            Ok(views) => views.sidebar.clone().into_any_element(),
+            Err(_) => div().into_any_element(),
+        }
+    }
+
+    fn main_content(&self, cx: &Context<Self>) -> AnyElement {
+        use playhead_model::records::SourceType;
+        match &self.views {
+            Ok(views) => {
+                let kind = views
+                    .library
+                    .read(cx)
+                    .shell()
+                    .selected_source
+                    .as_ref()
+                    .map(|source| source.kind);
+                match kind {
+                    Some(SourceType::LibraryArtists | SourceType::LibraryAlbums) => {
+                        views.browser.clone().into_any_element()
+                    }
+                    _ => div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .children(detail_header(&views.library, cx))
+                        .child(views.tracks.clone())
+                        .into_any_element(),
+                }
+            }
+            Err(message) => div()
+                .p(px(24.0))
+                .text_color(theme::text_secondary())
+                .child(message.clone())
+                .into_any_element(),
         }
     }
 }
 
 impl Render for PlayheadApp {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let alpha = theme::shell_alpha(self.app_transparency);
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let alpha = theme::shell_alpha(self.app_transparency(cx));
         div()
             .id("app-shell")
             .size_full()
@@ -60,7 +185,7 @@ impl Render for PlayheadApp {
                     .pt(px(theme::SIDEBAR_PADDING_TOP))
                     .px(px(theme::SIDEBAR_PADDING_X))
                     .pb(px(theme::SIDEBAR_PADDING_BOTTOM))
-                    .child(SidebarHeader::default()),
+                    .child(self.sidebar_content()),
             )
             .child(
                 div()
@@ -71,6 +196,7 @@ impl Render for PlayheadApp {
                     .min_w_0()
                     .h_full()
                     .gap(px(theme::MAIN_GAP))
+                    .child(self.main_content(cx))
                     .child(
                         frame::drag_region(div())
                             .absolute()

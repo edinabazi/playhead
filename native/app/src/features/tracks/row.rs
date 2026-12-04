@@ -1,0 +1,221 @@
+//! One 56 px track row (`TrackListRow.tsx`): index or playing bars, the columns, the heart and the
+//! "…" menu.
+
+use std::rc::Rc;
+
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu};
+use gpui_kit::{
+    div, prelude::*, px, Anchor, App, ClickEvent, Entity, FontWeight, IntoElement, RenderOnce,
+    SharedString, Styled, Window,
+};
+use playhead_model::records::LibraryTrack;
+use playhead_model::track_list::TrackColumn;
+
+use super::layout::{ColumnLayout, CELL_GAP, INDEX_WIDTH};
+use super::row_menu::{self, RowMenuState};
+use super::track_list::{RowAction, TrackList};
+use crate::theme;
+use crate::widgets::artwork::Artwork;
+use crate::widgets::icon::{icon, Icon};
+use crate::widgets::now_playing::NowPlayingBars;
+
+#[derive(IntoElement)]
+pub struct TrackRow {
+    pub index: usize,
+    pub track: LibraryTrack,
+    pub layout: Rc<ColumnLayout>,
+    pub musical_key: Option<String>,
+    pub active: bool,
+    pub playing: bool,
+    pub selected: bool,
+    pub favorite: bool,
+    pub list: Entity<TrackList>,
+    pub menu: RowMenuState,
+}
+
+impl TrackRow {
+    fn action(
+        list: &Entity<TrackList>,
+        action: RowAction,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let list = list.clone();
+        move |_, _, cx| {
+            cx.stop_propagation();
+            list.update(cx, |list, cx| list.run(action.clone(), cx));
+        }
+    }
+
+    fn index_cell(&self) -> impl IntoElement {
+        let cell = div()
+            .flex()
+            .flex_none()
+            .w(px(INDEX_WIDTH))
+            .h(px(16.0))
+            .items_center()
+            .justify_center()
+            .font_family(theme::mono_family())
+            .text_size(px(12.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme::text_secondary());
+        if self.active && self.playing {
+            cell.child(NowPlayingBars)
+        } else {
+            cell.child((self.index + 1).to_string())
+        }
+    }
+
+    fn title_cell(&self, width: Option<f32>) -> impl IntoElement {
+        let show_artist = !self.layout.has(TrackColumn::Artist);
+        ColumnLayout::cell(TrackColumn::Title, width)
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .child(Artwork::small(&self.track))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .line_height(px(14.0 * 1.18))
+                            .text_color(theme::foreground())
+                            .child(SharedString::from(self.track.display_title().to_string())),
+                    )
+                    .when(show_artist, |text| {
+                        text.child(
+                            div()
+                                .mt(px(2.0))
+                                .truncate()
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .line_height(px(13.0 * 1.25))
+                                .text_color(theme::text_secondary())
+                                .child(SharedString::from(self.track.display_artist().to_string())),
+                        )
+                    }),
+            )
+    }
+
+    fn text_cell(&self, column: TrackColumn, width: Option<f32>) -> impl IntoElement {
+        let text = column.format(&self.track, self.musical_key.as_deref());
+        ColumnLayout::cell(column, width)
+            .truncate()
+            .text_size(px(13.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme::text_secondary())
+            .when(column.numeric(), |cell| cell.text_right())
+            .child(text)
+    }
+
+    fn actions_cell(&self) -> impl IntoElement {
+        let heart = if self.favorite {
+            Icon::HeartFilled
+        } else {
+            Icon::Heart
+        };
+        let heart_color = if self.favorite {
+            theme::primary()
+        } else {
+            theme::text_secondary()
+        };
+        let menu_state = self.menu.clone();
+        let menu_list = self.list.clone();
+        self.layout
+            .actions_cell()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(16.0))
+            .text_color(theme::text_secondary())
+            .child(
+                div()
+                    .id("favorite")
+                    .flex()
+                    .size(px(28.0))
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .child(icon(heart, 18.0, heart_color))
+                    .on_click(Self::action(
+                        &self.list,
+                        RowAction::ToggleFavorite(self.track.id.clone()),
+                    )),
+            )
+            .child(
+                Button::new("row-menu")
+                    .ghost()
+                    .compact()
+                    .child(icon(Icon::Ellipsis, 18.0, theme::text_secondary()))
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
+                        row_menu::build(menu, &menu_list, &menu_state, window, cx)
+                    }),
+            )
+    }
+}
+
+impl RenderOnce for TrackRow {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let track_id = self.track.id.clone();
+        let index = self.index;
+        let list = self.list.clone();
+        let menu_list = self.list.clone();
+        let menu_state = self.menu.clone();
+        let background = if self.selected {
+            Some(theme::white(0.15))
+        } else {
+            None
+        };
+        let cells = self.layout.columns.clone();
+        let row = div()
+            .id(SharedString::from(format!("track-{}", self.track.id)))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(CELL_GAP))
+            .h(px(theme::TRACK_ROW_HEIGHT))
+            .px(px(10.0))
+            .rounded(px(16.0))
+            .when_some(background, |row, color| row.bg(color))
+            .when(!self.selected, |row| {
+                row.hover(|style| style.bg(theme::white(0.045)))
+            })
+            .child(self.index_cell())
+            .children(cells.iter().map(|(column, width)| {
+                if *column == TrackColumn::Title {
+                    self.title_cell(*width).into_any_element()
+                } else {
+                    self.text_cell(*column, *width).into_any_element()
+                }
+            }))
+            .child(self.actions_cell())
+            .on_click(move |event, _, cx| {
+                let modifiers = event.modifiers();
+                let double = event.click_count() >= 2;
+                let id = track_id.clone();
+                list.update(cx, |list, cx| {
+                    if double {
+                        list.run(RowAction::Play(id), cx);
+                    } else {
+                        list.select(
+                            index,
+                            &id,
+                            modifiers.platform || modifiers.control,
+                            modifiers.shift,
+                            cx,
+                        );
+                    }
+                });
+            });
+        div()
+            .py(px(0.0))
+            .child(row)
+            .context_menu(move |menu, window, cx| {
+                row_menu::build(menu, &menu_list, &menu_state, window, cx)
+            })
+    }
+}

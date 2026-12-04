@@ -3,6 +3,7 @@
 mod app;
 mod assets;
 mod features;
+mod stores;
 mod theme;
 mod widgets;
 mod window;

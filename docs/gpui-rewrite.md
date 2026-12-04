@@ -213,6 +213,17 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   the core engine. Set `PLAYHEAD_TEST_DATA_DIR` to a data-folder copy to run the real-data tests.
   Watching folders and the analysis queue are wired in the app (M2/M3), since they need threads.
 
+- **M2 done (4 Dec 2026).** Sidebar: header buttons, Library (library mode) or Folders (folder
+  mode, with the subfolder tree and saved expansion), Playlists with Loved and smart playlists,
+  Tags, empty states, collapsible groups in the saved order, hover actions with tooltips, and the
+  right-click menus with Electron's labels. Track list: virtual rows paged 200 at a time from
+  SQLite, the header with sort, restore-order and the visible-columns menu (also on right-click),
+  click/⌘-click/⇧-click selection saved to the session, double-click to play (handed to the
+  app), favourite toggle, the row menu (queue, add to playlist/tag, create, remove, view
+  artist/album, Show in Finder, metadata). Library mode's Artists and Albums lists and the
+  artist/album detail card. Create playlist/tag from the sidebar work; actions that need a dialog
+  or the player are emitted and logged until M3/M4.
+
 ## Parity list
 
 Differences from Electron that are known and not yet fixed go here, one line each, with the
@@ -229,3 +240,16 @@ screen and what differs.
   `native-runtime.json`, so the two apps do not share the last volume.
 - Icons: GPUI tints SVGs as a mask, so stroke width is fixed per file (1.7) instead of the
   per-use 1.6 to 1.9 the renderer passes.
+- Sidebar: groups cannot be reordered by dragging yet; the saved order is honoured.
+- Sidebar: "Scanning..." in the Folders group and the SoundCloud group wait for M3 and M6.
+- Track list: rows cannot be dragged onto sidebar playlists or reordered inside a playlist yet.
+- Track list: columns cannot be resized by dragging yet; saved widths are honoured.
+- Track list: no loading skeleton rows; pages load synchronously from SQLite.
+- Track list: the playing bars are static, not animated, and the index/bars swap has no fade.
+- Track list: "Remove from Playlist" removes at once, without Electron's confirmation dialog.
+- Track list: on Linux the row menu says "Show in File Manager" where Electron says "Show in
+  Finder".
+- Menus: gpui-component popups replace the renderer's dropdowns; spacing and the blur backdrop
+  differ slightly, and submenus open where gpui-component places them.
+- Artwork: Electron's dev build showed broken images for cached covers in the reference
+  screenshot; the GPUI app shows the covers.

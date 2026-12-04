@@ -1,0 +1,313 @@
+//! The track list (`TrackList.tsx`): header plus a virtual list of rows paged in from the store.
+//! Row actions that change the library run here; playback and dialogs go to the app as events.
+
+use std::rc::Rc;
+
+use gpui_kit::{
+    div, px, uniform_list, Context, Entity, EventEmitter, FontWeight, IntoElement, ParentElement,
+    Render, SharedString, Styled, Subscription, UniformListScrollHandle, Window,
+};
+use playhead_model::actions::{
+    add_to_collection, create_collection, remove_from_collection, toggle_favorite, CollectionKind,
+};
+use playhead_model::records::{SelectedSource, SourceType};
+use playhead_model::settings::LibraryMode;
+use playhead_model::{source, track_list};
+
+use super::header::{HeaderAction, TrackListHeader};
+use super::layout::ColumnLayout;
+use super::row::TrackRow;
+use super::row_menu::RowMenuState;
+use crate::stores::{LibraryStore, TrackListStore};
+use crate::theme;
+
+#[derive(Clone, Debug)]
+pub enum RowAction {
+    Play(String),
+    PlayNext(Vec<String>),
+    PlayLater(Vec<String>),
+    ToggleFavorite(String),
+    AddToPlaylist(Vec<String>, String),
+    CreatePlaylist(Vec<String>),
+    AddToTag(Vec<String>, String),
+    CreateTag(Vec<String>),
+    RemoveFromPlaylist(Vec<String>, String),
+    RemoveFromTag(Vec<String>, String),
+    ViewArtist(String),
+    ViewAlbum(String),
+    ShowInFolder(String),
+    Metadata(String),
+}
+
+/// What the list hands to the app: playback, the queue and the metadata editor.
+pub enum TrackListEvent {
+    Play(String),
+    PlayNext(Vec<String>),
+    PlayLater(Vec<String>),
+    Metadata(String),
+}
+
+pub struct TrackList {
+    store: Entity<TrackListStore>,
+    library: Entity<LibraryStore>,
+    scroll: UniformListScrollHandle,
+    active_track_id: Option<String>,
+    playing: bool,
+    _observe: [Subscription; 2],
+}
+
+impl EventEmitter<TrackListEvent> for TrackList {}
+
+impl TrackList {
+    pub fn new(store: Entity<TrackListStore>, cx: &mut Context<Self>) -> Self {
+        let library = store.read(cx).library().clone();
+        let observe = [
+            cx.observe(&store, |_, _, cx| cx.notify()),
+            cx.observe(&library, |_, _, cx| cx.notify()),
+        ];
+        Self {
+            store,
+            library,
+            scroll: UniformListScrollHandle::new(),
+            active_track_id: None,
+            playing: false,
+            _observe: observe,
+        }
+    }
+
+    pub fn select(
+        &mut self,
+        index: usize,
+        track_id: &str,
+        toggle: bool,
+        extend: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.store.update(cx, |store, cx| {
+            store.click(index, track_id, toggle, extend, cx)
+        });
+    }
+
+    pub fn run(&mut self, action: RowAction, cx: &mut Context<Self>) {
+        let library = self.library.clone();
+        let edit = |cx: &mut Context<Self>,
+                    change: Box<
+            dyn FnOnce(&mut playhead_model::shell::LibraryShell) -> playhead_model::actions::Change,
+        >| {
+            library.update(cx, |library, cx| library.update(cx, change));
+        };
+        let artist = matches!(action, RowAction::ViewArtist(_));
+        match action {
+            RowAction::Play(id) => cx.emit(TrackListEvent::Play(id)),
+            RowAction::PlayNext(ids) => cx.emit(TrackListEvent::PlayNext(ids)),
+            RowAction::PlayLater(ids) => cx.emit(TrackListEvent::PlayLater(ids)),
+            RowAction::Metadata(id) => cx.emit(TrackListEvent::Metadata(id)),
+            RowAction::ToggleFavorite(id) => {
+                edit(cx, Box::new(move |shell| toggle_favorite(shell, &id)))
+            }
+            RowAction::AddToPlaylist(ids, id) => edit(
+                cx,
+                Box::new(move |shell| {
+                    add_to_collection(shell, CollectionKind::Playlist, &id, &ids)
+                }),
+            ),
+            RowAction::CreatePlaylist(ids) => edit(
+                cx,
+                Box::new(move |shell| create_collection(shell, CollectionKind::Playlist, "", &ids)),
+            ),
+            RowAction::AddToTag(ids, id) => edit(
+                cx,
+                Box::new(move |shell| add_to_collection(shell, CollectionKind::Tag, &id, &ids)),
+            ),
+            RowAction::CreateTag(ids) => edit(
+                cx,
+                Box::new(move |shell| create_collection(shell, CollectionKind::Tag, "", &ids)),
+            ),
+            RowAction::RemoveFromPlaylist(ids, id) => edit(
+                cx,
+                Box::new(move |shell| {
+                    remove_from_collection(shell, CollectionKind::Playlist, &id, &ids)
+                }),
+            ),
+            RowAction::RemoveFromTag(ids, id) => edit(
+                cx,
+                Box::new(move |shell| {
+                    remove_from_collection(shell, CollectionKind::Tag, &id, &ids)
+                }),
+            ),
+            RowAction::ViewArtist(id) | RowAction::ViewAlbum(id) => {
+                let track = self.library.read(cx).store().track(&id).ok().flatten();
+                if let Some(track) = track {
+                    let source = if artist {
+                        SelectedSource::new(
+                            SourceType::LibraryArtist,
+                            Some(source::artist_id(&track)),
+                        )
+                    } else {
+                        SelectedSource::new(
+                            SourceType::LibraryAlbum,
+                            Some(source::album_id(&track)),
+                        )
+                    };
+                    self.library
+                        .update(cx, |library, cx| library.select(source, cx));
+                }
+            }
+            RowAction::ShowInFolder(id) => {
+                if let Ok(Some(track)) = self.library.read(cx).store().track(&id) {
+                    cx.reveal_path(std::path::Path::new(&track.path));
+                }
+            }
+        }
+    }
+
+    pub fn header(&mut self, action: HeaderAction, cx: &mut Context<Self>) {
+        self.library.update(cx, |library, cx| {
+            library.update_session(cx, |shell| {
+                let settings = &mut shell.settings.session.track_list;
+                match action {
+                    HeaderAction::Sort(column) => track_list::cycle_sort(settings, column),
+                    HeaderAction::ClearSort => settings.sort = None,
+                    HeaderAction::ToggleColumn(column) => {
+                        track_list::toggle_column(settings, column)
+                    }
+                    HeaderAction::ResetColumns => track_list::reset_columns(settings),
+                }
+            })
+        });
+        let sort_changed = matches!(
+            action,
+            HeaderAction::Sort(_)
+                | HeaderAction::ClearSort
+                | HeaderAction::ToggleColumn(_)
+                | HeaderAction::ResetColumns
+        );
+        if sort_changed {
+            self.store.update(cx, |store, cx| store.reload(cx));
+            self.scroll.scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
+        }
+    }
+
+    fn menu_base(&self, cx: &Context<Self>) -> RowMenuState {
+        let shell = self.library.read(cx).shell();
+        let names = |items: &[playhead_model::records::LibraryPlaylist]| {
+            Rc::new(
+                items
+                    .iter()
+                    .map(|item| (item.id.clone(), SharedString::from(item.name.clone())))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let selected = shell.selected_source.as_ref();
+        let in_kind = |kind: SourceType| {
+            selected
+                .filter(|source| source.kind == kind)
+                .and_then(|source| source.id.clone())
+        };
+        RowMenuState {
+            track_ids: Vec::new(),
+            track_id: String::new(),
+            playlists: names(&shell.playlists),
+            tags: names(&shell.tags),
+            in_playlist: in_kind(SourceType::Playlist),
+            in_tag: in_kind(SourceType::Tag),
+            file_actions: true,
+            library_mode: shell.settings.library.mode == LibraryMode::Library,
+        }
+    }
+}
+
+fn empty_state() -> impl IntoElement {
+    div()
+        .flex()
+        .flex_1()
+        .min_h(px(180.0))
+        .mt(px(4.0))
+        .mb(px(16.0))
+        .mr(px(8.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(28.0))
+        .border_1()
+        .border_color(theme::white(0.10))
+        .bg(theme::white(0.025))
+        .text_size(px(theme::TEXT_BASE))
+        .font_weight(FontWeight::NORMAL)
+        .text_color(theme::text_secondary())
+        .child("No tracks here yet. Start by adding something.")
+}
+
+impl Render for TrackList {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings = self
+            .library
+            .read(cx)
+            .shell()
+            .settings
+            .session
+            .track_list
+            .clone();
+        let layout = Rc::new(ColumnLayout::new(&settings));
+        let count = self.store.read(cx).len();
+        let header = TrackListHeader {
+            layout: layout.clone(),
+            settings,
+            list: cx.entity(),
+        };
+        let base_menu = self.menu_base(cx);
+        let body = if count == 0 {
+            empty_state().into_any_element()
+        } else {
+            uniform_list(
+                "track-rows",
+                count,
+                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    this.store
+                        .update(cx, |store, cx| store.ensure_range(range.clone(), cx));
+                    let list = cx.entity();
+                    let store = this.store.read(cx);
+                    let shell = this.library.read(cx).shell();
+                    let selection = store.selected();
+                    range
+                        .filter_map(|index| {
+                            let track = store.track_at(index)?.clone();
+                            let selected = store.is_selected(&track.id);
+                            let mut menu = base_menu.clone();
+                            menu.track_ids = if selected && selection.len() > 1 {
+                                selection.to_vec()
+                            } else {
+                                vec![track.id.clone()]
+                            };
+                            menu.track_id = track.id.clone();
+                            menu.file_actions = !track.is_soundcloud();
+                            Some(TrackRow {
+                                index,
+                                active: this.active_track_id.as_deref() == Some(track.id.as_str()),
+                                playing: this.playing,
+                                selected,
+                                favorite: shell.is_favorite(&track.id),
+                                musical_key: shell.track_keys.get(&track.id).cloned(),
+                                layout: layout.clone(),
+                                list: list.clone(),
+                                menu,
+                                track,
+                            })
+                        })
+                        .collect()
+                }),
+            )
+            .track_scroll(&self.scroll)
+            .flex_1()
+            .mt(px(4.0))
+            .pr(px(8.0))
+            .into_any_element()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(header)
+            .child(body)
+    }
+}

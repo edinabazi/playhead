@@ -1,0 +1,229 @@
+//! The bodies of the sidebar groups: Library (or Folders), Playlists and Tags.
+
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, IntoElement, ParentElement, Window};
+use playhead_model::records::{SelectedSource, SourceType};
+use playhead_model::settings::{LibraryMode, SidebarGroupId};
+
+use super::folders::folder_items;
+use super::group::{GroupAction, SidebarGroup};
+use super::item::{sidebar_empty, SidebarItem};
+use super::menus;
+use super::view::{Sidebar, SidebarEvent};
+use crate::stores::LibraryStore;
+use crate::widgets::Icon;
+
+pub struct GroupContext {
+    pub sidebar: Entity<Sidebar>,
+    pub library: Entity<LibraryStore>,
+}
+
+pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+impl GroupContext {
+    pub fn select(&self, source: SelectedSource) -> ClickHandler {
+        let library = self.library.clone();
+        Box::new(move |_, _, cx| {
+            library.update(cx, |library, cx| library.select(source.clone(), cx))
+        })
+    }
+
+    pub fn emit(&self, event: SidebarEvent) -> ClickHandler {
+        let sidebar = self.sidebar.clone();
+        Box::new(move |_, _, cx| sidebar.update(cx, |_, cx| cx.emit(event.clone())))
+    }
+
+    fn toggle(&self, group: SidebarGroupId) -> ClickHandler {
+        let sidebar = self.sidebar.clone();
+        Box::new(move |_, _, cx| sidebar.update(cx, |sidebar, cx| sidebar.toggle_group(group, cx)))
+    }
+}
+
+pub fn render(
+    id: SidebarGroupId,
+    collapsed: bool,
+    context: &GroupContext,
+    cx: &mut Context<Sidebar>,
+) -> AnyElement {
+    match id {
+        SidebarGroupId::Library => library_group(collapsed, context, cx),
+        SidebarGroupId::Playlists => playlists_group(collapsed, context, cx),
+        SidebarGroupId::Tags => tags_group(collapsed, context, cx),
+        SidebarGroupId::Soundcloud => gpui_kit::Empty.into_any_element(),
+    }
+}
+
+fn is_source(selected: Option<&SelectedSource>, kind: SourceType, id: Option<&str>) -> bool {
+    selected.is_some_and(|source| {
+        source.kind == kind && id.is_none_or(|id| source.id.as_deref() == Some(id))
+    })
+}
+
+fn library_group(collapsed: bool, context: &GroupContext, cx: &mut Context<Sidebar>) -> AnyElement {
+    let library = context.library.read(cx);
+    let shell = library.shell();
+    let add_folder = GroupAction::new(
+        "Add folder",
+        Icon::FolderPlus,
+        context.emit(SidebarEvent::AddFolder),
+    );
+    let toggle = context.toggle(SidebarGroupId::Library);
+    if shell.settings.library.mode == LibraryMode::Library {
+        let summary = library.summary();
+        let selected = shell.selected_source.as_ref();
+        let entries = [
+            (
+                "library-artists",
+                Icon::User,
+                "Artists",
+                summary.artist_count,
+                SourceType::LibraryArtists,
+            ),
+            (
+                "library-albums",
+                Icon::SquareLibrary,
+                "Albums",
+                summary.album_count,
+                SourceType::LibraryAlbums,
+            ),
+            (
+                "library-tracks",
+                Icon::Music,
+                "Tracks",
+                summary.track_count,
+                SourceType::LibraryTracks,
+            ),
+        ];
+        let items = entries.map(|(key, icon, label, count, kind)| {
+            SidebarItem::new(key, icon, label)
+                .detail(count.to_string())
+                .active(is_source(selected, kind, None))
+                .on_click(context.select(SelectedSource::new(kind, None)))
+                .into_any_element()
+        });
+        return SidebarGroup::new("library", "Library", collapsed, toggle)
+            .action(add_folder)
+            .children(items)
+            .into_any_element();
+    }
+    let group = SidebarGroup::new("library", "Folders", collapsed, toggle).action(add_folder);
+    if shell.folders.is_empty() {
+        // "Scanning..." replaces this while the first scan runs (wired with scanning in M3).
+        return group
+            .child(sidebar_empty("No folders added"))
+            .into_any_element();
+    }
+    group.children(folder_items(context, cx)).into_any_element()
+}
+
+fn playlists_group(
+    collapsed: bool,
+    context: &GroupContext,
+    cx: &mut Context<Sidebar>,
+) -> AnyElement {
+    let library = context.library.read(cx);
+    let shell = library.shell();
+    let selected = shell.selected_source.as_ref();
+    let loved_count = shell.favorite_track_ids.len();
+    let mut group = SidebarGroup::new(
+        "playlists",
+        "Playlists",
+        collapsed,
+        context.toggle(SidebarGroupId::Playlists),
+    )
+    .action(GroupAction::new(
+        "New smart playlist",
+        Icon::ListFilter,
+        context.emit(SidebarEvent::CreateSmartPlaylist),
+    ))
+    .action(GroupAction::new(
+        "Import playlist",
+        Icon::Upload,
+        context.emit(SidebarEvent::ImportPlaylist),
+    ))
+    .action(GroupAction::new(
+        "Create playlist",
+        Icon::Plus,
+        context.emit(SidebarEvent::CreatePlaylist),
+    ));
+    if loved_count == 0 && shell.playlists.is_empty() && shell.smart_playlists.is_empty() {
+        return group
+            .child(sidebar_empty("No playlists yet"))
+            .into_any_element();
+    }
+    if loved_count > 0 {
+        group = group.child(
+            SidebarItem::new("loved", Icon::HeartFilled, "Loved")
+                .detail(loved_count.to_string())
+                .active(is_source(selected, SourceType::Loved, None))
+                .on_click(context.select(SelectedSource::new(SourceType::Loved, None))),
+        );
+    }
+    for playlist in &shell.playlists {
+        let item = SidebarItem::new(
+            gpui_kit::SharedString::from(format!("playlist-{}", playlist.id)),
+            Icon::ListMusic,
+            playlist.name.clone(),
+        )
+        .detail(playlist.track_ids.len().to_string())
+        .active(is_source(
+            selected,
+            SourceType::Playlist,
+            Some(&playlist.id),
+        ))
+        .on_click(context.select(SelectedSource::new(
+            SourceType::Playlist,
+            Some(playlist.id.clone()),
+        )));
+        group = group.child(menus::playlist_menu(item, &playlist.id, context));
+    }
+    for playlist in &shell.smart_playlists {
+        let item = SidebarItem::new(
+            gpui_kit::SharedString::from(format!("smart-{}", playlist.id)),
+            Icon::ListFilter,
+            playlist.name.clone(),
+        )
+        .active(is_source(
+            selected,
+            SourceType::SmartPlaylist,
+            Some(&playlist.id),
+        ))
+        .on_click(context.select(SelectedSource::new(
+            SourceType::SmartPlaylist,
+            Some(playlist.id.clone()),
+        )));
+        group = group.child(menus::smart_playlist_menu(item, &playlist.id, context));
+    }
+    group.into_any_element()
+}
+
+fn tags_group(collapsed: bool, context: &GroupContext, cx: &mut Context<Sidebar>) -> AnyElement {
+    let library = context.library.read(cx);
+    let shell = library.shell();
+    let selected = shell.selected_source.as_ref();
+    let mut group = SidebarGroup::new(
+        "tags",
+        "Tags",
+        collapsed,
+        context.toggle(SidebarGroupId::Tags),
+    )
+    .action(GroupAction::new(
+        "Create tag",
+        Icon::Plus,
+        context.emit(SidebarEvent::CreateTag),
+    ));
+    if shell.tags.is_empty() {
+        return group.child(sidebar_empty("No tags yet")).into_any_element();
+    }
+    for tag in &shell.tags {
+        let item = SidebarItem::new(
+            gpui_kit::SharedString::from(format!("tag-{}", tag.id)),
+            Icon::Tag,
+            tag.name.clone(),
+        )
+        .detail(tag.track_ids.len().to_string())
+        .active(is_source(selected, SourceType::Tag, Some(&tag.id)))
+        .on_click(context.select(SelectedSource::new(SourceType::Tag, Some(tag.id.clone()))));
+        group = group.child(menus::tag_menu(item, &tag.id, context));
+    }
+    group.into_any_element()
+}

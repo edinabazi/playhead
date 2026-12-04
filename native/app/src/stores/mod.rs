@@ -1,0 +1,8 @@
+//! App state held in GPUI entities. Each store wraps model types and tells views when they change;
+//! the rules themselves live in `playhead-model`.
+
+pub mod library;
+pub mod tracks;
+
+pub use library::{LibraryEvent, LibraryStore};
+pub use tracks::TrackListStore;

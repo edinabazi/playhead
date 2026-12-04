@@ -13,13 +13,16 @@ pub mod list;
 pub mod navigation;
 pub mod paths;
 pub mod player;
+pub mod playlist_format;
 pub mod positions;
 pub mod queue;
 pub mod records;
 pub mod scan;
 pub mod settings;
 pub mod shell;
+pub mod source;
 pub mod store;
+pub mod track_list;
 pub mod window_state;
 
 pub use error::{ModelError, Result};

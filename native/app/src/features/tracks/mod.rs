@@ -1,0 +1,9 @@
+//! The track list: header, rows, and the row menu.
+
+mod header;
+mod layout;
+mod row;
+mod row_menu;
+mod track_list;
+
+pub use track_list::{TrackList, TrackListEvent};

@@ -1,13 +1,39 @@
 //! `SidebarShell`'s top row: the logo and the queue, search and settings buttons.
 
+use std::rc::Rc;
+
 use gpui_kit::{div, prelude::*, px, svg, App, IntoElement, RenderOnce, Window};
 
+use super::SidebarEvent;
 use crate::theme;
 use crate::widgets::{Icon, IconButton};
 
-#[derive(IntoElement, Default)]
+type Handler = Rc<dyn Fn(SidebarEvent, &mut Window, &mut App)>;
+
+#[derive(IntoElement)]
 pub struct SidebarHeader {
-    pub queue_open: bool,
+    queue_open: bool,
+    on_event: Handler,
+}
+
+impl SidebarHeader {
+    pub fn new(
+        queue_open: bool,
+        on_event: impl Fn(SidebarEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            queue_open,
+            on_event: Rc::new(on_event),
+        }
+    }
+
+    fn emit(
+        &self,
+        event: SidebarEvent,
+    ) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
+        let on_event = self.on_event.clone();
+        move |_, window, cx| on_event(event.clone(), window, cx)
+    }
 }
 
 fn modifier_label() -> &'static str {
@@ -23,7 +49,11 @@ impl RenderOnce for SidebarHeader {
         let modifier = modifier_label();
         let queue_tooltip = format!(
             "{} ({modifier} L)",
-            if self.queue_open { "Hide queue" } else { "Show queue" }
+            if self.queue_open {
+                "Hide queue"
+            } else {
+                "Show queue"
+            }
         );
         div()
             .flex()
@@ -47,15 +77,18 @@ impl RenderOnce for SidebarHeader {
                     .child(
                         IconButton::new("sidebar-queue", Icon::ListPlus)
                             .active(self.queue_open)
-                            .tooltip(queue_tooltip),
+                            .tooltip(queue_tooltip)
+                            .on_click(self.emit(SidebarEvent::ToggleQueue)),
                     )
                     .child(
                         IconButton::new("sidebar-search", Icon::Search)
-                            .tooltip(format!("Search library ({modifier} K)")),
+                            .tooltip(format!("Search library ({modifier} K)"))
+                            .on_click(self.emit(SidebarEvent::OpenSearch)),
                     )
                     .child(
                         IconButton::new("sidebar-settings", Icon::Settings)
-                            .tooltip(format!("Open settings ({modifier} ,)")),
+                            .tooltip(format!("Open settings ({modifier} ,)"))
+                            .on_click(self.emit(SidebarEvent::OpenSettings)),
                     ),
             )
     }

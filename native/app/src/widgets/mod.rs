@@ -5,3 +5,6 @@ pub mod icon_button;
 
 pub use icon::Icon;
 pub use icon_button::IconButton;
+
+pub mod artwork;
+pub mod now_playing;
