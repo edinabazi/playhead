@@ -2,8 +2,8 @@
 //! hacks" in docs/gpui-rewrite.md); nothing here draws or masks a corner.
 
 use gpui_kit::{
-    point, px, size, App, Bounds, Div, InteractiveElement, MouseButton, Pixels, Styled,
-    TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions,
+    point, px, size, App, Bounds, Pixels, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowOptions,
 };
 use playhead_model::paths::DataPaths;
 use playhead_model::window_state::{
@@ -82,18 +82,4 @@ pub fn window_options(paths: &DataPaths, cx: &App) -> WindowOptions {
         app_id: Some("com.playhead.app".into()),
         ..Default::default()
     }
-}
-
-/// Marks a region as window chrome: dragging it moves the window and double-clicking it does
-/// what the OS does for a title bar (zoom or minimise on macOS).
-pub fn drag_region(element: Div) -> Div {
-    element
-        .on_mouse_down(MouseButton::Left, |event, window, _| {
-            if event.click_count >= 2 {
-                window.titlebar_double_click();
-            } else {
-                window.start_window_move();
-            }
-        })
-        .cursor_default()
 }

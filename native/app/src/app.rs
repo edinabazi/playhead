@@ -229,7 +229,15 @@ impl PlayheadApp {
                     .min_h_0()
                     .gap(px(theme::MAIN_GAP))
                     .child(views.player.clone())
-                    .child(div().flex().flex_col().flex_1().min_h_0().child(list))
+                    // Lists, lyrics and the browser are `no-drag` in Electron.
+                    .child(
+                        frame::no_drag(div())
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .child(list),
+                    )
                     .into_any_element()
             }
             Err(message) => div()
@@ -244,7 +252,7 @@ impl PlayheadApp {
 impl Render for PlayheadApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let alpha = theme::shell_alpha(self.app_transparency(cx));
-        let root = div().id("app-shell").track_focus(&self.focus);
+        let root = frame::drag_root(div().id("app-shell").track_focus(&self.focus));
         self.on_shortcuts(root, cx)
             .size_full()
             .flex()

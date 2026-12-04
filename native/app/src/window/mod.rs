@@ -1,9 +1,11 @@
 //! The main window frame: native corners, controls and blur, plus saving its size and position.
 
+mod drag;
 mod frame;
 mod state;
 
-pub use frame::{drag_region, window_options};
+pub use drag::{drag_region, drag_root, no_drag};
+pub use frame::window_options;
 pub use state::{frame_of, save_later};
 
 /// A keystroke with the primary shortcut modifier: ⌘ on macOS, Ctrl elsewhere.

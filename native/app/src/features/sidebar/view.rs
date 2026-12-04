@@ -17,6 +17,7 @@ use super::SidebarHeader;
 use crate::features::queue::QueuePanel;
 use crate::stores::LibraryStore;
 use crate::theme;
+use crate::window::no_drag;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SidebarEvent {
@@ -136,7 +137,14 @@ impl Render for Sidebar {
                 .flex_col()
                 .size_full()
                 .child(header)
-                .child(self.queue.clone())
+                .child(
+                    no_drag(div())
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.queue.clone()),
+                )
                 .into_any_element();
         }
         if self.drag_order.is_some() && !cx.has_active_drag() {
@@ -174,8 +182,10 @@ impl Render for Sidebar {
                     .on_drop(
                         cx.listener(|this, _: &DraggedGroup, _, cx| this.finish_group_drag(cx)),
                     )
+                    // The groups are `no-drag` in Electron; the space below them still moves
+                    // the window.
                     .child(
-                        div()
+                        no_drag(div())
                             .flex()
                             .flex_col()
                             .gap(px(theme::SIDEBAR_GROUP_GAP))

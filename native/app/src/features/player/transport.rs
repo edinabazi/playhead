@@ -17,6 +17,7 @@ use super::volume::VolumeScrubber;
 use crate::stores::PlaybackStore;
 use crate::theme;
 use crate::widgets::icon::{icon, Icon};
+use crate::window::no_drag;
 
 #[derive(IntoElement)]
 pub struct Transport {
@@ -88,7 +89,7 @@ impl Transport {
             RepeatMode::Off => "Repeat",
         };
         let repeat_one = self.repeat == RepeatMode::One;
-        div()
+        no_drag(div())
             .flex()
             .items_center()
             .justify_center()
@@ -281,7 +282,7 @@ impl RenderOnce for Transport {
             )
             .child(self.controls())
             .child(
-                div()
+                no_drag(div())
                     .flex()
                     .flex_1()
                     .justify_end()

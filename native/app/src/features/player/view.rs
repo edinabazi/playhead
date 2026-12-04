@@ -163,7 +163,8 @@ impl Player {
             playback: self.playback.clone(),
         };
         let retry = self.playback.clone();
-        div()
+        // The waveform is a canvas in Electron, and canvases never drag the window.
+        frame::no_drag(div())
             .flex()
             .flex_col()
             .mt(px(16.0))

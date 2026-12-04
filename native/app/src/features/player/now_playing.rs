@@ -10,6 +10,7 @@ use playhead_model::records::LibraryTrack;
 use crate::theme;
 use crate::widgets::artwork::Artwork;
 use crate::widgets::{Icon, IconButton};
+use crate::window::no_drag;
 
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -65,8 +66,9 @@ impl RenderOnce for NowPlaying {
             .h(px(64.0))
             .items_center()
             .gap(px(12.0))
+            // Electron leaves only the gaps around these two groups draggable.
             .child(
-                div()
+                no_drag(div())
                     .flex()
                     .flex_1()
                     .min_w_0()
@@ -108,7 +110,7 @@ impl RenderOnce for NowPlaying {
                     ),
             )
             .child(
-                div()
+                no_drag(div())
                     .flex()
                     .flex_none()
                     .items_center()

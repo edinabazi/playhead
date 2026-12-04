@@ -8,6 +8,7 @@ use gpui_kit::{
 
 use super::icon::{icon, Icon};
 use crate::theme;
+use crate::window::no_drag;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -113,8 +114,7 @@ impl RenderOnce for IconButton {
         } else {
             theme::foreground()
         };
-        let mut button = div()
-            .id(self.id)
+        let mut button = no_drag(div().id(self.id))
             .flex()
             .flex_none()
             .items_center()
