@@ -64,6 +64,11 @@ impl DataPaths {
         self.root.join("native-runtime.json")
     }
 
+    /// Lyrics files chosen for tracks, by track id.
+    pub fn lyrics_files(&self) -> PathBuf {
+        self.root.join("lyrics-files.json")
+    }
+
     /// Electron's selected source and session, shared by both apps.
     pub fn library_runtime(&self) -> PathBuf {
         self.root.join("library-runtime.json")

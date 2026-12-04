@@ -18,7 +18,7 @@ use super::now_playing::{NowPlaying, NowPlayingActions};
 use super::sound::{SoundEvent, SoundPanel};
 use super::transport::Transport;
 use super::waveform::WaveformStrip;
-use crate::stores::{LibraryStore, PlaybackStore};
+use crate::stores::{LibraryStore, LyricsStore, PlaybackStore};
 use crate::theme;
 use crate::window as frame;
 
@@ -27,6 +27,7 @@ const REOPEN_GUARD: Duration = Duration::from_millis(300);
 pub struct Player {
     library: Entity<LibraryStore>,
     playback: Entity<PlaybackStore>,
+    lyrics: Entity<LyricsStore>,
     levels: Entity<LevelsMeter>,
     sound: Option<Entity<SoundPanel>>,
     loop_drag: DragState,
@@ -39,14 +40,17 @@ impl Player {
     pub fn new(
         library: Entity<LibraryStore>,
         playback: Entity<PlaybackStore>,
+        lyrics: Entity<LyricsStore>,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        cx.observe(&lyrics, |_, _, cx| cx.notify()).detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         let levels = cx.new(|cx| LevelsMeter::new(playback.clone(), cx));
         Self {
             library,
             playback,
+            lyrics,
             levels,
             sound: None,
             loop_drag: DragState::default(),
@@ -93,6 +97,7 @@ impl Player {
             || equalizer.enabled
             || (shell.settings.playback.playback_rate - 1.0).abs() > f64::EPSILON;
         let (library, playback, this) = (self.library.clone(), self.playback.clone(), cx.entity());
+        let lyrics = self.lyrics.clone();
         let favorite_id = id.clone();
         NowPlaying {
             favorite: !id.is_empty() && shell.is_favorite(&id),
@@ -100,7 +105,7 @@ impl Player {
             tags,
             sound_active,
             levels_open: shell.settings.session.level_meters.open,
-            lyrics_open: false,
+            lyrics_open: self.lyrics.read(cx).is_open(),
             actions: NowPlayingActions {
                 sound: Box::new(move |_, _, cx| {
                     this.update(cx, |player, cx| player.toggle_sound(cx))
@@ -108,8 +113,7 @@ impl Player {
                 levels: Box::new(move |_, _, cx| {
                     playback.update(cx, |playback, cx| playback.toggle_levels(cx))
                 }),
-                // The lyrics panel arrives with M4.
-                lyrics: Box::new(|_, _, _| log::info!("lyrics panel not wired yet")),
+                lyrics: Box::new(move |_, _, cx| lyrics.update(cx, |lyrics, cx| lyrics.toggle(cx))),
                 favorite: Box::new(move |_, _, cx| {
                     if favorite_id.is_empty() {
                         return;

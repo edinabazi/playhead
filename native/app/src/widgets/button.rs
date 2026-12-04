@@ -7,6 +7,7 @@ use gpui_kit::{
 };
 
 use crate::theme;
+use crate::widgets::icon::{icon, Icon};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -35,6 +36,7 @@ pub struct Button {
     variant: ButtonVariant,
     size: ButtonSize,
     disabled: bool,
+    leading: Option<Icon>,
     on_click: Option<ClickHandler>,
 }
 
@@ -47,8 +49,15 @@ impl Button {
             variant: ButtonVariant::Primary,
             size: ButtonSize::Medium,
             disabled: false,
+            leading: None,
             on_click: None,
         }
+    }
+
+    /// An icon before the label (`leadingIcon`).
+    pub fn leading(mut self, icon: Icon) -> Self {
+        self.leading = Some(icon);
+        self
     }
 
     pub fn variant(mut self, variant: ButtonVariant) -> Self {
@@ -131,6 +140,9 @@ impl RenderOnce for Button {
             .text_color(color)
             .when(self.variant == ButtonVariant::Tertiary, |button| {
                 button.border_1().border_color(theme::border())
+            })
+            .when_some(self.leading, |button, name| {
+                button.gap(px(6.0)).child(icon(name, text + 2.0, color))
             })
             .child(self.label);
         if self.disabled {

@@ -291,6 +291,13 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   Library › Analyze missing audio data runs two tracks at a time with Electron's progress card and
   toasts. In a scratch copy with 20 waveforms and 19 BPM files removed, the batch rebuilt them all
   in about 20 s (debug build), and the Key column filled in as "4A · Fm" and so on.
+  The Lyrics panel (`lyrics::` in the model, `LyricsStore` and `features/lyrics`) replaces the
+  list like Electron's: a chosen file (remembered in the shared `lyrics-files.json`), else a
+  matching `.lrc` beside the track, else embedded tags; LRC parsing, offsets and repeated stamps
+  follow `shared/lyrics.ts`. Synced lines light up as they play, keep the playing line at 38 %
+  of the height, seek on click, and stop following when scrolled by hand until Follow playback
+  is pressed. The options menu, Retry, dropping one `.lrc` on the panel and live reload (the core
+  `FileWatcher`, 250 ms) all work; editing a scratch `.lrc` on disk updated the panel within 2 s.
 
 ## Parity list
 
@@ -329,7 +336,8 @@ screen and what differs.
 - Player: the level meter glow is a soft halo quad, not a canvas shadow blur.
 - Player: the meters, waveform reveal and play button have no enter/exit animations.
 - Player: SoundCloud comments on the waveform and the comment composer wait for M6.
-- Lyrics: the lyrics panel and its menu are not built; the Lyrics button does nothing yet.
+- Lyrics: the lines use a fixed 26 px instead of `clamp(20px, 2.7vw, 30px)`, scroll to the
+  playing line without the smooth animation, and arrow keys and Escape do not drive the panel yet.
 - Updates: the update message dialog waits for the updater (M6).
 - Settings: audio analysis shows a "not in this build yet" toast.
 - Backups: import does not turn embedded artwork data into files, as Electron's

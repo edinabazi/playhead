@@ -1,5 +1,6 @@
 pub mod dialogs;
 pub mod library;
+pub mod lyrics;
 pub mod metadata;
 pub mod player;
 pub mod queue;

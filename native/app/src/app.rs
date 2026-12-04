@@ -19,6 +19,7 @@ use gpui_kit::{
 use playhead_model::paths::DataPaths;
 
 use crate::features::library::{detail_header, LibraryBrowser};
+use crate::features::lyrics::LyricsPanel;
 use crate::features::player::Player;
 use crate::features::queue::QueuePanel;
 use crate::features::sidebar::Sidebar;
@@ -27,7 +28,7 @@ use crate::features::tracks::TrackList;
 use crate::platform::menu::CheckForUpdates;
 use crate::platform::now_playing::NowPlaying;
 use crate::stores::{
-    AnalysisQueue, FolderWatcher, LibraryStore, PlaybackStore, ScanStore, ToastStore,
+    AnalysisQueue, FolderWatcher, LibraryStore, LyricsStore, PlaybackStore, ScanStore, ToastStore,
     TrackListStore,
 };
 use crate::{theme, window as frame};
@@ -44,6 +45,8 @@ struct Views {
     toast_view: Entity<Toasts>,
     scan: Entity<ScanStore>,
     analysis: Entity<AnalysisQueue>,
+    lyrics: Entity<LyricsStore>,
+    lyrics_panel: Entity<LyricsPanel>,
     _watcher: Entity<FolderWatcher>,
     _now_playing: Option<Entity<NowPlaying>>,
 }
@@ -79,7 +82,12 @@ impl PlayheadApp {
                 let playback = cx.new(|cx| PlaybackStore::new(library.clone(), cx));
                 let queue = cx.new(|cx| QueuePanel::new(library.clone(), playback.clone(), cx));
                 let sidebar = cx.new(|cx| Sidebar::new(library.clone(), queue, cx));
-                let player = cx.new(|cx| Player::new(library.clone(), playback.clone(), cx));
+                let lyrics = cx.new(|cx| LyricsStore::new(library.clone(), playback.clone(), cx));
+                let lyrics_panel =
+                    cx.new(|cx| LyricsPanel::new(lyrics.clone(), playback.clone(), cx));
+                subscriptions.push(cx.observe(&lyrics, |_, _, cx| cx.notify()));
+                let player =
+                    cx.new(|cx| Player::new(library.clone(), playback.clone(), lyrics.clone(), cx));
                 subscriptions.push(cx.subscribe(&playback, Self::on_playback));
                 subscriptions.push(cx.observe(&playback, |this, playback, cx| {
                     let Ok(views) = &this.views else { return };
@@ -123,6 +131,8 @@ impl PlayheadApp {
                     toast_view,
                     scan,
                     analysis,
+                    lyrics,
+                    lyrics_panel,
                     _watcher: watcher,
                     _now_playing: now_playing,
                 })
@@ -197,6 +207,9 @@ impl PlayheadApp {
                     .as_ref()
                     .map(|source| source.kind);
                 let list = match kind {
+                    _ if views.lyrics.read(cx).is_open() => {
+                        views.lyrics_panel.clone().into_any_element()
+                    }
                     Some(SourceType::LibraryArtists | SourceType::LibraryAlbums) => {
                         views.browser.clone().into_any_element()
                     }

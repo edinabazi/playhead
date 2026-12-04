@@ -14,6 +14,7 @@ pub mod ids;
 pub mod levels;
 pub mod library_runtime;
 pub mod list;
+pub mod lyrics;
 pub mod metadata;
 pub mod navigation;
 pub mod paths;
