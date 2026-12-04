@@ -26,8 +26,8 @@ pub const FIELD: f32 = 36.0;
 /// The logo in the sidebar's header row, at its 188 × 55 proportions.
 pub const LOGO_HEIGHT: f32 = 26.0;
 pub const LOGO_WIDTH: f32 = 26.0 * 188.0 / 55.0;
-/// Above the sidebar's header row on macOS: room for the traffic lights.
-pub const TITLEBAR_INSET: f32 = 44.0;
+/// Above the sidebar's header row on macOS: the traffic lights, and 13 pt under them.
+pub const TITLEBAR_INSET: f32 = TRAFFIC_LIGHT_Y + 27.0;
 /// A list row's padding. Rows are widened by it on both sides, so their fill reaches past the
 /// page's column while their content sits on it, as the sidebar's rows do.
 pub const ROW_INSET: f32 = SPACE_5;
@@ -70,7 +70,10 @@ pub const ICON_STROKE: f32 = 1.5;
 /// Round icon buttons, `size-8`.
 pub const ICON_BUTTON: f32 = 32.0;
 
-/// macOS traffic lights: in line with the logo and the sidebar rows' icons, in the
-/// `TITLEBAR_INSET` above the header row.
-pub const TRAFFIC_LIGHT_X: f32 = 20.0;
-pub const TRAFFIC_LIGHT_Y: f32 = 17.0;
+/// macOS traffic lights, inside the sidebar's card: on the logo's and the row icons' left edge,
+/// which sits `SIDEBAR_COLUMN_INSET` inside the card, and the same distance below its top, so
+/// they sit square in its corner. (GPUI draws the close button 1 pt lower than asked.)
+pub const TRAFFIC_LIGHT_X: f32 = SIDEBAR_INSET + SIDEBAR_COLUMN_INSET;
+pub const TRAFFIC_LIGHT_Y: f32 = SIDEBAR_INSET + SIDEBAR_COLUMN_INSET - 1.0;
+/// Where the sidebar's content starts inside its card, as drawn (icon and logo glyph edges).
+pub const SIDEBAR_COLUMN_INSET: f32 = 21.5;
