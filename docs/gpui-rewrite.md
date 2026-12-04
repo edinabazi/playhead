@@ -382,9 +382,12 @@ and a commit.
 - **DS0. Tokens.** `theme/` holds the design system's colours (dark and light, switched at run
   time), type styles (with Inter's tracking off the Mac), spacing, radii and motion curves.
   Settings gain Theme (Auto, Light, Dark).
-- **DS1. Window and sidebar.** The window is `frame`; the sidebar sits on it unboxed, the logo
-  and its three buttons under the traffic lights; the page is one `ground` card with a hairline
-  edge, as see-through as the frame. Sidebar rows are 32 px (shorter than the design system's
+- **DS1. Window and sidebar.** The window is `ground` and the page sits on it unboxed. The
+  sidebar floats in a card inset 8 px from the window's edges, as in macOS's Liquid Glass: a
+  `hover_tint` fill over the page (a shade lighter in dark, a shade greyer in light, at any
+  transparency) with a hairline edge and a 10 px radius, concentric with the window's corner.
+  The logo and its three buttons sit in it under the traffic lights. (It began the other way
+  round: the sidebar unboxed on `frame`, the page a `ground` card.) Sidebar rows are 32 px (shorter than the design system's
   40, by request) with one travelling pill. Selection and hover on see-through surfaces are
   `wash_tint` and `hover_tint`, ink at a low alpha, never the opaque `wash`.
 - **DS2. Track list.** Rows, header, the playing row, selection and the page heading. No page repeats

@@ -33,8 +33,10 @@ pub const TITLEBAR_INSET: f32 = 44.0;
 pub const ROW_INSET: f32 = SPACE_5;
 /// A track row, with `ART_ROW` artwork.
 pub const ROW_TRACK: f32 = 56.0;
-/// The sidebar column, on `frame`.
+/// The sidebar column, its floating card included.
 pub const SIDEBAR_COLUMN: f32 = 236.0;
+/// How far the sidebar's card sits in from the window's edges.
+pub const SIDEBAR_INSET: f32 = SPACE_3;
 pub const ART_ROW: f32 = 40.0;
 /// Between a row's artwork and its title.
 pub const ART_TEXT_GAP: f32 = 14.0;

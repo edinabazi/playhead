@@ -298,19 +298,28 @@ impl Render for PlayheadApp {
             .font_family(theme::sans_family())
             .text_color(theme::ink())
             .text_style(theme::TextStyle::Body)
-            .bg(theme::window_frame(transparency))
+            .bg(theme::window_ground(transparency))
+            // The sidebar floats in its own card, inset from the window's edges; the page sits
+            // on the window itself.
             .child(
                 frame::drag_region(div())
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .w(px(theme::SIDEBAR_COLUMN))
+                    .w(px(theme::SIDEBAR_COLUMN - theme::SIDEBAR_INSET))
+                    .m(px(theme::SIDEBAR_INSET))
+                    .mr_0()
                     .pt(px(if cfg!(target_os = "macos") {
-                        theme::TITLEBAR_INSET
+                        theme::TITLEBAR_INSET - theme::SIDEBAR_INSET
                     } else {
                         theme::SPACE_3
                     }))
                     .px(px(theme::SPACE_4))
+                    .rounded(px(theme::RADIUS_MD))
+                    .border_1()
+                    .border_color(theme::hairline())
+                    // A tint over the page, so it stays one step off it at any transparency.
+                    .bg(theme::hover_tint())
                     .child(self.sidebar_content()),
             )
             .child(
@@ -320,15 +329,9 @@ impl Render for PlayheadApp {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .my(px(theme::SPACE_3))
-                    .mr(px(theme::SPACE_3))
-                    .overflow_hidden()
-                    .rounded(px(theme::RADIUS_MD))
-                    .border_1()
-                    .border_color(theme::hairline())
-                    .bg(theme::window_ground(transparency))
+                    .pt(px(theme::SIDEBAR_INSET))
                     .child(self.main_content(cx))
-                    // The card's top inset moves the window, as a title bar would.
+                    // The page's top inset moves the window, as a title bar would.
                     .child(
                         frame::drag_region(div())
                             .absolute()
@@ -338,14 +341,14 @@ impl Render for PlayheadApp {
                             .h(px(theme::SPACE_8)),
                     ),
             )
-            // The frame above the card moves the window too.
+            // The strip above the sidebar card moves the window too.
             .child(
                 frame::drag_region(div())
                     .absolute()
                     .top_0()
                     .left_0()
-                    .right_0()
-                    .h(px(theme::SPACE_3)),
+                    .w(px(theme::SIDEBAR_COLUMN))
+                    .h(px(theme::SIDEBAR_INSET)),
             )
             // Folders dropped anywhere on the window are added, as on Electron's sidebar and list.
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
