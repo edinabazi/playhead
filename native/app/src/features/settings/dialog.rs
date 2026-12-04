@@ -185,6 +185,7 @@ impl SettingsDialog {
                     .relative()
                     .flex()
                     .flex_col()
+                    .gap(px(theme::SPACE_1))
                     .child(probe.container())
                     .children(pill)
                     .children(items),
