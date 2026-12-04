@@ -13,7 +13,7 @@ use playhead_model::lyrics::LyricsSource;
 use super::panel::LyricsPanel;
 use crate::stores::LyricsStore;
 use crate::theme::{self, TextStyle, TypeStyled};
-use crate::widgets::ghost_button::ghost_icon_button;
+use crate::widgets::ghost_button::{self, ghost_icon_button};
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::menu::{self, Align, MenuItem, MenuMotion, MenuSpec, Placement};
 
@@ -77,7 +77,6 @@ pub fn header(panel: &LyricsPanel, cx: &mut Context<LyricsPanel>) -> AnyElement 
     let trigger = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let probe = trigger.clone();
     div()
-        .mx(px(theme::SPACE_6))
         .h(px(HEIGHT))
         .flex()
         .flex_none()
@@ -151,6 +150,8 @@ pub fn header(panel: &LyricsPanel, cx: &mut Context<LyricsPanel>) -> AnyElement 
                 false,
                 Some("Back to library".into()),
             )
+            // Out past the column, so the glyph sits on its edge.
+            .mr(px(-(theme::ICON_BUTTON - ghost_button::ICON) / 2.0))
             .on_click(move |_, _, cx| close_store.update(cx, |store, cx| store.close(cx))),
         )
         .into_any_element()

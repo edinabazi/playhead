@@ -123,7 +123,6 @@ pub fn lines(panel: &LyricsPanel, lyrics: Lyrics, cx: &mut Context<LyricsPanel>)
                         cx.notify();
                     }
                 }))
-                .px(px(theme::SPACE_8))
                 .pt(px(if synced {
                     theme::SPACE_9 + theme::SPACE_3
                 } else {
@@ -154,7 +153,6 @@ pub fn lines(panel: &LyricsPanel, lyrics: Lyrics, cx: &mut Context<LyricsPanel>)
         })
         .child(
             div()
-                .mx(px(theme::SPACE_6))
                 .h(px(FOOTER))
                 .flex()
                 .flex_none()

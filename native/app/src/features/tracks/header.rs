@@ -15,7 +15,7 @@ use super::layout::{ColumnLayout, CELL_GAP, INDEX_WIDTH};
 use super::resize;
 use super::track_list::TrackList;
 use crate::theme::{self, TextStyle, TypeStyled};
-use crate::widgets::ghost_button::ghost_icon_button;
+use crate::widgets::ghost_button::{self, ghost_icon_button};
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::menu::{self, MenuItem, MenuMotion, MenuSpec, Placement};
 use crate::widgets::tooltip::{tooltip_fixed, Side};
@@ -198,10 +198,8 @@ impl RenderOnce for TrackListHeader {
             .flex()
             .flex_none()
             .h(px(theme::ROW_HEAD))
-            .mr(px(theme::SPACE_3))
             .items_center()
             .gap(px(CELL_GAP))
-            .px(px(theme::SPACE_5))
             .border_b_1()
             .border_color(theme::hairline())
             .text_style(TextStyle::Caption)
@@ -235,10 +233,12 @@ impl RenderOnce for TrackListHeader {
                             trigger.set(*button);
                         }
                     })
-                    .child(columns_button(open).on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        open_columns_menu(&menu_list, menu_trigger.get(), true, window, cx);
-                    })),
+                    .child(columns_button(open).mr(px(-COLUMNS_BLEED)).on_click(
+                        move |_, window, cx| {
+                            cx.stop_propagation();
+                            open_columns_menu(&menu_list, menu_trigger.get(), true, window, cx);
+                        },
+                    )),
             )
             // Right-click opens the same menu at the button (`onContextMenu`).
             .on_mouse_down(MouseButton::Right, move |_, window, cx| {
@@ -249,6 +249,8 @@ impl RenderOnce for TrackListHeader {
 
 /// A 28 px ghost button.
 const COLUMNS_BUTTON: f32 = 28.0;
+/// How far the button reaches past the column, so its glyph sits on the column's edge.
+const COLUMNS_BLEED: f32 = (COLUMNS_BUTTON - ghost_button::ICON) / 2.0;
 
 /// `!h-7 !w-7`.
 fn columns_button(open: bool) -> gpui_kit::Stateful<gpui_kit::Div> {

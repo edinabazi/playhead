@@ -16,6 +16,9 @@ use crate::window::no_drag;
 
 const SIZE: f32 = 28.0;
 const ICON: f32 = 18.0;
+/// The room around the glyph inside the button: how far a heart at a row's end reaches past
+/// the column so its glyph sits on the column's edge.
+pub const BLEED: f32 = (SIZE - ICON) / 2.0;
 const DISABLED_OPACITY: f32 = 0.4;
 const TOOLTIP_GAP: f32 = 8.0;
 /// The burst: an ink ring, and sparks with a soft ink glow.

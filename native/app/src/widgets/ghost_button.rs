@@ -10,7 +10,7 @@ use super::Icon;
 use crate::theme;
 use crate::window::no_drag;
 
-const ICON: f32 = 14.0;
+pub const ICON: f32 = 14.0;
 const DISABLED_OPACITY: f32 = 0.5;
 const TOOLTIP_GAP: f32 = 8.0;
 

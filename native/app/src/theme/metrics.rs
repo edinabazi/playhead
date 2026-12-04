@@ -28,6 +28,9 @@ pub const LOGO_HEIGHT: f32 = 26.0;
 pub const LOGO_WIDTH: f32 = 26.0 * 188.0 / 55.0;
 /// Above the sidebar's header row on macOS: room for the traffic lights.
 pub const TITLEBAR_INSET: f32 = 44.0;
+/// A list row's padding. Rows are widened by it on both sides, so their fill reaches past the
+/// page's column while their content sits on it, as the sidebar's rows do.
+pub const ROW_INSET: f32 = SPACE_5;
 /// A track row, with `ART_ROW` artwork.
 pub const ROW_TRACK: f32 = 56.0;
 /// The sidebar column, on `frame`.

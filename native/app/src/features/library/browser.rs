@@ -148,7 +148,7 @@ impl LibraryBrowser {
                 .flex()
                 .items_center()
                 .h(px(theme::ROW_TRACK))
-                .px(px(theme::SPACE_5))
+                .px(px(theme::ROW_INSET))
                 .rounded(px(theme::RADIUS_SM))
                 .when(selected, |row| row.bg(theme::wash_tint()))
                 .when(!selected, |row| {
@@ -200,6 +200,7 @@ impl LibraryBrowser {
                             div()
                                 .flex()
                                 .size(px(CHEVRON_BOX))
+                                .mr(px(-(CHEVRON_BOX - CHEVRON) / 2.0))
                                 .items_center()
                                 .justify_center()
                                 .child(icon(Icon::ChevronRight, CHEVRON, theme::muted())),
@@ -224,6 +225,6 @@ impl Render for LibraryBrowser {
             }),
         )
         .flex_1()
-        .pr(px(theme::SPACE_3))
+        .mx(px(-theme::ROW_INSET))
     }
 }

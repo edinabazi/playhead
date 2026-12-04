@@ -183,7 +183,6 @@ impl LyricsPanel {
         let lyrics = self.lyrics.clone();
         Some(
             div()
-                .mx(px(theme::SPACE_6))
                 .mt(px(theme::SPACE_3))
                 .flex()
                 .flex_none()

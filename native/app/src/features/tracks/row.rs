@@ -197,7 +197,7 @@ impl RenderOnce for TrackRow {
             .items_center()
             .gap(px(CELL_GAP))
             .h(px(theme::ROW_TRACK))
-            .px(px(theme::SPACE_5))
+            .px(px(theme::ROW_INSET))
             .rounded(px(theme::RADIUS_SM))
             .when(self.selected, |row| row.bg(theme::wash_tint()))
             .when(!self.selected, |row| {
@@ -217,7 +217,7 @@ impl RenderOnce for TrackRow {
                 row.on_drag_move(reorder::on_move(id.clone(), list.clone()))
                     .on_drop(reorder::on_drop(id, list))
             })
-            .children(self.drop_edge.map(|edge| drop_line(edge, theme::SPACE_5)))
+            .children(self.drop_edge.map(|edge| drop_line(edge, theme::ROW_INSET)))
             .on_drag(dragged, |dragged, grab, _, cx| {
                 cx.new(|_| DragPill::new(Icon::ListMusic, dragged.label.clone(), grab))
             })

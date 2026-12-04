@@ -374,7 +374,7 @@ impl Render for TrackList {
             .track_scroll(&self.scroll)
             .flex_1()
             .mt(px(theme::SPACE_2))
-            .pr(px(theme::SPACE_3))
+            .mx(px(-theme::ROW_INSET))
             .with_animation(
                 rows_key,
                 motion::animation(Transition::duration(0.14)),

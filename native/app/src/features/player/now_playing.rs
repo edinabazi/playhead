@@ -87,11 +87,13 @@ impl RenderOnce for NowPlaying {
                     .child(track_info::title(&frame)),
             )
             .child(
+                // The heart ends the row; it reaches out so its glyph sits on the column's edge.
                 no_drag(div())
                     .flex()
                     .flex_none()
                     .items_center()
                     .gap(px(theme::SPACE_2))
+                    .mr(px(-crate::widgets::heart::BLEED))
                     .when(self.tools.equalizer, |row| {
                         row.child(
                             div()
