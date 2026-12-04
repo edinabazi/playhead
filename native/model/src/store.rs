@@ -64,6 +64,22 @@ impl Store {
         Ok(())
     }
 
+    /// The whole stored library as compact JSON, tracks included, for a backup.
+    pub fn export_json(&self) -> Result<String> {
+        Ok(self.db.load_json()?)
+    }
+
+    /// Replaces the whole library with a backup's tracks and state.
+    pub fn replace_all(&mut self, backup: &crate::backup::ImportedBackup) -> Result<()> {
+        self.db.apply(&LibraryPatch {
+            replace_tracks: true,
+            upserts: backup.tracks.clone(),
+            deletes: Vec::new(),
+            state: backup.state()?,
+        })?;
+        Ok(())
+    }
+
     /// Writes changed tracks (analysis results, tag edits) and removes deleted ones.
     pub fn save_tracks(&mut self, upserts: &[LibraryTrack], deletes: &[String]) -> Result<()> {
         let mut rows = Vec::with_capacity(upserts.len());

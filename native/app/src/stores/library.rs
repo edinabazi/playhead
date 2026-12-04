@@ -6,6 +6,7 @@ use std::time::Duration;
 use gpui_kit::{Context, EventEmitter, Task};
 use playhead_core::library::LibrarySummary;
 use playhead_model::actions::{self, Change, Toast, Tone};
+use playhead_model::backup::ImportedBackup;
 use playhead_model::library_runtime;
 use playhead_model::paths::DataPaths;
 use playhead_model::records::{LibraryTrack, SelectedSource, SourceType};
@@ -230,6 +231,27 @@ impl LibraryStore {
     pub fn update_session(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut LibraryShell)) {
         edit(&mut self.shell);
         self.commit(Change::keys(&[ShellKey::Settings]), cx);
+    }
+
+    /// Replaces the whole library with a backup, as Electron's import does.
+    pub fn import_backup(
+        &mut self,
+        backup: ImportedBackup,
+        cx: &mut Context<Self>,
+    ) -> playhead_model::Result<()> {
+        self.session_save = None;
+        self.session_dirty = false;
+        self.store.replace_all(&backup)?;
+        self.shell = backup.shell;
+        if source::normalize_for_mode(&mut self.shell) {
+            self.store.save(&self.shell, &[ShellKey::SelectedSource])?;
+        }
+        library_runtime::write(&self.paths.library_runtime(), &self.shell)?;
+        self.refresh_counts();
+        cx.emit(LibraryEvent::SourceChanged);
+        cx.emit(LibraryEvent::TracksChanged);
+        cx.notify();
+        Ok(())
     }
 
     fn defer_session_save(&mut self, cx: &mut Context<Self>) {

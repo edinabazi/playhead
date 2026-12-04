@@ -318,7 +318,9 @@ screen and what differs.
 - Player: SoundCloud comments on the waveform and the comment composer wait for M6.
 - Lyrics: the lyrics panel and its menu are not built; the Lyrics button does nothing yet.
 - Updates: the update message dialog waits for the updater (M6).
-- Settings: Export/Import backup and audio analysis show "not in this build yet" toasts.
+- Settings: audio analysis shows a "not in this build yet" toast.
+- Backups: import does not turn embedded artwork data into files, as Electron's
+  `materializeStoredArtwork` does; backups Electron itself writes never embed artwork.
 - Settings: the Integrations pane only shows status cards and switches (M6).
 - Settings: the transparency slider is drag-only (no click to set).
 - Metadata: Comment is a single-line field; Save was only exercised in tests, never against the
@@ -347,5 +349,3 @@ screen and what differs.
   folders' track id lists.
 - Performance: double-clicking a row in a 100k list loads every id in list order on the UI
   thread (about 120 ms, once per list); it could move to a background thread.
-- Playback: the position is saved every few seconds while playing but not on quit, so up to a
-  few seconds of position can be lost when quitting mid-track.

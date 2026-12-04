@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use gpui_kit::{AppContext, Context, Entity, PathPromptOptions, Window};
 use playhead_model::actions::Tone;
+use playhead_model::backup;
+use playhead_model::paths::documents_dir;
 use playhead_model::scan::METADATA_VERSION;
 
 use super::PlayheadApp;
@@ -118,12 +120,105 @@ impl PlayheadApp {
         }
     }
 
+    /// Saves the whole library, tracks included, as one JSON file.
     pub(super) fn export_backup(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.not_yet("Exporting a backup", cx);
+        let Ok(views) = &self.views else { return };
+        let library = views.library.clone();
+        let target = cx.prompt_for_new_path(&documents_dir(), Some(backup::FILE_NAME));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(target))) = target.await else {
+                let _ = this.update(cx, |this, cx| {
+                    this.toast("Export canceled.", Tone::Info, cx)
+                });
+                return;
+            };
+            // Write waiting session changes first so the file has the latest state.
+            let compact = library.update(cx, |library, cx| {
+                library.flush(cx);
+                library.store().export_json()
+            });
+            let written = match compact {
+                Ok(compact) => {
+                    cx.background_executor()
+                        .spawn(async move {
+                            std::fs::write(target, backup::pretty(&compact))
+                                .map_err(|e| e.to_string())
+                        })
+                        .await
+                }
+                Err(error) => Err(error.to_string()),
+            };
+            let _ = this.update(cx, |this, cx| match written {
+                Ok(()) => this.toast("Library backup exported.", Tone::Success, cx),
+                Err(error) => this.toast(
+                    format!("Could not export the backup: {error}"),
+                    Tone::Error,
+                    cx,
+                ),
+            });
+        })
+        .detach();
     }
 
+    /// Replaces the whole library with a backup file, after stopping playback.
     pub(super) fn import_backup(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.not_yet("Importing a backup", cx);
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                let _ = this.update(cx, |this, cx| {
+                    this.toast("Import canceled.", Tone::Info, cx)
+                });
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let parsed = cx
+                .background_executor()
+                .spawn(async move {
+                    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+                    backup::parse(&text).map_err(|e| e.to_string())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| this.finish_backup_import(parsed, cx));
+        })
+        .detach();
+    }
+
+    fn finish_backup_import(
+        &mut self,
+        parsed: Result<backup::ImportedBackup, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        let (library, playback) = (views.library.clone(), views.playback.clone());
+        let backup = match parsed {
+            Ok(backup) => backup,
+            Err(error) => {
+                return self.toast(
+                    format!("Could not import the backup: {error}"),
+                    Tone::Error,
+                    cx,
+                )
+            }
+        };
+        playback.update(cx, |playback, cx| {
+            let current: Vec<String> = playback.status().track_id.iter().cloned().collect();
+            playback.forget(&current, cx);
+        });
+        match library.update(cx, |library, cx| library.import_backup(backup, cx)) {
+            Ok(()) => self.toast("Library backup imported.", Tone::Success, cx),
+            Err(error) => self.toast(
+                format!("Could not import the backup: {error}"),
+                Tone::Error,
+                cx,
+            ),
+        }
     }
 
     pub(super) fn open_duplicates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
