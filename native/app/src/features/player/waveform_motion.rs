@@ -1,23 +1,24 @@
-//! How the waveform strip comes and goes (`Player.tsx`, `WaveformEmptyState.tsx`): a decoded
-//! waveform wipes in from the left, the placeholder bars fade in and out (one leaves before the
-//! next arrives), and while loading they pulse.
+//! How the waveform strip comes and goes (`Player.tsx`, `WaveformEmptyState.tsx`): the
+//! placeholder bars fade in and out (one leaves before the next arrives) and pulse while
+//! loading, and a freshly decoded waveform takes over in one sweep (`model::motion::sweep`): the
+//! bars give way and the waveform grows in under the same soft front.
 
 use gpui_kit::{div, px, App, ElementId, IntoElement, ParentElement, Styled, Window};
 use playhead_model::motion::pulse::waveform_pulse;
-use playhead_model::motion::{CubicBezier, Transition};
+use playhead_model::motion::sweep;
+use playhead_model::motion::Transition;
 
 use crate::theme;
 use crate::widgets::motion;
 
 /// The placeholder's fade, a bare `{ duration: 0.16 }`.
 const FADE: f64 = 0.16;
-const WIPE: f64 = 0.55;
 
 #[derive(Default)]
 struct WaveState {
     had_waveform: bool,
-    /// When a decoded waveform started its wipe.
-    reveal: Option<f64>,
+    /// When a decoded waveform started sweeping in, and which placeholder it sweeps away.
+    sweep: Option<(f64, Option<bool>)>,
     /// The placeholder on screen: whether it is the loading one, and when it starts fading in.
     shown: Option<(bool, f64)>,
     /// The placeholder fading out, and since when.
@@ -25,11 +26,10 @@ struct WaveState {
 }
 
 pub struct WaveFrame {
-    /// How much of the waveform shows, from the left, and its opacity.
-    pub reveal: f32,
-    pub opacity: f32,
-    /// Placeholders to draw: `(loading, opacity)`.
-    pub placeholders: Vec<(bool, f32)>,
+    /// Where the sweep's front is (`sweep::front`); past `1 + SOFT` everything shows.
+    pub front: f32,
+    /// Placeholders to draw: `(loading, opacity, front)`; a bar the front has passed gives way.
+    pub placeholders: Vec<(bool, f32, Option<f32>)>,
     pub now: f64,
 }
 
@@ -48,15 +48,23 @@ pub fn frame(
         WaveState::default()
     });
     let now = motion::now();
-    let fade = if motion::reduced(cx) { 0.0 } else { FADE };
     let animate = !motion::reduced(cx);
+    let fade = if animate { FADE } else { 0.0 };
     let state = state.update(cx, |state, _| {
         if has_waveform && !state.had_waveform {
-            state.reveal = (decoded && animate).then_some(now);
-            state.leaving = state.shown.take().map(|(key, _)| (key, now));
+            let placeholder = state.shown.take();
+            if decoded && animate {
+                // The placeholder stays until the front has swept past it.
+                state.sweep = Some((now, placeholder.map(|(key, _)| key)));
+                state.leaving = None;
+            } else {
+                // A cached waveform is there at once; the placeholder just fades.
+                state.sweep = None;
+                state.leaving = placeholder.map(|(key, _)| (key, now));
+            }
         }
         if !has_waveform {
-            state.reveal = None;
+            state.sweep = None;
             match state.shown {
                 Some((key, _)) if key == loading => {}
                 Some((key, _)) => {
@@ -71,17 +79,14 @@ pub fn frame(
         if state.leaving.is_some_and(|(_, at)| now - at >= fade) {
             state.leaving = None;
         }
-        (state.reveal, state.shown, state.leaving)
+        if state.sweep.is_some_and(|(at, _)| now - at >= sweep::LENGTH) {
+            state.sweep = None;
+        }
+        (state.sweep, state.shown, state.leaving)
     });
-    let (reveal, shown, leaving) = state;
-    let wipe = Transition::tween(WIPE, CubicBezier(0.22, 1.0, 0.36, 1.0));
-    let (reveal, opacity) = match reveal {
-        Some(at) if now - at < WIPE => (
-            wipe.progress(now - at, 0.0) as f32,
-            ease_out((now - at) / 0.08),
-        ),
-        _ => (1.0, 1.0),
-    };
+    let (swept, shown, leaving) = state;
+    let done = 1.0 + sweep::SOFT;
+    let front = swept.map_or(done, |(at, _)| sweep::front(now - at));
     let fade_in = |at: f64| {
         if fade == 0.0 {
             1.0
@@ -91,25 +96,27 @@ pub fn frame(
     };
     let mut placeholders = Vec::new();
     if let Some((key, at)) = leaving {
-        placeholders.push((key, 1.0 - fade_in(at)));
+        placeholders.push((key, 1.0 - fade_in(at), None));
+    }
+    if let Some((_, Some(key))) = swept {
+        placeholders.push((key, 1.0, Some(front)));
     }
     if let Some((key, at)) = shown.filter(|_| !has_waveform) {
-        placeholders.push((key, fade_in(at)));
+        placeholders.push((key, fade_in(at), None));
     }
-    let pulsing = placeholders.iter().any(|(loading, _)| *loading) && animate;
+    let pulsing = placeholders.iter().any(|(loading, ..)| *loading) && animate;
     let fading = leaving.is_some() || shown.is_some_and(|(_, at)| now - at < fade);
-    if reveal < 1.0 || opacity < 1.0 || pulsing || fading {
+    if front < done || pulsing || fading {
         window.request_animation_frame();
     }
     WaveFrame {
-        reveal,
-        opacity,
+        front,
         placeholders: if animate {
             placeholders
         } else {
             placeholders
                 .into_iter()
-                .map(|(key, _)| (key, 1.0))
+                .map(|(key, _, front)| (key, 1.0, front))
                 .collect()
         },
         now,
@@ -123,8 +130,16 @@ const SKELETON: [f32; 64] = [
     39., 54., 36., 48., 26., 44., 58.,
 ];
 
-/// `WaveformEmptyState`: 64 faint bars (`bg-white/25` at 0.24), pulsing while loading.
-pub fn placeholder(loading: bool, opacity: f32, now: f64, pulse: bool) -> impl IntoElement {
+/// `WaveformEmptyState`: 64 faint bars (`bg-white/25` at 0.24), pulsing while loading. With a
+/// sweep `front`, the bars it has passed fade and shrink away.
+pub fn placeholder(
+    loading: bool,
+    opacity: f32,
+    front: Option<f32>,
+    now: f64,
+    pulse: bool,
+) -> impl IntoElement {
+    let count = SKELETON.len();
     div()
         .absolute()
         .inset_0()
@@ -140,15 +155,19 @@ pub fn placeholder(loading: bool, opacity: f32, now: f64, pulse: bool) -> impl I
                 .justify_between()
                 .children(SKELETON.iter().enumerate().map(|(index, &height)| {
                     let (scale, alpha) = if loading && pulse {
-                        waveform_pulse(now, index, SKELETON.len())
+                        waveform_pulse(now, index, count)
                     } else {
                         (1.0, 0.24)
                     };
+                    // Where the bar sits across the strip, inside its 20 px padding.
+                    let at = 0.03 + 0.94 * (index as f32 + 0.5) / count as f32;
+                    let (gone_alpha, gone_scale) =
+                        front.map_or((1.0, 1.0), |front| sweep::bar(sweep::passed(front, at)));
                     div()
                         .w(px(2.0))
-                        .h(px((height * 0.58).max(8.0) * scale as f32))
+                        .h(px((height * 0.58).max(8.0) * scale as f32 * gone_scale))
                         .rounded_full()
-                        .bg(theme::white(0.25 * alpha as f32))
+                        .bg(theme::white(0.25 * alpha as f32 * gone_alpha))
                 })),
         )
 }

@@ -9,6 +9,7 @@ use gpui_kit::{
     canvas, div, fill, point, prelude::*, px, size, App, Bounds, Entity, IntoElement, MouseButton,
     ParentElement, Pixels, RenderOnce, Styled, Window,
 };
+use playhead_model::motion::sweep;
 use playhead_model::waveform::Waveform;
 
 use playhead_model::playback_loop::{LoopDrag, PlaybackLoop};
@@ -36,24 +37,27 @@ pub struct WaveformStrip {
     pub playback: Entity<PlaybackStore>,
 }
 
-/// `reveal` is how much shows from the left while a new waveform wipes in.
+/// `front` is where a new waveform's sweep has reached (`sweep::front`): columns it has passed
+/// grow in and fade up under its soft edge, and nothing past it is drawn yet.
 fn paint_bars(
     bounds: Bounds<Pixels>,
     waveform: &Waveform,
     progress: f32,
-    reveal: f32,
+    front: f32,
     window: &mut Window,
 ) {
     let width = f32::from(bounds.size.width).floor().max(1.0) as usize;
-    let shown = reveal * width as f32;
     let height = f32::from(bounds.size.height);
     let middle = f32::from(bounds.origin.y) + height / 2.0;
     let played_until = progress * width as f32;
+    let at = |x: f32| x / width as f32;
     for (column, peak) in waveform.columns(width).into_iter().enumerate() {
-        if column as f32 >= shown {
+        let passed = sweep::passed(front, at(column as f32 + 0.5));
+        if passed <= 0.0 {
             break;
         }
-        let half = (peak * height / 2.0).max(0.5);
+        let (alpha, share) = sweep::column(passed);
+        let half = (peak * share * height / 2.0).max(0.5);
         let x = f32::from(bounds.origin.x) + column as f32;
         let color = if (column as f32) < played_until {
             theme::foreground()
@@ -65,19 +69,20 @@ fn paint_bars(
                 point(px(x), px(middle - half)),
                 size(px(1.0), px(half * 2.0)),
             ),
-            color,
+            color.opacity(alpha),
         ));
     }
-    let cursor = f32::from(bounds.origin.x) + played_until.min(width as f32 - 2.0).max(0.0);
-    if cursor - f32::from(bounds.origin.x) >= shown {
+    let cursor = played_until.min(width as f32 - 2.0).max(0.0);
+    let shown = sweep::passed(front, at(cursor + 1.0));
+    if shown <= 0.0 {
         return;
     }
     window.paint_quad(fill(
         Bounds::new(
-            point(px(cursor), bounds.origin.y),
+            point(px(f32::from(bounds.origin.x) + cursor), bounds.origin.y),
             size(px(2.0), bounds.size.height),
         ),
-        theme::primary(),
+        theme::primary().opacity(shown),
     ));
 }
 
@@ -96,9 +101,12 @@ impl RenderOnce for WaveformStrip {
         let loading = self.has_track && self.loading;
         let motion = waveform_motion::frame(waveform.is_some(), self.decoded, loading, window, cx);
         let pulse = !crate::widgets::motion::reduced(cx);
-        let placeholders = motion.placeholders.iter().map(|&(loading, opacity)| {
-            waveform_motion::placeholder(loading, opacity, motion.now, pulse)
-        });
+        let placeholders = motion
+            .placeholders
+            .iter()
+            .map(|&(loading, opacity, front)| {
+                waveform_motion::placeholder(loading, opacity, front, motion.now, pulse)
+            });
         let bounds = Rc::new(Cell::new(Bounds::default()));
         let paint_bounds = bounds.clone();
         let progress = self.progress;
@@ -111,7 +119,7 @@ impl RenderOnce for WaveformStrip {
         let Some(waveform) = waveform else {
             return strip.children(placeholders).into_any_element();
         };
-        let (reveal, opacity) = (motion.reveal, motion.opacity);
+        let front = motion.front;
         let (down, moved, up) = (
             self.playback.clone(),
             self.playback.clone(),
@@ -124,15 +132,13 @@ impl RenderOnce for WaveformStrip {
         strip
             .id("waveform")
             .child(
-                div().size_full().opacity(opacity).child(
-                    canvas(
-                        move |bounds, _, _| paint_bounds.set(bounds),
-                        move |bounds, _, window, _| {
-                            paint_bars(bounds, &waveform, progress, reveal, window)
-                        },
-                    )
-                    .size_full(),
-                ),
+                canvas(
+                    move |bounds, _, _| paint_bounds.set(bounds),
+                    move |bounds, _, window, _| {
+                        paint_bars(bounds, &waveform, progress, front, window)
+                    },
+                )
+                .size_full(),
             )
             .children(placeholders)
             .children(

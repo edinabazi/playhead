@@ -12,6 +12,7 @@ pub mod pulse;
 pub mod scrub;
 pub mod slider;
 mod spring;
+pub mod sweep;
 pub mod track_swap;
 
 pub use animated::Animated;
