@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 
 use gpui_kit::{
-    div, prelude::*, px, uniform_list, AnyElement, App, Context, Entity, FontWeight, IntoElement,
-    MouseButton, ParentElement, Render, Styled, Subscription, Window,
+    div, prelude::*, px, uniform_list, AnyElement, App, Context, Entity, IntoElement, MouseButton,
+    ParentElement, Render, Styled, Subscription, Window,
 };
 use playhead_model::list::DropEdge;
 use playhead_model::queue;
@@ -17,8 +17,11 @@ use super::motion;
 use crate::features::tracks::DraggedTracks;
 use crate::stores::playback::QueuePosition;
 use crate::stores::{LibraryStore, PlaybackStore};
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::now_playing::{bars_time, BarsTicker};
+
+/// The empty queue's drop box, at least.
+const EMPTY_HEIGHT: f32 = 180.0;
 
 pub struct QueuePanel {
     library: Entity<LibraryStore>,
@@ -114,37 +117,36 @@ impl QueuePanel {
             .panel_open
     }
 
+    /// A section's name, like the sidebar's group labels.
     fn label(text: &'static str) -> impl IntoElement {
         div()
-            .text_size(px(13.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .line_height(px(13.0 * 1.5))
-            .text_color(theme::text_tertiary())
+            .px(px(theme::SPACE_4))
+            .pb(px(theme::SPACE_2))
+            .text_style(TextStyle::Caption)
+            .text_color(theme::muted())
             .child(text)
     }
 
+    /// A dashed hairline box with a muted line in it: where tracks would go.
     fn dashed(text: &'static str) -> gpui_kit::Div {
         div()
             .flex()
             .items_center()
             .justify_center()
+            .rounded(px(theme::RADIUS_MD))
             .border_1()
             .border_dashed()
-            .bg(theme::white(0.025))
-            .text_size(px(13.0))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme::text_secondary())
+            .border_color(theme::hairline())
+            .px(px(theme::SPACE_6))
+            .text_style(TextStyle::Footnote)
+            .text_color(theme::muted())
             .child(text)
     }
 
     fn upcoming(&self, upcoming: Vec<QueueItem>, cx: &mut Context<Self>) -> AnyElement {
         let (mounts, delay) = (self.mounts, self.delay(motion::UP_NEXT_DELAY));
         if upcoming.is_empty() {
-            let empty = Self::dashed("No upcoming tracks.")
-                .rounded(px(18.0))
-                .border_color(theme::white(0.1))
-                .px(px(16.0))
-                .py(px(20.0));
+            let empty = Self::dashed("Nothing up next").py(px(theme::SPACE_7));
             return motion::item_rise(empty, "queue-no-upcoming", mounts, delay, cx);
         }
         uniform_list(
@@ -165,7 +167,6 @@ impl QueuePanel {
         )
         .flex_1()
         .min_h_0()
-        .mx(px(-8.0))
         .into_any_element()
     }
 }
@@ -206,12 +207,9 @@ impl Render for QueuePanel {
         let mounts = self.mounts;
         let body = match parts {
             None => motion::empty(
-                Self::dashed("Drop tracks here to build a queue.")
+                Self::dashed("Drop tracks here to queue them")
                     .h_full()
-                    .min_h(px(180.0))
-                    .rounded(px(22.0))
-                    .border_color(theme::white(0.12))
-                    .px(px(20.0)),
+                    .min_h(px(EMPTY_HEIGHT)),
                 mounts,
                 cx,
             ),
@@ -230,15 +228,14 @@ impl Render for QueuePanel {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .gap(px(16.0))
-                    .pb(px(16.0))
+                    .gap(px(theme::SPACE_6))
+                    .pb(px(theme::SPACE_6))
                     .child(motion::section_rise(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(2.0))
-                            .child(Self::label("Now Playing"))
-                            .child(div().mx(px(-8.0)).child(now)),
+                            .child(Self::label("Now playing"))
+                            .child(now),
                         "queue-now-playing",
                         mounts,
                         motion::NOW_PLAYING_DELAY,
@@ -250,8 +247,7 @@ impl Render for QueuePanel {
                             .flex_col()
                             .flex_1()
                             .min_h_0()
-                            .gap(px(2.0))
-                            .child(Self::label("Up Next"))
+                            .child(Self::label("Up next"))
                             .child(upcoming),
                         "queue-up-next",
                         mounts,

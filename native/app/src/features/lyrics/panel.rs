@@ -14,10 +14,13 @@ use playhead_model::motion::Transition;
 use super::header::header;
 use super::lines::lines;
 use crate::stores::{LyricsStore, PlaybackStore};
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::button::ButtonSize;
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::{motion, Button, ButtonVariant};
+
+const EMPTY_ICON: f32 = 32.0;
+const EMPTY_TEXT_WIDTH: f32 = 320.0;
 
 pub struct LyricsPanel {
     pub(super) lyrics: Entity<LyricsStore>,
@@ -125,36 +128,36 @@ impl LyricsPanel {
             .flex_col()
             .items_center()
             .justify_center()
-            .px(px(32.0))
-            .py(px(20.0))
-            .child(div().mb(px(16.0)).child(icon(
+            .px(px(theme::SPACE_9))
+            .py(px(theme::SPACE_7))
+            .child(div().mb(px(theme::SPACE_6)).child(icon(
                 Icon::Captions,
-                32.0,
-                theme::text_secondary().opacity(0.5),
+                EMPTY_ICON,
+                theme::faint(),
             )))
             .child(
                 div()
-                    .text_size(px(15.0))
+                    .text_style(TextStyle::Callout)
                     .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::ink())
                     .child(title),
             )
             .when(!loading && local, |column| {
                 column
                     .child(
                         div()
-                            .mt(px(8.0))
-                            .max_w(px(320.0))
+                            .mt(px(theme::SPACE_3))
+                            .max_w(px(EMPTY_TEXT_WIDTH))
                             .text_center()
-                            .text_size(px(13.0))
-                            .line_height(px(21.0))
-                            .text_color(theme::text_secondary())
+                            .text_style(TextStyle::Footnote)
+                            .text_color(theme::muted())
                             .child(
                                 "Choose a lyrics file, or place a matching .lrc file beside \
                                  this track.",
                             ),
                     )
                     .child(
-                        div().mt(px(20.0)).child(
+                        div().mt(px(theme::SPACE_7)).child(
                             Button::new("lyrics-choose", "Choose lyrics file…")
                                 .variant(ButtonVariant::Secondary)
                                 .leading(Icon::FolderOpen)
@@ -166,9 +169,9 @@ impl LyricsPanel {
                     )
                     .child(
                         div()
-                            .mt(px(12.0))
-                            .text_size(px(11.0))
-                            .text_color(theme::text_secondary().opacity(0.6))
+                            .mt(px(theme::SPACE_5))
+                            .text_style(TextStyle::Caption)
+                            .text_color(theme::muted())
                             .child("You can also drop an .lrc file here"),
                     )
             })
@@ -180,18 +183,18 @@ impl LyricsPanel {
         let lyrics = self.lyrics.clone();
         Some(
             div()
-                .mx(px(16.0))
-                .mt(px(8.0))
+                .mx(px(theme::SPACE_6))
+                .mt(px(theme::SPACE_3))
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(12.0))
-                .rounded(px(8.0))
-                .bg(theme::white(0.05))
-                .px(px(12.0))
-                .py(px(8.0))
-                .text_size(px(12.0))
-                .text_color(theme::text_secondary())
+                .gap(px(theme::SPACE_5))
+                .rounded(px(theme::RADIUS_SM))
+                .bg(theme::hover_tint())
+                .px(px(theme::SPACE_5))
+                .py(px(theme::SPACE_3))
+                .text_style(TextStyle::Footnote)
+                .text_color(theme::muted())
                 .child(div().flex_1().child(text))
                 .child(
                     Button::new("lyrics-retry", "Retry")
@@ -237,12 +240,10 @@ impl Render for LyricsPanel {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .rounded(px(12.0))
+            .rounded(px(theme::RADIUS_MD))
             .border_2()
-            .border_color(theme::white(0.0))
-            .drag_over::<ExternalPaths>(|style, _, _, _| {
-                style.border_color(theme::primary_alpha(0.6))
-            })
+            .border_color(theme::alpha(theme::line_strong(), 0.0))
+            .drag_over::<ExternalPaths>(|style, _, _, _| style.border_color(theme::line_strong()))
             .on_drop(move |paths: &ExternalPaths, _, cx| {
                 cx.stop_propagation();
                 let paths = paths.paths().to_vec();

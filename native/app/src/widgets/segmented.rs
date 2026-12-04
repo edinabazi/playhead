@@ -14,7 +14,7 @@ use crate::theme::{self, TextStyle, TypeStyled};
 type Handler = Rc<dyn Fn(usize, &mut Window, &mut App) + 'static>;
 
 const HEIGHT: f32 = 28.0;
-const INSET: f32 = 2.0;
+pub const INSET: f32 = 2.0;
 
 #[derive(IntoElement)]
 pub struct Segmented {

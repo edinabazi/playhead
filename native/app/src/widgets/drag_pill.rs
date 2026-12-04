@@ -5,8 +5,32 @@ use gpui_kit::{
     Styled, Window,
 };
 
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
+
+const MAX_WIDTH: f32 = 260.0;
+const ICON: f32 = 13.0;
+
+/// The pill's surface, a small tooltip-like glass, for anything dragged.
+pub fn pill() -> gpui_kit::Div {
+    div()
+        .max_w(px(MAX_WIDTH))
+        .px(px(theme::SPACE_4))
+        .py(px(theme::SPACE_2))
+        .rounded(px(theme::RADIUS_SM))
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::glass())
+        .shadow(vec![gpui_kit::BoxShadow::new(
+            px(0.0),
+            px(theme::SHADOW_FLOATING_Y),
+            theme::shadow_overlay(),
+        )
+        .blur_radius(px(theme::SHADOW_FLOATING_BLUR))])
+        .text_style(TextStyle::Caption)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::ink())
+}
 
 pub struct DragPill {
     icon: Icon,
@@ -23,26 +47,15 @@ impl DragPill {
 
 impl Render for DragPill {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let pill = div()
+        let pill = pill()
             .flex()
             .items_center()
-            .gap(px(6.0))
-            .max_w(px(260.0))
-            .px(px(10.0))
-            .py(px(5.0))
-            .rounded(px(8.0))
-            .bg(theme::popover_background())
-            .border_1()
-            .border_color(theme::border())
-            .shadow_md()
-            .text_size(px(12.0))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme::foreground())
-            .child(icon(self.icon, 13.0, theme::text_secondary()))
+            .gap(px(theme::SPACE_3))
+            .child(icon(self.icon, ICON, theme::muted()))
             .child(div().min_w_0().truncate().child(self.label.clone()));
         div()
-            .pl(self.grab.x + px(10.0))
-            .pt(self.grab.y + px(10.0))
+            .pl(self.grab.x + px(theme::SPACE_4))
+            .pt(self.grab.y + px(theme::SPACE_4))
             .child(pill)
     }
 }

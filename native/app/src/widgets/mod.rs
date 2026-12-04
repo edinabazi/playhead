@@ -14,6 +14,7 @@ pub mod dialog_motion;
 pub mod disclosure;
 pub mod drag_pill;
 pub mod drop_line;
+pub mod field;
 pub mod ghost_button;
 pub mod glide;
 pub mod halo_button;
@@ -24,6 +25,7 @@ pub mod now_playing;
 pub mod pill;
 pub mod segmented;
 pub mod select;
+pub mod surface;
 pub mod switch;
 pub mod tooltip;
 

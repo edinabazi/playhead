@@ -4,24 +4,28 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     div, prelude::*, px, AnyElement, AppContext, Context, DismissEvent, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, ParentElement, Render,
-    SharedString, Styled, Subscription, Window,
+    FocusHandle, Focusable, IntoElement, KeyDownEvent, ParentElement, Render, Styled, Subscription,
+    Window,
 };
 use playhead_model::actions::SmartPlaylistDraft;
-use playhead_model::records::{FieldKind, MatchMode, SmartPlaylistField, SmartPlaylistOperator};
+use playhead_model::records::MatchMode;
 
 use super::Accept;
 use crate::stores::LibraryStore;
-use crate::theme;
-use crate::widgets::icon::{icon, Icon};
+use crate::theme::{self, TextStyle, TypeStyled};
+use crate::widgets::field::Field;
 use crate::widgets::modal::{self, CloseHandler, Frame};
 use crate::widgets::select::select;
-use crate::widgets::{Button, ButtonVariant, IconButton};
+use crate::widgets::{button, Button, ButtonVariant};
+
+mod rule;
 
 const WIDTH: f32 = 600.0;
+/// The rules scroll past this.
+const RULES_HEIGHT: f32 = 300.0;
 
 struct RuleInputs {
     value: Entity<InputState>,
@@ -168,144 +172,6 @@ impl SmartPlaylistDialog {
         (self.on_accept)(draft, window, cx);
         cx.emit(DismissEvent);
     }
-
-    fn rule_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let rule = &self.draft.rules[index];
-        let id = rule.id.clone();
-        let kind = rule.field.kind();
-        let fields: Vec<SharedString> = SmartPlaylistField::ALL
-            .iter()
-            .map(|field| field.label().into())
-            .collect();
-        let operators = kind.operators();
-        let field_index = SmartPlaylistField::ALL
-            .iter()
-            .position(|f| *f == rule.field);
-        let operator_index = operators.iter().position(|op| *op == rule.operator);
-        let this = cx.entity();
-        let field_pick = {
-            let (this, id) = (this.clone(), id.clone());
-            move |index: usize, window: &mut Window, cx: &mut gpui_kit::App| {
-                this.update(cx, |dialog, cx| {
-                    dialog.draft.set_field(&id, SmartPlaylistField::ALL[index]);
-                    dialog.inputs.remove(&id);
-                    dialog.sync(window, cx);
-                });
-            }
-        };
-        let operator_pick = {
-            let (this, id) = (this.clone(), id.clone());
-            move |index: usize, _: &mut Window, cx: &mut gpui_kit::App| {
-                this.update(cx, |dialog, cx| {
-                    if let Some(rule) = dialog.draft.rule_mut(&id) {
-                        rule.operator = rule.field.kind().operators()[index];
-                    }
-                    dialog.recount(cx);
-                });
-            }
-        };
-        let control = |input: &Entity<InputState>| {
-            div()
-                .h(px(32.0))
-                .flex()
-                .items_center()
-                .rounded(px(12.0))
-                .border_1()
-                .border_color(theme::white(0.1))
-                .bg(theme::white(0.055))
-                .font_weight(FontWeight::MEDIUM)
-                .child(
-                    Input::new(input)
-                        .appearance(false)
-                        .w_full()
-                        .h_full()
-                        .px(px(8.0))
-                        .text_size(px(13.0))
-                        .text_color(theme::foreground()),
-                )
-        };
-        let muted = |text: &'static str| {
-            div()
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme::text_secondary())
-                .child(text)
-        };
-        let value: AnyElement = match kind {
-            FieldKind::Tag => {
-                let tags = self.library.read(cx).shell().tags.clone();
-                let names: Vec<SharedString> =
-                    tags.iter().map(|tag| tag.name.clone().into()).collect();
-                let selected = tags.iter().position(|tag| tag.id == rule.value);
-                let (this, id) = (this.clone(), id.clone());
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(select(
-                        SharedString::from(format!("tag-{id}")),
-                        names,
-                        selected,
-                        "Choose a tag",
-                        move |index, _, cx| {
-                            let tag_id = tags[index].id.clone();
-                            this.update(cx, |dialog, cx| {
-                                if let Some(rule) = dialog.draft.rule_mut(&id) {
-                                    rule.value = tag_id;
-                                }
-                                dialog.recount(cx);
-                            });
-                        },
-                    ))
-                    .into_any_element()
-            }
-            FieldKind::Boolean => muted("loved").flex_1().into_any_element(),
-            _ => match self.inputs.get(&id) {
-                Some(inputs) => div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(control(&inputs.value).flex_1().min_w_0())
-                    .when(rule.operator == SmartPlaylistOperator::Between, |row| {
-                        row.child(muted("and"))
-                            .child(control(&inputs.upper).w(px(80.0)))
-                    })
-                    .into_any_element(),
-                None => div().flex_1().into_any_element(),
-            },
-        };
-        let can_remove = self.draft.rules.len() > 1;
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .child(select(
-                SharedString::from(format!("field-{id}")),
-                fields,
-                field_index,
-                "Field",
-                field_pick,
-            ))
-            .child(select(
-                SharedString::from(format!("operator-{id}")),
-                operators.iter().map(|op| op.label().into()).collect(),
-                operator_index,
-                "Condition",
-                operator_pick,
-            ))
-            .child(value)
-            .child(
-                IconButton::new(SharedString::from(format!("remove-{id}")), Icon::X)
-                    .icon_size(14.0)
-                    .disabled(!can_remove)
-                    .on_click(cx.listener(move |dialog, _, window, cx| {
-                        dialog.draft.remove_rule(&id);
-                        dialog.sync(window, cx);
-                    })),
-            )
-            .into_any_element()
-    }
 }
 
 impl Render for SmartPlaylistDialog {
@@ -336,44 +202,22 @@ impl Render for SmartPlaylistDialog {
             }))
             .child(modal::header(
                 title,
-                "Tracks that match the rules are added automatically as your library changes.",
+                "Matching tracks join as your library changes",
                 close.clone(),
             ))
             .child(
-                div()
-                    .mt(px(16.0))
-                    .px(px(8.0))
+                modal::body()
                     .flex()
                     .flex_col()
-                    .gap(px(12.0))
-                    .child(
-                        div()
-                            .h(px(40.0))
-                            .flex()
-                            .items_center()
-                            .rounded(px(18.0))
-                            .border_1()
-                            .border_color(theme::white(0.1))
-                            .bg(theme::white(0.055))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(
-                                Input::new(&self.name)
-                                    .appearance(false)
-                                    .w_full()
-                                    .h_full()
-                                    .px(px(12.0))
-                                    .text_size(px(14.0))
-                                    .text_color(theme::foreground()),
-                            ),
-                    )
+                    .gap(px(theme::SPACE_6))
+                    .child(Field::new(&self.name))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme::text_secondary())
+                            .gap(px(theme::SPACE_3))
+                            .text_style(TextStyle::Footnote)
+                            .text_color(theme::muted())
                             .child("Match")
                             .child(select(
                                 "match-mode",
@@ -396,44 +240,34 @@ impl Render for SmartPlaylistDialog {
                     .child(
                         div()
                             .id("smart-rules")
-                            .max_h(px(300.0))
+                            .max_h(px(RULES_HEIGHT))
                             .overflow_y_scroll()
                             .flex()
                             .flex_col()
-                            .gap(px(8.0))
+                            .gap(px(theme::SPACE_3))
                             .children(rows),
                     )
                     .child(
-                        div()
-                            .id("add-rule")
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme::text_secondary())
-                            .hover(|s| s.text_color(theme::foreground()))
-                            .on_click(cx.listener(|dialog, _, window, cx| {
-                                dialog.draft.add_rule();
-                                dialog.sync(window, cx);
-                            }))
-                            .child(icon(Icon::Plus, 14.0, theme::text_secondary()))
-                            .child("Add rule"),
+                        div().flex().ml(px(-button::PADDING)).child(
+                            Button::new("add-rule", "Add rule")
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(cx.listener(|dialog, _, window, cx| {
+                                    dialog.draft.add_rule();
+                                    dialog.sync(window, cx);
+                                })),
+                        ),
                     ),
             )
             .child(
                 div()
-                    .mt(px(16.0))
-                    .px(px(8.0))
-                    .pb(px(4.0))
+                    .mt(px(theme::SPACE_8))
                     .flex()
                     .items_center()
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme::text_secondary())
+                            .text_style(TextStyle::Footnote)
+                            .text_color(theme::muted())
                             .child(format!(
                                 "{count} {}",
                                 if count == 1 {
@@ -446,7 +280,7 @@ impl Render for SmartPlaylistDialog {
                     .child(
                         div()
                             .flex()
-                            .gap(px(8.0))
+                            .gap(px(theme::SPACE_3))
                             .child(
                                 Button::new("smart-cancel", "Cancel")
                                     .variant(ButtonVariant::Ghost)

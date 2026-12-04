@@ -415,8 +415,26 @@ and a commit.
   come from the model in Playing, Tracks and Waveform, with "or" between alternatives.
   Panes that save at once (Shortcuts, Integrations) have no footer.
 - **DS6. Menus, tooltips and toasts.** All three stay in-window and share one surface: `glass` at 96 % (near-opaque, so text reads over anything), a hairline ring and the overlay shadow. There is no native blur, because GPUI's native popups only exist on macOS and Wayland, and Windows and X11 would look different. Menus are a 14 px panel with 32 px rows nested inside it, a `wash` highlight that travels between rows, hairline separators and Caption section labels. Tooltips are a smaller version of the same surface, and toasts are cards on it.
-- **DS7. Dialogs and panels.** Search, metadata, smart playlists, queue, lyrics, Sound and EQ,
-  duplicates, the library browser.
+- **DS7. Dialogs and panels.** Done: one `surface` module with three surfaces, all with the same
+  14 px radius, hairline ring and overlay shadow:
+  - `popover`: `glass` at 96 %, used by menus and toasts.
+  - `panel`: solid `card`, used by the Sound panel. At 4 % glass its controls showed what sat
+    under them.
+  - `sheet`: solid `ground`, used by dialogs, over a `scrim`.
+
+  Dialogs share a title block (Callout title, Footnote description) and a 32 px body inset. Text
+  inputs are one `Field` (36 px, or 32 px compact), and selects are 32 px ringed controls.
+
+  The views it covers:
+  - Search: a Callout input, a ringed scope chip and `wash` rows.
+  - Metadata: split into form, sections and the discard sheet.
+  - Smart playlists: the rules moved to their own file.
+  - Duplicates: groups shown as cards.
+  - Queue and lyrics: on the type scale and the line colours.
+  - Sound: Chip presets, Segmented strength and speed.
+
+  The Sound panel setting now hides the panel and bypasses EQ, boost and speed. The library
+  browser was left as DS5 made it.
 - **DS8. Light theme and sweep.** Light across every view, Lucide at a 1.5 stroke, and no
   colour or size literals left in views.
 

@@ -2,8 +2,8 @@
 //! hover, and the drop line while another row is dragged over it.
 
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, Bounds, ClickEvent, Context, DragMoveEvent, FontWeight,
-    IntoElement, MouseButton, ParentElement, Pixels, Point, SharedString, Styled,
+    div, prelude::*, px, AnyElement, Bounds, ClickEvent, Context, DragMoveEvent, IntoElement,
+    MouseButton, ParentElement, Pixels, Point, SharedString, Styled,
 };
 use playhead_model::list::DropEdge;
 use playhead_model::queue;
@@ -14,13 +14,16 @@ use super::drag::QueueDrag;
 use super::panel::QueuePanel;
 use crate::features::tracks::DraggedTracks;
 use crate::stores::playback::QueuePosition;
-use crate::theme;
-use crate::widgets::artwork::Artwork;
+use crate::theme::{self, TextStyle, TypeStyled};
+use crate::widgets::artwork::{self, Artwork};
 use crate::widgets::drop_line::drop_line;
 use crate::widgets::now_playing::NowPlayingBars;
 use crate::widgets::{icon::icon, Icon};
 
 pub const ROW_HEIGHT: f32 = 56.0;
+/// The remove button over a row's right end.
+const REMOVE: f32 = 24.0;
+const REMOVE_ICON: f32 = 14.0;
 
 impl QueuePanel {
     /// A queue row or tracks from the list are over `id`'s upper or lower half, or have left it.
@@ -86,8 +89,8 @@ impl QueuePanel {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(6.0))
-                        .bg(theme::black(0.38))
+                        .rounded(px(artwork::SMALL_RADIUS))
+                        .bg(theme::scrim())
                         .child(NowPlayingBars::large(self.bars_time)),
                 )
             });
@@ -99,19 +102,19 @@ impl QueuePanel {
             .overflow_hidden()
             .child(
                 div()
-                    .text_size(px(14.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .line_height(px(14.0 * 1.18))
+                    .text_style(if now_playing {
+                        TextStyle::BodyMedium
+                    } else {
+                        TextStyle::Body
+                    })
+                    .text_color(theme::ink())
                     .truncate()
                     .child(track.title.clone()),
             )
             .child(
                 div()
-                    .mt(px(2.0))
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .line_height(px(13.0 * 1.25))
-                    .text_color(theme::text_secondary())
+                    .text_style(TextStyle::Footnote)
+                    .text_color(theme::muted())
                     .truncate()
                     .child(track.artist.clone()),
             );
@@ -124,10 +127,10 @@ impl QueuePanel {
             .h(px(ROW_HEIGHT))
             .flex()
             .items_center()
-            .gap(px(12.0))
-            .px(px(10.0))
-            .rounded(px(16.0))
-            .hover(|style| style.bg(theme::surface_hover()))
+            .gap(px(theme::SPACE_5))
+            .px(px(theme::SPACE_4))
+            .rounded(px(theme::RADIUS_MD))
+            .hover(|style| style.bg(theme::hover_tint()))
             .when(dragging, |row| row.opacity(0.35))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if event.click_count() >= 2 {
@@ -190,13 +193,13 @@ impl QueuePanel {
                 });
                 cx.notify();
             }))
-            .children(drop.map(|edge| drop_line(edge, 8.0)))
+            .children(drop.map(|edge| drop_line(edge, theme::SPACE_3)))
             .child(
                 div()
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .right(px(8.0))
+                    .right(px(theme::SPACE_3))
                     .flex()
                     .items_center()
                     .opacity(0.0)
@@ -204,13 +207,12 @@ impl QueuePanel {
                     .child(
                         div()
                             .id("remove")
-                            .size(px(24.0))
+                            .size(px(REMOVE))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_full()
-                            .text_color(theme::text_secondary())
-                            .hover(|style| style.bg(theme::white(0.14)))
+                            .rounded(px(theme::RADIUS_FULL))
+                            .hover(|style| style.bg(theme::hover_tint()))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
@@ -218,7 +220,7 @@ impl QueuePanel {
                                 this.playback
                                     .update(cx, |playback, cx| playback.remove_from_queue(&id, cx));
                             }))
-                            .child(icon(Icon::X, 15.0, theme::text_secondary())),
+                            .child(icon(Icon::X, REMOVE_ICON, theme::muted())),
                     ),
             );
         row.into_any_element()

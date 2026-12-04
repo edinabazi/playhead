@@ -3,8 +3,8 @@
 //! 8 px bridge that keeps it open while the pointer crosses.
 
 use gpui_kit::{
-    anchored, deferred, div, point, prelude::*, px, Bounds, BoxShadow, Context, IntoElement,
-    MouseDownEvent, MouseMoveEvent, ParentElement, Render, Styled, Window,
+    anchored, deferred, div, point, prelude::*, px, Bounds, Context, IntoElement, MouseDownEvent,
+    MouseMoveEvent, ParentElement, Render, Styled, Window,
 };
 
 use super::entry::MenuSpec;
@@ -66,12 +66,7 @@ impl MenuView {
             .border_1()
             .border_color(theme::hairline())
             .bg(spec.background)
-            .shadow(vec![BoxShadow::new(
-                px(0.0),
-                px(theme::SHADOW_OVERLAY_Y),
-                theme::shadow_overlay(),
-            )
-            .blur_radius(px(theme::SHADOW_OVERLAY_BLUR))])
+            .shadow(crate::widgets::surface::overlay_shadow())
             .text_color(theme::ink())
             .font_family(theme::sans_family())
             // A submenu's wrapper blocks the mouse for it; blocking here too would hide the

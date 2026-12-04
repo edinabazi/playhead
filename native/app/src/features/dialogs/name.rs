@@ -3,15 +3,15 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, Context, DismissEvent, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Styled,
-    Subscription, Window,
+    div, prelude::*, AnyElement, Context, DismissEvent, Entity, EventEmitter, FocusHandle,
+    Focusable, IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Subscription,
+    Window,
 };
 
 use super::Accept;
-use crate::theme;
+use crate::widgets::field::Field;
 use crate::widgets::modal::{self, CloseHandler, Frame};
 use crate::widgets::{Button, ButtonVariant};
 
@@ -116,28 +116,7 @@ impl Render for NameDialog {
                 self.description.clone(),
                 close.clone(),
             ))
-            .child(
-                div().mt(px(16.0)).px(px(8.0)).child(
-                    div()
-                        .h(px(40.0))
-                        .flex()
-                        .items_center()
-                        .rounded(px(18.0))
-                        .border_1()
-                        .border_color(theme::white(0.1))
-                        .bg(theme::white(0.055))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(
-                            Input::new(&self.input)
-                                .appearance(false)
-                                .w_full()
-                                .h_full()
-                                .px(px(12.0))
-                                .text_size(px(14.0))
-                                .text_color(theme::foreground()),
-                        ),
-                ),
-            )
+            .child(modal::body().child(Field::new(&self.input)))
             .child(modal::footer(buttons));
         modal::modal(Frame::dialog(WIDTH), panel, close, cx.entity_id(), cx)
     }

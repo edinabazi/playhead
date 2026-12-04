@@ -3,9 +3,9 @@
 //! filled Save.
 
 use gpui_kit::{
-    deferred, div, prelude::*, px, AnyElement, App, BoxShadow, Context, DismissEvent, Entity,
-    EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement, Render, SharedString, Styled, Window,
+    deferred, div, prelude::*, px, AnyElement, App, Context, DismissEvent, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton, ParentElement,
+    Render, SharedString, Styled, Window,
 };
 use playhead_model::actions::Change;
 use playhead_model::settings::{AdvancedAction, AppSettings, SettingsCategory, SettingsDraft};
@@ -19,7 +19,7 @@ use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::modal::CloseHandler;
 use crate::widgets::pill::SelectionPill;
-use crate::widgets::{dialog_motion, motion, IconButton};
+use crate::widgets::{dialog_motion, motion, surface, IconButton};
 
 const WIDTH: f32 = 880.0;
 const HEIGHT: f32 = 680.0;
@@ -316,12 +316,7 @@ impl Render for SettingsDialog {
                     .border_1()
                     .border_color(theme::hairline())
                     .bg(theme::ground())
-                    .shadow(vec![BoxShadow::new(
-                        px(0.0),
-                        px(theme::SHADOW_OVERLAY_Y),
-                        theme::shadow_overlay(),
-                    )
-                    .blur_radius(px(theme::SHADOW_OVERLAY_BLUR))])
+                    .shadow(surface::overlay_shadow())
             })
             .child(self.nav(window, cx))
             .child(

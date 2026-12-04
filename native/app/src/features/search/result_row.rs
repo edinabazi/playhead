@@ -1,12 +1,16 @@
 //! One search result: cover, title, subtitle and the kind on the right.
 
-use gpui_kit::{div, px, AnyElement, FontWeight, IntoElement, ParentElement, Styled};
+use gpui_kit::{div, px, AnyElement, IntoElement, ParentElement, Styled};
 use playhead_model::search::SearchResult;
 
 use crate::features::library::collection_art;
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::artwork::Artwork;
 use crate::widgets::Icon;
+
+/// The kind column's widest: a track's folder name, or Artist and Album.
+const KIND_WIDTH_TRACK: f32 = 170.0;
+const KIND_WIDTH: f32 = 120.0;
 
 fn single(src: &Option<String>) -> Vec<String> {
     src.iter().cloned().collect()
@@ -28,7 +32,8 @@ pub fn content(result: &SearchResult, folder: Option<String>) -> Vec<AnyElement>
                 artist.artwork_srcs.clone()
             };
             (
-                collection_art(&srcs, Icon::User, 40.0, 12.0).into_any_element(),
+                collection_art(&srcs, Icon::User, theme::ART_ROW, theme::RADIUS_SM)
+                    .into_any_element(),
                 artist.name.clone(),
                 format!(
                     "{} {}",
@@ -43,16 +48,22 @@ pub fn content(result: &SearchResult, folder: Option<String>) -> Vec<AnyElement>
             )
         }
         SearchResult::Album(album) => (
-            collection_art(&single(&album.artwork_src), Icon::Music, 40.0, 12.0).into_any_element(),
+            collection_art(
+                &single(&album.artwork_src),
+                Icon::Music,
+                theme::ART_ROW,
+                theme::RADIUS_SM,
+            )
+            .into_any_element(),
             album.title.clone(),
             album.artist.clone(),
             "Album".into(),
         ),
     };
     let max_kind = if matches!(result, SearchResult::Track(_)) {
-        170.0
+        KIND_WIDTH_TRACK
     } else {
-        120.0
+        KIND_WIDTH
     };
     vec![
         cover,
@@ -63,19 +74,15 @@ pub fn content(result: &SearchResult, folder: Option<String>) -> Vec<AnyElement>
             .min_w_0()
             .child(
                 div()
-                    .text_size(px(14.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .line_height(px(14.0 * 1.2))
+                    .text_style(TextStyle::Body)
+                    .text_color(theme::ink())
                     .truncate()
                     .child(title),
             )
             .child(
                 div()
-                    .mt(px(4.0))
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .line_height(px(13.0 * 1.2))
-                    .text_color(theme::text_secondary())
+                    .text_style(TextStyle::Footnote)
+                    .text_color(theme::muted())
                     .truncate()
                     .child(subtitle),
             )
@@ -83,9 +90,8 @@ pub fn content(result: &SearchResult, folder: Option<String>) -> Vec<AnyElement>
         div()
             .flex_none()
             .max_w(px(max_kind))
-            .text_size(px(12.0))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme::text_tertiary())
+            .text_style(TextStyle::Caption)
+            .text_color(theme::muted())
             .truncate()
             .child(kind)
             .into_any_element(),

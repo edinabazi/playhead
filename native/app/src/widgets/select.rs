@@ -1,5 +1,5 @@
-//! The smart playlist dialog's `<select>`s (`controlClass`): a bordered button showing the
-//! choice that opens a Playhead menu of the options, the chosen one checked, under the button.
+//! The smart playlist dialog's `<select>`s (`controlClass`): a hairline-ringed button showing
+//! the choice that opens a Playhead menu of the options, the chosen one checked, under it.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -9,10 +9,14 @@ use gpui_kit::{
     SharedString, Styled, Window,
 };
 
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::menu::{self, Align, MenuItem, MenuMotion, MenuSpec, Placement};
 use crate::window::no_drag;
+
+const CHEVRON: f32 = 12.0;
+/// The menu's least width; a wider select gets a menu as wide as itself.
+const MENU_WIDTH: f32 = 160.0;
 
 type Pick = Rc<dyn Fn(usize, &mut Window, &mut App) + 'static>;
 
@@ -43,22 +47,24 @@ pub fn select(
                 .id(id)
                 .flex()
                 .items_center()
-                .gap(px(6.0))
-                .h(px(32.0))
-                .px(px(8.0))
-                .rounded(px(12.0))
+                .gap(px(theme::SPACE_3))
+                .h(px(theme::CONTROL))
+                .pl(px(theme::SPACE_5))
+                .pr(px(theme::SPACE_4))
+                .rounded(px(theme::RADIUS_SM))
                 .border_1()
-                .border_color(theme::white(0.1))
-                .bg(theme::white(0.055))
-                .text_size(px(13.0))
+                .border_color(theme::hairline())
+                .hover(|select| select.border_color(theme::line_strong()))
+                .text_style(TextStyle::Footnote)
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(theme::foreground())
+                .line_height(px(theme::LINE_CONTROL))
+                .text_color(theme::ink())
                 .child(label)
-                .child(icon(Icon::ChevronDown, 12.0, theme::text_secondary()))
+                .child(icon(Icon::ChevronDown, CHEVRON, theme::muted()))
                 .on_click(move |_, window, cx| {
                     let (options, on_pick) = (options.clone(), on_pick.clone());
                     let bounds = trigger.get();
-                    let width = f32::from(bounds.size.width).max(160.0);
+                    let width = f32::from(bounds.size.width).max(MENU_WIDTH);
                     let build = move |_: &App| {
                         MenuSpec::new(width).items(options.iter().enumerate().map(
                             |(index, option)| {
@@ -72,7 +78,7 @@ pub fn select(
                     let placement = Placement::Below {
                         trigger: bounds,
                         align: Align::Left,
-                        gap: 4.0,
+                        gap: theme::SPACE_2,
                     };
                     menu::toggle(
                         owner.clone(),

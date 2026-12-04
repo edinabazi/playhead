@@ -14,11 +14,17 @@ use playhead_model::settings::LibraryMode;
 use super::result_row;
 use crate::features::dialogs::Accept;
 use crate::stores::LibraryStore;
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::modal::{self, CloseHandler, Frame};
 
 const WIDTH: f32 = 620.0;
+const HEADER_HEIGHT: f32 = 56.0;
+const SEARCH_ICON: f32 = 18.0;
+const CHIP_HEIGHT: f32 = 26.0;
+const CHIP_MAX_WIDTH: f32 = 220.0;
+const RESULTS_HEIGHT: f32 = 420.0;
+const EMPTY_HEIGHT: f32 = 128.0;
 
 /// What the person picked.
 #[derive(Clone, Debug)]
@@ -168,28 +174,27 @@ impl SearchDialog {
         cx.stop_propagation();
     }
 
+    /// The scope on the right of the field: a ringed chip that Tab cycles, filled while it
+    /// narrows the search, with the key that moves it.
     fn chip(&self, cx: &mut Context<Self>) -> AnyElement {
         let chip = div()
+            .h(px(CHIP_HEIGHT))
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(6.0))
-            .rounded_full()
+            .gap(px(theme::SPACE_3))
+            .rounded(px(theme::RADIUS_FULL))
             .border_1()
-            .px(px(8.0))
-            .py(px(4.0));
-        let mono = |text: &'static str| {
-            div()
-                .font_family(theme::mono_family())
-                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                .text_size(px(10.0))
-                .text_color(theme::text_secondary())
-                .child(text)
-        };
+            .px(px(theme::SPACE_4))
+            .text_style(TextStyle::Caption)
+            .font_weight(FontWeight::MEDIUM)
+            .line_height(px(theme::LINE_CONTROL));
+        let key = |text: &'static str| div().text_color(theme::faint()).child(text);
         if self.modes.len() < 2 {
             return chip
-                .border_color(theme::white(0.1))
-                .child(mono("Cmd K"))
+                .border_color(theme::hairline())
+                .text_color(theme::muted())
+                .child(key("⌘ K"))
                 .into_any_element();
         }
         let label = match (&self.mode, &self.scope_title) {
@@ -198,36 +203,38 @@ impl SearchDialog {
         };
         let scoped = self.mode != SearchMode::All;
         chip.id("search-mode")
-            .max_w(px(220.0))
-            .text_size(px(11.0))
-            .font_weight(FontWeight::MEDIUM)
+            .max_w(px(CHIP_MAX_WIDTH))
             .map(|chip| {
                 if scoped {
-                    chip.border_color(theme::primary_alpha(0.4))
-                        .bg(theme::primary_alpha(0.15))
-                        .text_color(theme::foreground())
+                    chip.border_color(theme::wash())
+                        .bg(theme::wash())
+                        .text_color(theme::ink())
                 } else {
-                    chip.border_color(theme::white(0.1))
-                        .text_color(theme::text_secondary())
-                        .hover(|style| style.text_color(theme::foreground()))
+                    chip.border_color(theme::hairline())
+                        .text_color(theme::muted())
+                        .hover(|style| {
+                            style
+                                .border_color(theme::line_strong())
+                                .text_color(theme::ink())
+                        })
                 }
             })
             .on_click(cx.listener(|this, _, window, cx| this.cycle_mode(1, window, cx)))
             .child(div().min_w_0().truncate().child(label))
-            .child(mono("Tab"))
+            .child(key("Tab"))
             .into_any_element()
     }
 
     fn results(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.results.is_empty() {
             return div()
-                .h(px(128.0))
+                .h(px(EMPTY_HEIGHT))
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(13.0))
-                .text_color(theme::text_secondary())
-                .child("No tracks found.")
+                .text_style(TextStyle::Footnote)
+                .text_color(theme::muted())
+                .child("No tracks found")
                 .into_any_element();
         }
         let library = self.library.read(cx).shell();
@@ -256,17 +263,13 @@ impl SearchDialog {
                     .id(("search-result", index))
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
-                    .rounded(px(18.0))
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .map(|row| {
-                        if index == self.active {
-                            row.bg(theme::surface_active())
-                        } else {
-                            row.hover(|style| style.bg(theme::surface_hover()))
-                        }
-                    })
+                    .gap(px(theme::ART_TEXT_GAP))
+                    .rounded(px(theme::RADIUS_MD))
+                    .px(px(theme::SPACE_4))
+                    .py(px(theme::SPACE_3))
+                    // The keyboard and the pointer move one highlight, so hover sets it rather
+                    // than drawing a second one.
+                    .when(index == self.active, |row| row.bg(theme::wash()))
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         if *hovered && this.active != index {
                             this.active = index;
@@ -280,10 +283,10 @@ impl SearchDialog {
             .collect();
         div()
             .id("search-results")
-            .max_h(px(420.0))
+            .max_h(px(RESULTS_HEIGHT))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .p(px(4.0))
+            .p(px(theme::SPACE_3))
             .children(rows)
             .into_any_element()
     }
@@ -298,12 +301,13 @@ impl Render for SearchDialog {
         let header = div()
             .flex()
             .items_center()
-            .gap(px(12.0))
-            .h(px(48.0))
-            .px(px(12.0))
+            .gap(px(theme::SPACE_5))
+            .h(px(HEADER_HEIGHT))
+            .pl(px(theme::SPACE_7))
+            .pr(px(theme::SPACE_5))
             .border_b_1()
-            .border_color(theme::white(0.1))
-            .child(icon(Icon::Search, 18.0, theme::text_secondary()))
+            .border_color(theme::hairline())
+            .child(icon(Icon::Search, SEARCH_ICON, theme::muted()))
             .child(
                 Input::new(&self.input)
                     .appearance(false)
@@ -311,9 +315,8 @@ impl Render for SearchDialog {
                     .min_w_0()
                     .h_full()
                     .px_0()
-                    .text_size(px(15.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::foreground()),
+                    .text_style(TextStyle::Callout)
+                    .text_color(theme::ink()),
             )
             .child(self.chip(cx));
         let panel = div()
@@ -325,9 +328,7 @@ impl Render for SearchDialog {
         let frame = Frame {
             width: WIDTH,
             top: Some(f32::from(window.viewport_size().height) * 0.12),
-            scrim: 0.45,
-            background: theme::search_background(),
-            padding: 8.0,
+            padding: 0.0,
         };
         modal::modal(frame, panel, close, cx.entity_id(), cx)
     }

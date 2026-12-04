@@ -12,12 +12,14 @@ use playhead_model::lyrics::LyricsSource;
 
 use super::panel::LyricsPanel;
 use crate::stores::LyricsStore;
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::ghost_button::ghost_icon_button;
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::menu::{self, Align, MenuItem, MenuMotion, MenuSpec, Placement};
 
 const MENU: &str = "lyrics-options";
+const HEIGHT: f32 = 44.0;
+const ICON: f32 = 15.0;
 
 /// `LyricsMenu`: 224 px, right edges lined up, 4 px (`mt-1`) under the button.
 fn options(store: &Entity<LyricsStore>, custom: bool) -> MenuSpec {
@@ -75,29 +77,30 @@ pub fn header(panel: &LyricsPanel, cx: &mut Context<LyricsPanel>) -> AnyElement 
     let trigger = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let probe = trigger.clone();
     div()
-        .mx(px(16.0))
-        .h(px(44.0))
+        .mx(px(theme::SPACE_6))
+        .h(px(HEIGHT))
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(theme::SPACE_3))
         .border_b_1()
-        .border_color(theme::white(0.08))
-        .child(icon(Icon::Captions, 15.0, theme::text_secondary()))
+        .border_color(theme::hairline())
+        .child(icon(Icon::Captions, ICON, theme::muted()))
         .child(
             div()
-                .text_size(px(12.0))
+                .text_style(TextStyle::Footnote)
                 .font_weight(FontWeight::MEDIUM)
+                .text_color(theme::ink())
                 .child("Lyrics"),
         )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .pl(px(4.0))
+                .pl(px(theme::SPACE_2))
                 .truncate()
-                .text_size(px(11.0))
-                .text_color(theme::text_secondary())
+                .text_style(TextStyle::Caption)
+                .text_color(theme::muted())
                 .child(status(panel, cx)),
         )
         .child(

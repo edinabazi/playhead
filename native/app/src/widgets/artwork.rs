@@ -6,6 +6,9 @@ use playhead_model::records::LibraryTrack;
 use super::icon::{icon, Icon};
 use crate::theme;
 
+/// A row's artwork corners, which a cover over it shares.
+pub const SMALL_RADIUS: f32 = 6.0;
+
 #[derive(IntoElement)]
 pub struct Artwork {
     file: Option<String>,
@@ -39,7 +42,7 @@ impl Artwork {
         Self {
             file: track.artwork_file(),
             size: theme::ART_ROW,
-            radius: 6.0,
+            radius: SMALL_RADIUS,
             icon_size: 18.0,
         }
     }

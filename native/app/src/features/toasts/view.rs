@@ -1,8 +1,8 @@
 //! The toast stack (`sonner.tsx` and `action-toasts.tsx`), bottom right, newest at the bottom.
 
 use gpui_kit::{
-    deferred, div, px, BoxShadow, Context, Entity, FontWeight, IntoElement, ParentElement, Render,
-    Styled, Window,
+    deferred, div, px, Context, Entity, FontWeight, IntoElement, ParentElement, Render, Styled,
+    Window,
 };
 use playhead_model::actions::Tone;
 
@@ -10,6 +10,7 @@ use crate::stores::toasts::{ToastItem, ToastKind, ToastStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::artwork::Artwork;
 use crate::widgets::icon::{icon, Icon};
+use crate::widgets::surface;
 
 const MESSAGE_WIDTH: f32 = 356.0;
 const THING_WIDTH: f32 = 320.0;
@@ -26,21 +27,9 @@ impl Toasts {
     }
 }
 
-/// Every toast: `glass`, a hairline edge and the overlay shadow, like the menus.
+/// Every toast: the menus' glass `popover`.
 fn card(width: f32) -> gpui_kit::Div {
-    div()
-        .w(px(width))
-        .rounded(px(theme::RADIUS_LG))
-        .border_1()
-        .border_color(theme::hairline())
-        .bg(theme::glass())
-        .shadow(vec![BoxShadow::new(
-            px(0.0),
-            px(theme::SHADOW_OVERLAY_Y),
-            theme::shadow_overlay(),
-        )
-        .blur_radius(px(theme::SHADOW_OVERLAY_BLUR))])
-        .text_color(theme::ink())
+    surface::popover(div().w(px(width)))
 }
 
 fn message(text: &str, tone: Tone) -> impl IntoElement {

@@ -5,8 +5,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, prelude::*, px, App, Bounds, Context, Entity, EventEmitter, FontWeight, IntoElement,
-    MouseButton, ParentElement, Pixels, Render, Styled, Window,
+    div, prelude::*, px, App, Bounds, Context, Entity, EventEmitter, IntoElement, MouseButton,
+    ParentElement, Pixels, Render, Styled, Window,
 };
 use playhead_model::audio::equalizer::{self, BAND_LABELS, PRESETS, STRENGTHS};
 use playhead_model::settings::{EqualizerSettings, EQ_BAND_COUNT};
@@ -16,11 +16,23 @@ use super::eq;
 mod parts;
 mod sections;
 use crate::stores::{LibraryStore, PlaybackStore};
-use crate::theme;
-use crate::widgets::Switch;
+use crate::theme::{self, TextStyle, TypeStyled};
+use crate::widgets::chip::Chip;
+use crate::widgets::segmented::Segmented;
+use crate::widgets::{surface, Switch};
 
 const RATES: [f64; 8] = [0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0];
+/// 1×, which the speed shows when the saved rate is none of `RATES`.
+const NORMAL_RATE: usize = 3;
 const PANEL_WIDTH: f32 = 470.0;
+/// The panel keeps this much of the window beside it, and no less than `MIN_WIDTH` itself.
+const WINDOW_MARGIN: f32 = 340.0;
+const MIN_WIDTH: f32 = 320.0;
+/// Below the panel, room for the player above it.
+const HEIGHT_MARGIN: f32 = 200.0;
+const STRENGTH_SEGMENT: f32 = 72.0;
+/// Room before the band sliders for the preamp's.
+const PREAMP_WIDTH: f32 = 28.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Slider {
@@ -163,7 +175,7 @@ impl SoundPanel {
             .iter()
             .enumerate()
             .map(|(index, (id, label))| {
-                parts::pill(("eq-preset", index), label, settings.preset == *id).on_click(
+                Chip::new(("eq-preset", index), *label, settings.preset == *id).on_click(
                     cx.listener(move |this, _, _, cx| {
                         this.edit(cx, |equalizer| {
                             equalizer::select_preset(equalizer, id);
@@ -174,55 +186,46 @@ impl SoundPanel {
             })
             .collect::<Vec<_>>();
         let strength = (settings.preset == "quiet").then(|| {
-            let options = STRENGTHS
+            let selected = STRENGTHS
                 .iter()
-                .enumerate()
-                .map(|(index, (id, label))| {
-                    parts::segment(
-                        ("eq-strength", index),
-                        label.to_string(),
-                        settings.strength == *id,
-                        24.0,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.edit(cx, |equalizer| {
-                            equalizer::select_strength(equalizer, id);
-                            equalizer.enabled = true;
-                        })
-                    }))
-                })
-                .collect::<Vec<_>>();
+                .position(|(id, _)| settings.strength == *id)
+                .unwrap_or(0);
+            let this = cx.entity();
             div()
-                .mt(px(10.0))
-                .rounded(px(14.0))
-                .border_1()
-                .border_color(theme::primary_alpha(0.15))
-                .bg(theme::primary_alpha(0.05))
-                .px(px(12.0))
-                .py(px(8.0))
+                .mt(px(theme::SPACE_5))
+                .rounded(px(theme::RADIUS_MD))
+                .bg(theme::hover_tint())
+                .px(px(theme::SPACE_5))
+                .py(px(theme::SPACE_4))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.0))
+                        .justify_between()
+                        .gap(px(theme::SPACE_5))
                         .child(
                             div()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme::text_secondary())
+                                .text_style(TextStyle::Footnote)
+                                .text_color(theme::muted())
                                 .child("Strength"),
                         )
                         .child(
-                            div()
-                                .flex()
-                                .rounded_full()
-                                .bg(theme::white(0.06))
-                                .p(px(2.0))
-                                .children(options),
+                            Segmented::new("eq-strength", STRENGTH_SEGMENT)
+                                .options(STRENGTHS.iter().map(|(_, label)| *label))
+                                .selected(selected)
+                                .on_change(move |index, _, cx| {
+                                    let id = STRENGTHS[index].0;
+                                    this.update(cx, |panel, cx| {
+                                        panel.edit(cx, |equalizer| {
+                                            equalizer::select_strength(equalizer, id);
+                                            equalizer.enabled = true;
+                                        })
+                                    })
+                                }),
                         ),
                 )
                 .child(parts::note(
-                    "Bass stays put, mids and highs step back. For low system volume.",
+                    "Keeps the bass, steps the rest back, for quiet listening",
                 ))
         });
         let enabled = settings.enabled;
@@ -238,13 +241,13 @@ impl SoundPanel {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(16.0))
+                    .gap(px(theme::SPACE_6))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(parts::heading("Equalizer", 14.0))
-                            .child(parts::note("Applies to everything Playhead plays.")),
+                            .child(parts::heading("Equalizer"))
+                            .child(parts::note("Everything Playhead plays")),
                     )
                     .child(
                         Switch::new("eq-enabled")
@@ -257,25 +260,31 @@ impl SoundPanel {
             )
             .child(
                 div()
-                    .mt(px(12.0))
+                    .mt(px(theme::SPACE_6))
                     .flex()
                     .flex_wrap()
-                    .gap(px(6.0))
+                    .gap(px(theme::SPACE_3))
                     .children(presets),
             )
             .children(strength)
-            .child(div().mt(px(12.0)).child(eq::curve(settings.clone())))
             .child(
                 div()
-                    .mt(px(8.0))
+                    .mt(px(theme::SPACE_6))
+                    .child(eq::curve(settings.clone())),
+            )
+            .child(
+                div()
+                    .mt(px(theme::SPACE_3))
                     .flex()
                     .items_start()
-                    .gap(px(2.0))
-                    .child(div().mr(px(8.0)).flex().w(px(28.0)).child(self.slider(
-                        Slider::Preamp,
-                        settings,
-                        cx,
-                    )))
+                    .gap(px(theme::SPACE_1))
+                    .child(
+                        div()
+                            .mr(px(theme::SPACE_3))
+                            .flex()
+                            .w(px(PREAMP_WIDTH))
+                            .child(self.slider(Slider::Preamp, settings, cx)),
+                    )
                     .children(sliders),
             )
     }
@@ -285,47 +294,46 @@ impl Render for SoundPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = self.draft.clone().unwrap_or_else(|| self.saved(cx));
         let width = PANEL_WIDTH
-            .min(f32::from(window.viewport_size().width) - 340.0)
-            .max(320.0);
-        let max_height = f32::from(window.viewport_size().height) - 200.0;
-        div()
-            .id("sound-panel")
-            .occlude()
-            .w(px(width))
-            .max_h(px(max_height))
-            .overflow_y_scroll()
-            .rounded(px(22.0))
-            .border_1()
-            .border_color(theme::white(0.1))
-            .bg(theme::sound_panel_background())
-            .p(px(16.0))
-            .shadow_xl()
-            .on_mouse_move(
-                cx.listener(|this, event: &gpui_kit::MouseMoveEvent, _, cx| {
-                    if let Some(slider) = this.dragging {
-                        if event.pressed_button == Some(MouseButton::Left) {
-                            this.drag_to(slider, event.position.y, cx);
-                        } else {
-                            this.end_drag(cx);
-                        }
+            .min(f32::from(window.viewport_size().width) - WINDOW_MARGIN)
+            .max(MIN_WIDTH);
+        let max_height = f32::from(window.viewport_size().height) - HEIGHT_MARGIN;
+        // Inside the ring and the padding.
+        let inner = width - 2.0 * (theme::SPACE_7 + 1.0);
+        surface::panel(
+            div()
+                .id("sound-panel")
+                .occlude()
+                .w(px(width))
+                .max_h(px(max_height))
+                .overflow_y_scroll(),
+        )
+        .p(px(theme::SPACE_7))
+        .on_mouse_move(
+            cx.listener(|this, event: &gpui_kit::MouseMoveEvent, _, cx| {
+                if let Some(slider) = this.dragging {
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        this.drag_to(slider, event.position.y, cx);
+                    } else {
+                        this.end_drag(cx);
                     }
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.end_drag(cx)),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.end_drag(cx)),
-            )
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                if this.dragging.is_none() {
-                    cx.emit(SoundEvent::Close);
                 }
-            }))
-            .child(self.equalizer_section(&settings, cx))
-            .child(self.boost_section(cx))
-            .child(self.speed_section(cx))
+            }),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| this.end_drag(cx)),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| this.end_drag(cx)),
+        )
+        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            if this.dragging.is_none() {
+                cx.emit(SoundEvent::Close);
+            }
+        }))
+        .child(self.equalizer_section(&settings, cx))
+        .child(self.boost_section(cx))
+        .child(self.speed_section(inner, cx))
     }
 }

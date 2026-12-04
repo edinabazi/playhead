@@ -13,6 +13,8 @@ use playhead_model::settings::EqualizerSettings;
 use crate::theme;
 
 pub const SLIDER_HEIGHT: f32 = 104.0;
+/// The frequency and gain labels, in mono.
+const LABEL_SIZE: f32 = 10.0;
 const THUMB_HEIGHT: f32 = 8.0;
 const CURVE_HEIGHT: f32 = 84.0;
 const MIN_FREQUENCY: f64 = 20.0;
@@ -41,12 +43,12 @@ fn paint_curve(bounds: Bounds<Pixels>, settings: &EqualizerSettings, window: &mu
     for frequency in [100.0, 1000.0, 10000.0] {
         window.paint_quad(fill(
             Bounds::new(at(x(frequency), 0.0), size(px(1.0), px(height))),
-            theme::white(0.07),
+            theme::hairline(),
         ));
     }
     window.paint_quad(fill(
         Bounds::new(at(0.0, y(0.0)), size(px(width), px(1.0))),
-        theme::white(0.2),
+        theme::line_strong(),
     ));
     let points: Vec<(f32, f32)> = (0..CURVE_POINTS)
         .map(|index| {
@@ -58,9 +60,9 @@ fn paint_curve(bounds: Bounds<Pixels>, settings: &EqualizerSettings, window: &mu
         })
         .collect();
     let color: Hsla = if settings.enabled {
-        theme::primary()
+        theme::ink()
     } else {
-        theme::text_tertiary()
+        theme::muted()
     };
     let mut area = PathBuilder::fill();
     area.move_to(at(0.0, y(0.0)));
@@ -95,11 +97,11 @@ pub fn curve(settings: EqualizerSettings) -> impl IntoElement {
                 ((frequency / MIN_FREQUENCY).log10() / DECADES) as f32,
             ))
             .ml(px(4.0))
-            .text_size(px(10.0))
-            .line_height(px(10.0))
+            .text_size(px(LABEL_SIZE))
+            .line_height(px(LABEL_SIZE))
             .font_family(theme::mono_family())
             .font_weight(gpui_kit::FontWeight::MEDIUM)
-            .text_color(theme::text_tertiary())
+            .text_color(theme::muted())
             .child(label)
     };
     div()
@@ -142,8 +144,8 @@ pub fn band_slider(
     let mono = |text: String, color: Hsla| {
         div()
             .h(px(14.0))
-            .text_size(px(10.0))
-            .line_height(px(10.0))
+            .text_size(px(LABEL_SIZE))
+            .line_height(px(LABEL_SIZE))
             .font_family(theme::mono_family())
             .font_weight(gpui_kit::FontWeight::MEDIUM)
             .text_color(color)
@@ -158,7 +160,7 @@ pub fn band_slider(
         .items_center()
         .gap(px(6.0))
         .when(disabled, |band| band.opacity(0.45))
-        .child(mono(format_gain(gain_db), theme::text_secondary()))
+        .child(mono(format_gain(gain_db), theme::muted()))
         .child(
             div()
                 .relative()
@@ -179,7 +181,7 @@ pub fn band_slider(
                         .left(px(10.0))
                         .w(px(2.0))
                         .rounded_full()
-                        .bg(theme::white(0.14)),
+                        .bg(theme::wash()),
                 )
                 .child(
                     div()
@@ -188,7 +190,7 @@ pub fn band_slider(
                         .right(px(3.0))
                         .top(px(center))
                         .h(px(1.0))
-                        .bg(theme::white(0.3)),
+                        .bg(theme::line_strong()),
                 )
                 .child(
                     div()
@@ -197,7 +199,7 @@ pub fn band_slider(
                         .w(px(2.0))
                         .top(px(thumb.min(center)))
                         .h(px((thumb - center).abs()))
-                        .bg(theme::primary()),
+                        .bg(theme::ink()),
                 )
                 .child(
                     div()
@@ -211,5 +213,5 @@ pub fn band_slider(
                         .shadow_md(),
                 ),
         )
-        .child(mono(label.to_string(), theme::text_tertiary()))
+        .child(mono(label.to_string(), theme::muted()))
 }

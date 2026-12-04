@@ -85,6 +85,10 @@ impl Button {
     }
 }
 
+/// Every button's side padding but Primary's. A Ghost button that should line up with text
+/// above it pulls back by this much.
+pub const PADDING: f32 = theme::SPACE_6 - theme::SPACE_2 / 2.0;
+
 impl RenderOnce for Button {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let height = match self.size {
@@ -95,7 +99,7 @@ impl RenderOnce for Button {
         let padding = if self.variant == ButtonVariant::Primary {
             theme::SPACE_7 - theme::SPACE_1
         } else {
-            theme::SPACE_6 - theme::SPACE_2 / 2.0
+            PADDING
         };
         // The design system's four: one filled Primary, a ringed Secondary (Tertiary is the
         // same), a plain muted Ghost and a Danger word, never a red fill.

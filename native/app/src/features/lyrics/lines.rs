@@ -8,13 +8,21 @@ use playhead_model::format;
 use playhead_model::lyrics::Lyrics;
 
 use super::panel::LyricsPanel;
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::button::ButtonSize;
 use crate::widgets::icon::Icon;
 use crate::widgets::{Button, ButtonVariant};
 
 /// `clamp(20px, 2.7vw, 30px)` at the default window width.
 const SYNCED_SIZE: f32 = 26.0;
+/// Lyrics without times, smaller and calmer than synced ones.
+const PLAIN_SIZE: f32 = 20.0;
+const PLAIN_MIN_HEIGHT: f32 = 28.0;
+/// Room below the last synced line so it can reach the middle.
+const TAIL: f32 = 280.0;
+/// The hint line under the lyrics, and the Follow button just above it.
+const FOOTER: f32 = 28.0;
+const FOLLOW_BOTTOM: f32 = 44.0;
 
 fn synced_line(
     panel: &LyricsPanel,
@@ -25,22 +33,18 @@ fn synced_line(
 ) -> AnyElement {
     let active = panel.active == Some(index);
     let group = format!("lyric-{index}");
-    let color = if active {
-        theme::foreground()
-    } else {
-        theme::text_secondary().opacity(0.6)
-    };
+    let color = if active { theme::ink() } else { theme::faint() };
     div()
         .id(("lyric", index))
         .group(group.clone())
         .w_full()
         .flex()
         .items_baseline()
-        .gap(px(12.0))
-        .py(px(12.0))
-        .rounded(px(8.0))
+        .gap(px(theme::SPACE_5))
+        .py(px(theme::SPACE_5))
+        .rounded(px(theme::RADIUS_SM))
         .text_color(color)
-        .hover(|style| style.text_color(theme::foreground()))
+        .hover(|style| style.text_color(theme::ink()))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.playback
                 .update(cx, |playback, cx| playback.seek_to(time, cx));
@@ -62,8 +66,8 @@ fn synced_line(
         .child(
             div()
                 .flex_none()
-                .text_size(px(10.0))
-                .text_color(theme::text_secondary())
+                .text_style(TextStyle::Caption)
+                .text_color(theme::muted())
                 .invisible()
                 .group_hover(group, |style| style.visible())
                 .child(format::duration(time)),
@@ -74,12 +78,12 @@ fn synced_line(
 fn plain_line(index: usize, text: String) -> AnyElement {
     div()
         .id(("lyric", index))
-        .min_h(px(28.0))
-        .py(px(4.0))
-        .text_size(px(20.0))
+        .min_h(px(PLAIN_MIN_HEIGHT))
+        .py(px(theme::SPACE_2))
+        .text_size(px(PLAIN_SIZE))
         .line_height(relative(1.7))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(theme::foreground().opacity(0.8))
+        .text_color(theme::ink())
         .child(if text.is_empty() {
             "\u{a0}".into()
         } else {
@@ -119,12 +123,16 @@ pub fn lines(panel: &LyricsPanel, lyrics: Lyrics, cx: &mut Context<LyricsPanel>)
                         cx.notify();
                     }
                 }))
-                .px(px(24.0))
-                .pt(px(if synced { 40.0 } else { 32.0 }))
-                .pb(px(32.0))
+                .px(px(theme::SPACE_8))
+                .pt(px(if synced {
+                    theme::SPACE_9 + theme::SPACE_3
+                } else {
+                    theme::SPACE_9
+                }))
+                .pb(px(theme::SPACE_9))
                 .children(rows)
                 // Room for the last lines to reach the middle (`pb-[40vh]`).
-                .when(synced, |list| list.child(div().h(px(280.0)))),
+                .when(synced, |list| list.child(div().h(px(TAIL)))),
         )
         .when(synced && !following, |column| {
             column.child(
@@ -132,7 +140,7 @@ pub fn lines(panel: &LyricsPanel, lyrics: Lyrics, cx: &mut Context<LyricsPanel>)
                     .absolute()
                     .left_0()
                     .right_0()
-                    .bottom(px(44.0))
+                    .bottom(px(FOLLOW_BOTTOM))
                     .flex()
                     .justify_center()
                     .child(
@@ -146,14 +154,14 @@ pub fn lines(panel: &LyricsPanel, lyrics: Lyrics, cx: &mut Context<LyricsPanel>)
         })
         .child(
             div()
-                .mx(px(16.0))
-                .h(px(28.0))
+                .mx(px(theme::SPACE_6))
+                .h(px(FOOTER))
                 .flex()
                 .flex_none()
                 .items_center()
                 .justify_between()
-                .text_size(px(10.0))
-                .text_color(theme::text_secondary().opacity(0.6))
+                .text_style(TextStyle::Caption)
+                .text_color(theme::muted())
                 .child(if synced {
                     "Click a line to seek"
                 } else {
