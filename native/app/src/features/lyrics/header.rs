@@ -18,7 +18,6 @@ use crate::widgets::icon::{icon, Icon};
 use crate::widgets::menu::{self, Align, MenuItem, MenuMotion, MenuSpec, Placement};
 
 const MENU: &str = "lyrics-options";
-const HEIGHT: f32 = 44.0;
 const ICON: f32 = 15.0;
 
 /// `LyricsMenu`: 224 px, right edges lined up, 4 px (`mt-1`) under the button.
@@ -77,7 +76,8 @@ pub fn header(panel: &LyricsPanel, cx: &mut Context<LyricsPanel>) -> AnyElement 
     let trigger = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let probe = trigger.clone();
     div()
-        .h(px(HEIGHT))
+        // The track list header's height, so switching to lyrics keeps the line in place.
+        .h(px(theme::ROW_HEAD))
         .flex()
         .flex_none()
         .items_center()

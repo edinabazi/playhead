@@ -21,6 +21,9 @@ use crate::widgets::{motion, Button, ButtonVariant};
 
 const EMPTY_ICON: f32 = 32.0;
 const EMPTY_TEXT_WIDTH: f32 = 320.0;
+/// The outline a dropped .lrc file lights. It sits outside the column, so the header and lines
+/// keep the track list's edges.
+const DROP_BORDER: f32 = 2.0;
 
 pub struct LyricsPanel {
     pub(super) lyrics: Entity<LyricsStore>,
@@ -240,7 +243,8 @@ impl Render for LyricsPanel {
             .flex_1()
             .min_h_0()
             .rounded(px(theme::RADIUS_MD))
-            .border_2()
+            .m(px(-DROP_BORDER))
+            .border(px(DROP_BORDER))
             .border_color(theme::alpha(theme::line_strong(), 0.0))
             .drag_over::<ExternalPaths>(|style, _, _, _| style.border_color(theme::line_strong()))
             .on_drop(move |paths: &ExternalPaths, _, cx| {
