@@ -8,3 +8,5 @@ pub use library::{LibraryEvent, LibraryStore};
 pub use tracks::TrackListStore;
 pub mod playback;
 pub use playback::{PlaybackEvent, PlaybackStore};
+pub mod toasts;
+pub use toasts::ToastStore;

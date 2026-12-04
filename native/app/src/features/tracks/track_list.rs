@@ -49,6 +49,11 @@ pub enum TrackListEvent {
     PlayNext(Vec<String>),
     PlayLater(Vec<String>),
     Metadata(String),
+    /// Remove several tracks from a playlist, after confirming.
+    RemoveFromPlaylist {
+        ids: Vec<String>,
+        playlist_id: String,
+    },
 }
 
 pub struct TrackList {
@@ -165,6 +170,13 @@ impl TrackList {
                 cx,
                 Box::new(move |shell| create_collection(shell, CollectionKind::Tag, "", &ids)),
             ),
+            // Several tracks ask first, as in Electron; the root shows the confirmation.
+            RowAction::RemoveFromPlaylist(ids, id) if ids.len() > 1 => {
+                cx.emit(TrackListEvent::RemoveFromPlaylist {
+                    ids,
+                    playlist_id: id,
+                })
+            }
             RowAction::RemoveFromPlaylist(ids, id) => edit(
                 cx,
                 Box::new(move |shell| {

@@ -1,5 +1,11 @@
 //! The root view: the sidebar and the main column side by side, and nothing else.
 
+mod dialogs;
+mod editors;
+mod events;
+mod library_ops;
+mod search;
+mod settings;
 mod shortcuts;
 
 pub use shortcuts::bind as bind_keys;
@@ -13,9 +19,11 @@ use playhead_model::paths::DataPaths;
 
 use crate::features::library::{detail_header, LibraryBrowser};
 use crate::features::player::Player;
-use crate::features::sidebar::{Sidebar, SidebarEvent};
-use crate::features::tracks::{TrackList, TrackListEvent};
-use crate::stores::{LibraryEvent, LibraryStore, PlaybackEvent, PlaybackStore, TrackListStore};
+use crate::features::queue::QueuePanel;
+use crate::features::sidebar::Sidebar;
+use crate::features::toasts::Toasts;
+use crate::features::tracks::TrackList;
+use crate::stores::{LibraryStore, PlaybackStore, ToastStore, TrackListStore};
 use crate::{theme, window as frame};
 
 /// The open library and the views over it. `None` when the database could not be opened.
@@ -26,12 +34,18 @@ struct Views {
     browser: Entity<LibraryBrowser>,
     playback: Entity<PlaybackStore>,
     player: Entity<Player>,
+    toasts: Entity<ToastStore>,
+    toast_view: Entity<Toasts>,
 }
 
 pub struct PlayheadApp {
     paths: DataPaths,
     focus: FocusHandle,
     views: Result<Views, SharedString>,
+    /// Open dialogs, drawn over everything; the last one is on top.
+    dialogs: Vec<dialogs::OpenDialog>,
+    /// The Appearance pane's transparency while its slider moves.
+    transparency_preview: Option<f64>,
     save_frame: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -48,10 +62,11 @@ impl PlayheadApp {
             Ok(store) => {
                 let library = cx.new(|_| store);
                 let track_store = cx.new(|cx| TrackListStore::new(library.clone(), cx));
-                let sidebar = cx.new(|cx| Sidebar::new(library.clone(), cx));
                 let tracks = cx.new(|cx| TrackList::new(track_store, cx));
                 let browser = cx.new(|cx| LibraryBrowser::new(library.clone(), cx));
                 let playback = cx.new(|cx| PlaybackStore::new(library.clone(), cx));
+                let queue = cx.new(|cx| QueuePanel::new(library.clone(), playback.clone(), cx));
+                let sidebar = cx.new(|cx| Sidebar::new(library.clone(), queue, cx));
                 let player = cx.new(|cx| Player::new(library.clone(), playback.clone(), cx));
                 subscriptions.push(cx.subscribe(&playback, Self::on_playback));
                 subscriptions.push(cx.observe(&playback, |this, playback, cx| {
@@ -62,13 +77,11 @@ impl PlayheadApp {
                         .tracks
                         .update(cx, |tracks, cx| tracks.set_playback(active, playing, cx));
                 }));
-                subscriptions.push(cx.subscribe(&library, |_, _, event, _| {
-                    if let LibraryEvent::Toast(toast) = event {
-                        log::info!("toast: {toast:?}");
-                    }
-                }));
-                subscriptions.push(cx.subscribe(&sidebar, Self::on_sidebar));
-                subscriptions.push(cx.subscribe(&tracks, Self::on_tracks));
+                let toasts = cx.new(|_| ToastStore::default());
+                let toast_view = cx.new(|cx| Toasts::new(toasts.clone(), cx));
+                subscriptions.push(cx.subscribe(&library, Self::on_library));
+                subscriptions.push(cx.subscribe_in(&sidebar, window, Self::on_sidebar));
+                subscriptions.push(cx.subscribe_in(&tracks, window, Self::on_tracks));
                 subscriptions.push(cx.observe(&library, |_, _, cx| cx.notify()));
                 Ok(Views {
                     library,
@@ -77,6 +90,8 @@ impl PlayheadApp {
                     browser,
                     playback,
                     player,
+                    toasts,
+                    toast_view,
                 })
             }
             Err(error) => Err(format!("Could not open the library: {error}").into()),
@@ -87,12 +102,17 @@ impl PlayheadApp {
             paths,
             focus,
             views,
+            dialogs: Vec::new(),
+            transparency_preview: None,
             save_frame: None,
             _subscriptions: subscriptions,
         }
     }
 
     fn app_transparency(&self, cx: &Context<Self>) -> f64 {
+        if let Some(preview) = self.transparency_preview {
+            return preview;
+        }
         match &self.views {
             Ok(views) => {
                 views
@@ -107,57 +127,18 @@ impl PlayheadApp {
         }
     }
 
-    fn on_sidebar(&mut self, _: Entity<Sidebar>, event: &SidebarEvent, cx: &mut Context<Self>) {
-        let Ok(views) = &self.views else { return };
-        use playhead_model::actions::{create_collection, CollectionKind};
-        match event {
-            SidebarEvent::CreatePlaylist => views.library.update(cx, |library, cx| {
-                library.update(cx, |shell| {
-                    create_collection(shell, CollectionKind::Playlist, "", &[])
-                })
-            }),
-            SidebarEvent::CreateTag => views.library.update(cx, |library, cx| {
-                library.update(cx, |shell| {
-                    create_collection(shell, CollectionKind::Tag, "", &[])
-                })
-            }),
-            SidebarEvent::ToggleQueue => views
-                .sidebar
-                .update(cx, |sidebar, cx| sidebar.toggle_queue(cx)),
-            // Dialogs, folder picking, import/export and the queue land in M4 and M5.
-            other => log::info!("sidebar action not wired yet: {other:?}"),
+    /// Toasts and the open dialog, drawn over everything.
+    fn overlays(&self) -> Vec<AnyElement> {
+        let mut overlays = Vec::new();
+        if let Ok(views) = &self.views {
+            overlays.push(views.toast_view.clone().into_any_element());
         }
-    }
-
-    fn on_playback(
-        &mut self,
-        _: Entity<PlaybackStore>,
-        event: &PlaybackEvent,
-        cx: &mut Context<Self>,
-    ) {
-        let Ok(views) = &self.views else { return };
-        match event {
-            PlaybackEvent::TrackChanged(id) => views
-                .tracks
-                .update(cx, |tracks, cx| tracks.reveal(id, false, cx)),
-            PlaybackEvent::SleepStopped => log::info!("toast: Sleep timer stopped playback."),
-        }
-    }
-
-    fn on_tracks(&mut self, _: Entity<TrackList>, event: &TrackListEvent, cx: &mut Context<Self>) {
-        let Ok(views) = &self.views else { return };
-        match event {
-            TrackListEvent::Play { id, list } => {
-                let list = list.clone();
-                views
-                    .playback
-                    .update(cx, |playback, cx| playback.play_from_list(id, list, cx))
-            }
-            TrackListEvent::PlayNext(ids) | TrackListEvent::PlayLater(ids) => {
-                log::info!("queue {} tracks", ids.len())
-            }
-            TrackListEvent::Metadata(id) => log::info!("metadata {id}"),
-        }
+        overlays.extend(
+            self.dialogs
+                .iter()
+                .map(|dialog| dialog.view.clone().into_any_element()),
+        );
+        overlays
     }
 
     fn sidebar_content(&self) -> AnyElement {
@@ -261,5 +242,6 @@ impl Render for PlayheadApp {
                             .h(px(theme::TOP_DRAG_HEIGHT)),
                     ),
             )
+            .children(self.overlays())
     }
 }

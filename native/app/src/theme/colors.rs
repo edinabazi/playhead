@@ -138,6 +138,23 @@ pub fn limiter_active() -> (Hsla, Hsla, Hsla) {
     )
 }
 
+/// Destructive buttons: Tailwind v4 `red-500`, `red-400` on hover.
+pub fn danger() -> Hsla {
+    rgb(0xfb2c36).into()
+}
+pub fn danger_hover() -> Hsla {
+    rgb(0xff6467).into()
+}
+/// The search panel: `bg-[rgba(8,8,8,0.97)]`.
+pub fn search_background() -> Hsla {
+    rgba(0x0808_08fd).into()
+}
+/// Dialog panels: `bg-[rgba(10,10,10,0.96)]` with `backdrop-blur-3xl`. GPUI has no backdrop
+/// blur, so the panel is nearly opaque to hide the app under it the way the blur does.
+pub fn dialog_background() -> Hsla {
+    rgba(0x0a0a_0afc).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

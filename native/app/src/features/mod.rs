@@ -1,4 +1,10 @@
+pub mod dialogs;
 pub mod library;
+pub mod metadata;
 pub mod player;
+pub mod queue;
+pub mod search;
+pub mod settings;
 pub mod sidebar;
+pub mod toasts;
 pub mod tracks;

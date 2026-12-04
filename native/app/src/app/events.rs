@@ -1,0 +1,137 @@
+//! What the root view does with the events its stores and views send.
+
+use gpui_kit::{Context, Entity, Window};
+use playhead_model::actions::{CollectionKind, Toast, Tone};
+
+use super::PlayheadApp;
+use crate::features::sidebar::{Sidebar, SidebarEvent};
+use crate::features::tracks::{TrackList, TrackListEvent};
+use crate::stores::playback::QueuePosition;
+use crate::stores::toasts::ToastKind;
+use crate::stores::{LibraryEvent, LibraryStore, PlaybackEvent, PlaybackStore};
+
+impl PlayheadApp {
+    pub(super) fn on_library(
+        &mut self,
+        library: Entity<LibraryStore>,
+        event: &LibraryEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        let LibraryEvent::Toast(toast) = event else {
+            return;
+        };
+        let kind = match toast {
+            Toast::Message { text, tone } => ToastKind::Message {
+                text: text.clone(),
+                tone: *tone,
+            },
+            Toast::Track {
+                action,
+                track_id,
+                detail,
+            } => match library.read(cx).store().track(track_id) {
+                Ok(Some(track)) => ToastKind::Track {
+                    action: action.clone(),
+                    track: Box::new(track),
+                    detail: detail.clone(),
+                },
+                _ => ToastKind::Message {
+                    text: action.clone(),
+                    tone: Tone::Success,
+                },
+            },
+        };
+        views.toasts.update(cx, |toasts, cx| toasts.push(kind, cx));
+    }
+
+    pub(super) fn on_sidebar(
+        &mut self,
+        _: &Entity<Sidebar>,
+        event: &SidebarEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        match event {
+            SidebarEvent::CreatePlaylist => {
+                self.create_collection_dialog(CollectionKind::Playlist, Vec::new(), window, cx)
+            }
+            SidebarEvent::CreateTag => {
+                self.create_collection_dialog(CollectionKind::Tag, Vec::new(), window, cx)
+            }
+            SidebarEvent::RenamePlaylist(id) => {
+                self.rename_collection_dialog(CollectionKind::Playlist, id, window, cx)
+            }
+            SidebarEvent::RenameTag(id) => {
+                self.rename_collection_dialog(CollectionKind::Tag, id, window, cx)
+            }
+            SidebarEvent::DeletePlaylist(id) => {
+                self.delete_collection_dialog(CollectionKind::Playlist, id, window, cx)
+            }
+            SidebarEvent::DeleteTag(id) => {
+                self.delete_collection_dialog(CollectionKind::Tag, id, window, cx)
+            }
+            SidebarEvent::DeleteSmartPlaylist(id) => {
+                self.delete_smart_playlist_dialog(id, window, cx)
+            }
+            SidebarEvent::RemoveFolder(id) => self.remove_folder_dialog(id, window, cx),
+            SidebarEvent::CreateSmartPlaylist => self.smart_playlist_dialog(None, window, cx),
+            SidebarEvent::EditSmartPlaylist(id) => {
+                self.smart_playlist_dialog(Some(id.clone()), window, cx)
+            }
+            SidebarEvent::OpenSearch => self.open_search(window, cx),
+            SidebarEvent::OpenSettings => self.open_settings(window, cx),
+            SidebarEvent::ToggleQueue => views
+                .playback
+                .update(cx, |playback, cx| playback.toggle_queue_panel(cx)),
+            // Folder picking, import and export land in M5.
+            other => log::info!("sidebar action not wired yet: {other:?}"),
+        }
+    }
+
+    pub(super) fn on_playback(
+        &mut self,
+        _: Entity<PlaybackStore>,
+        event: &PlaybackEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        match event {
+            PlaybackEvent::TrackChanged(id) => views
+                .tracks
+                .update(cx, |tracks, cx| tracks.reveal(id, false, cx)),
+            PlaybackEvent::SleepStopped => views.toasts.update(cx, |toasts, cx| {
+                toasts.message("Sleep timer stopped playback.", Tone::Info, cx)
+            }),
+        }
+    }
+
+    pub(super) fn on_tracks(
+        &mut self,
+        _: &Entity<TrackList>,
+        event: &TrackListEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        match event {
+            TrackListEvent::Play { id, list } => {
+                let list = list.clone();
+                views
+                    .playback
+                    .update(cx, |playback, cx| playback.play_from_list(id, list, cx))
+            }
+            TrackListEvent::PlayNext(ids) => views.playback.update(cx, |playback, cx| {
+                playback.add_to_queue(ids, QueuePosition::Next, cx)
+            }),
+            TrackListEvent::PlayLater(ids) => views.playback.update(cx, |playback, cx| {
+                playback.add_to_queue(ids, QueuePosition::Later, cx)
+            }),
+            TrackListEvent::Metadata(id) => self.metadata_dialog(id, window, cx),
+            TrackListEvent::RemoveFromPlaylist { ids, playlist_id } => {
+                self.remove_tracks_dialog(ids.clone(), playlist_id.clone(), window, cx)
+            }
+        }
+    }
+}

@@ -59,7 +59,7 @@ impl TrackRow {
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme::text_secondary());
         if self.active && self.playing {
-            cell.child(NowPlayingBars)
+            cell.child(NowPlayingBars::default())
         } else {
             cell.child((self.index + 1).to_string())
         }

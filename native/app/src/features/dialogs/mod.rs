@@ -1,0 +1,17 @@
+//! Modal dialogs. Each one is a view that emits `DismissEvent` when it is done; the root view
+//! holds at most one and draws it over everything.
+
+mod confirm;
+mod name;
+mod smart_playlist;
+
+pub use confirm::ConfirmDialog;
+pub use name::NameDialog;
+pub use smart_playlist::SmartPlaylistDialog;
+
+use std::rc::Rc;
+
+use gpui_kit::{App, Window};
+
+/// What a dialog does when it is accepted, before it closes.
+pub type Accept<T> = Rc<dyn Fn(T, &mut Window, &mut App) + 'static>;

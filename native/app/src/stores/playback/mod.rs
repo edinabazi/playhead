@@ -21,6 +21,9 @@ use super::library::LibraryStore;
 
 mod controls;
 mod events;
+mod queue_edits;
+
+pub use queue_edits::QueuePosition;
 
 const POLL: Duration = Duration::from_millis(33);
 const POSITION_SAVE: Duration = Duration::from_secs(5);
@@ -275,6 +278,20 @@ impl PlaybackStore {
     }
 
     /// Loads the current track again after a failure and plays it.
+    /// Lets go of the playing track when it was removed from the library.
+    pub fn forget(&mut self, removed: &[String], cx: &mut Context<Self>) {
+        let Some(track) = &self.track else { return };
+        if !removed.contains(&track.id) {
+            return;
+        }
+        self.player.unload();
+        self.track = None;
+        self.waveform = None;
+        self.error = None;
+        self.section = None;
+        cx.notify();
+    }
+
     pub fn retry(&mut self, cx: &mut Context<Self>) {
         if let Some(track) = self.track.clone() {
             self.load(track, true, cx);

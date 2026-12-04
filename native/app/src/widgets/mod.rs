@@ -7,7 +7,11 @@ pub use icon::Icon;
 pub use icon_button::IconButton;
 
 pub mod artwork;
+pub mod button;
+pub mod modal;
 pub mod now_playing;
+pub mod select;
 pub mod switch;
 
+pub use button::{Button, ButtonVariant};
 pub use switch::Switch;

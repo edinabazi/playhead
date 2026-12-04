@@ -12,6 +12,7 @@ use playhead_model::settings::SidebarGroupId;
 
 use super::groups::{self, GroupContext};
 use super::SidebarHeader;
+use crate::features::queue::QueuePanel;
 use crate::stores::LibraryStore;
 use crate::theme;
 
@@ -38,27 +39,25 @@ pub enum SidebarEvent {
 pub struct Sidebar {
     library: Entity<LibraryStore>,
     collapsed: HashSet<SidebarGroupId>,
-    queue_open: bool,
+    queue: Entity<QueuePanel>,
     _observe: Subscription,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
 
 impl Sidebar {
-    pub fn new(library: Entity<LibraryStore>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        library: Entity<LibraryStore>,
+        queue: Entity<QueuePanel>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let observe = cx.observe(&library, |_, _, cx| cx.notify());
         Self {
             library,
             collapsed: HashSet::new(),
-            queue_open: false,
+            queue,
             _observe: observe,
         }
-    }
-
-    /// The queue panel itself lands in M4; the button already shows its state.
-    pub fn toggle_queue(&mut self, cx: &mut Context<Self>) {
-        self.queue_open = !self.queue_open;
-        cx.notify();
     }
 
     pub fn toggle_group(&mut self, group: SidebarGroupId, cx: &mut Context<Self>) {
@@ -88,6 +87,21 @@ impl Render for Sidebar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = cx.entity();
         let library = self.library.clone();
+        let queue_open = library.read(cx).shell().settings.session.queue.panel_open;
+        let header_target = sidebar.clone();
+        let header = SidebarHeader::new(queue_open, move |event, _: &mut Window, cx: &mut App| {
+            header_target.update(cx, |_, cx| cx.emit(event));
+        });
+        // The queue takes the groups' place under the same header (`QueueSidebar.tsx`).
+        if queue_open {
+            return div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(header)
+                .child(self.queue.clone())
+                .into_any_element();
+        }
         let order = group_order(
             &library
                 .read(cx)
@@ -106,17 +120,11 @@ impl Render for Sidebar {
             .filter(|id| *id != SidebarGroupId::Soundcloud)
             .map(|id| groups::render(id, self.is_collapsed(id), &context, cx))
             .collect::<Vec<_>>();
-        let header_target = sidebar.clone();
         div()
             .flex()
             .flex_col()
             .size_full()
-            .child(SidebarHeader::new(
-                self.queue_open,
-                move |event, _: &mut Window, cx: &mut App| {
-                    header_target.update(cx, |_, cx| cx.emit(event));
-                },
-            ))
+            .child(header)
             .child(
                 div()
                     .id("sidebar-scroll")
@@ -135,6 +143,7 @@ impl Render for Sidebar {
                             .children(groups),
                     ),
             )
+            .into_any_element()
     }
 }
 

@@ -1,0 +1,102 @@
+//! Opening the ⌘K search and acting on what was picked (`playSearchResult` in `App.tsx`).
+
+use std::rc::Rc;
+
+use gpui_kit::{App, AppContext, Context, Entity, Window};
+use playhead_core::library::TrackQuery;
+use playhead_model::records::{SelectedSource, SourceType};
+use playhead_model::search;
+use playhead_model::source;
+
+use super::PlayheadApp;
+use crate::features::search::{SearchDialog, SearchPick};
+use crate::features::tracks::TrackList;
+use crate::stores::{LibraryStore, PlaybackStore};
+
+/// The open source's title when it has tracks to search.
+fn scope_title(library: &LibraryStore) -> Option<String> {
+    let shell = library.shell();
+    let selected = shell.selected_source.as_ref()?;
+    if !search::can_scope(selected.kind) {
+        return None;
+    }
+    let query = source::track_query(selected, None, shell.settings.library.show_subfolders)?;
+    let page = library
+        .store()
+        .query_tracks(&TrackQuery {
+            limit: Some(1),
+            ..query
+        })
+        .ok()?;
+    (page.total > 0).then(|| source::title(shell, selected))
+}
+
+fn source_ids(library: &LibraryStore) -> Vec<String> {
+    let shell = library.shell();
+    shell
+        .selected_source
+        .as_ref()
+        .and_then(|selected| {
+            source::track_query(
+                selected,
+                shell.settings.session.track_list.sort.as_ref(),
+                shell.settings.library.show_subfolders,
+            )
+        })
+        .and_then(|query| library.store().query_track_ids(&query).ok())
+        .unwrap_or_default()
+}
+
+fn pick(
+    pick: SearchPick,
+    library: &Entity<LibraryStore>,
+    playback: &Entity<PlaybackStore>,
+    tracks: &Entity<TrackList>,
+    cx: &mut App,
+) {
+    let track = match pick {
+        SearchPick::Artist(id) => {
+            let source = SelectedSource::new(SourceType::LibraryArtist, Some(id));
+            library.update(cx, |library, cx| library.select(source, cx));
+            return;
+        }
+        SearchPick::Album(id) => {
+            let source = SelectedSource::new(SourceType::LibraryAlbum, Some(id));
+            library.update(cx, |library, cx| library.select(source, cx));
+            return;
+        }
+        SearchPick::Track { track, scoped } => {
+            if !scoped {
+                let mode = library.read(cx).shell().settings.library.mode;
+                let source = search::source_for_track(mode, &track);
+                library.update(cx, |library, cx| library.select(source, cx));
+            }
+            track
+        }
+    };
+    let ids = source_ids(library.read(cx));
+    playback.update(cx, |playback, cx| {
+        playback.play_from_list(&track.id, ids, cx)
+    });
+    // The list reloads for the new source after this update; scroll to the track once it has.
+    let tracks = tracks.clone();
+    cx.defer(move |cx| tracks.update(cx, |tracks, cx| tracks.reveal(&track.id, true, cx)));
+}
+
+impl PlayheadApp {
+    pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(views) = &self.views else { return };
+        let title = scope_title(views.library.read(cx));
+        let (library, playback, tracks) = (
+            views.library.clone(),
+            views.playback.clone(),
+            views.tracks.clone(),
+        );
+        let on_pick = Rc::new(move |choice: SearchPick, _: &mut Window, cx: &mut App| {
+            pick(choice, &library, &playback, &tracks, cx)
+        });
+        let library = views.library.clone();
+        let dialog = cx.new(|cx| SearchDialog::new(library, title, on_pick, window, cx));
+        self.show_dialog(dialog, window, cx);
+    }
+}

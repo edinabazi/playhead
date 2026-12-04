@@ -3,6 +3,8 @@
 mod app;
 mod assets;
 mod features;
+mod logging;
+mod platform;
 mod stores;
 mod theme;
 mod widgets;
@@ -12,6 +14,7 @@ use gpui_kit::{App, AppContext};
 use playhead_model::paths::DataPaths;
 
 fn main() {
+    logging::init();
     let paths = DataPaths::resolve();
     gpui_kit::application()
         .with_assets(assets::Assets)

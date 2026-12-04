@@ -212,3 +212,29 @@ fn rescans_match_electron_tracks_when_available() {
     }
     assert!(compared > 0);
 }
+
+#[test]
+fn search_finds_tracks_and_ranks_title_matches_first() {
+    use playhead_model::search::{self, SearchMode, SearchResult};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.sqlite");
+    seed(&path);
+    let store = Store::open(&path).unwrap();
+    let shell = store.load_shell().unwrap();
+    let titles = |results: Vec<SearchResult>| -> Vec<String> {
+        results
+            .into_iter()
+            .filter_map(|result| match result {
+                SearchResult::Track(track) => Some(track.title),
+                _ => None,
+            })
+            .collect()
+    };
+    let all = search::run(&store, &shell, SearchMode::All, "").unwrap();
+    assert_eq!(titles(all), vec!["Track A", "Track B"]);
+    let found = search::run(&store, &shell, SearchMode::All, "track b").unwrap();
+    assert_eq!(titles(found).first().map(String::as_str), Some("Track B"));
+    assert!(search::run(&store, &shell, SearchMode::All, "zzz")
+        .unwrap()
+        .is_empty());
+}

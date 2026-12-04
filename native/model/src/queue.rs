@@ -238,6 +238,29 @@ pub fn set_shuffle(queue: &mut PlaybackQueue, shuffle: bool, keys: &ShuffleKeys)
     };
 }
 
+/// The queue panel's two sections (`QueuePanel.tsx`): the playing item, or the first one when
+/// nothing in the queue is playing, and everything after it. Items whose tracks are gone are
+/// left out by the caller before this.
+pub fn now_and_next<'a>(
+    items: &'a [QueueItem],
+    active_item_id: Option<&str>,
+) -> Option<(&'a QueueItem, &'a [QueueItem])> {
+    let index = active_item_id
+        .and_then(|active| items.iter().position(|item| item.id == active))
+        .unwrap_or(0);
+    let current = items.get(index)?;
+    Some((current, &items[index + 1..]))
+}
+
+/// Which side of a row a drag over it drops on: the top half drops before it.
+pub fn drop_edge(row_top: f32, row_height: f32, pointer_y: f32) -> DropEdge {
+    if pointer_y < row_top + row_height / 2.0 {
+        DropEdge::Before
+    } else {
+        DropEdge::After
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,5 +346,23 @@ mod tests {
             false,
         );
         assert_eq!(queue.items[3].id, first);
+    }
+
+    #[test]
+    fn now_and_next_splits_on_the_active_item() {
+        let items: Vec<QueueItem> = ["a", "b", "c"].iter().map(|id| new_item(id)).collect();
+        let (current, next) = now_and_next(&items, Some(&items[1].id)).unwrap();
+        assert_eq!(current.track_id, "b");
+        assert_eq!(next.len(), 1);
+        let (current, next) = now_and_next(&items, None).unwrap();
+        assert_eq!(current.track_id, "a");
+        assert_eq!(next.len(), 2);
+        assert!(now_and_next(&[], None).is_none());
+    }
+
+    #[test]
+    fn drop_edge_halves_the_row() {
+        assert_eq!(drop_edge(100.0, 56.0, 120.0), DropEdge::Before);
+        assert_eq!(drop_edge(100.0, 56.0, 140.0), DropEdge::After);
     }
 }

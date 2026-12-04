@@ -3,6 +3,9 @@
 mod browser;
 mod collection_art;
 mod detail_header;
+mod duplicates;
 
 pub use browser::LibraryBrowser;
+pub use collection_art::collection_art;
 pub use detail_header::detail_header;
+pub use duplicates::DuplicatesDialog;

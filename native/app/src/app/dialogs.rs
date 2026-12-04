@@ -1,0 +1,300 @@
+//! Opening dialogs from the root view: the single dialog slot and the sidebar's create, rename,
+//! delete and remove dialogs with Electron's wording.
+
+use std::rc::Rc;
+
+use gpui_kit::{
+    AnyView, App, AppContext, Context, DismissEvent, Entity, EntityId, EventEmitter, FocusHandle,
+    Focusable, Render, Subscription, Window,
+};
+use playhead_model::actions::{
+    create_collection, delete_collection, delete_smart_playlist, remove_from_collection,
+    rename_collection, CollectionKind,
+};
+
+use super::PlayheadApp;
+use crate::features::dialogs::{ConfirmDialog, NameDialog};
+use crate::stores::{LibraryStore, PlaybackStore};
+
+/// A dialog on the stack and what it needs to close.
+pub(super) struct OpenDialog {
+    id: EntityId,
+    focus: FocusHandle,
+    pub(super) view: AnyView,
+    _subscription: Subscription,
+}
+
+impl PlayheadApp {
+    /// Shows `dialog` over everything until it emits `DismissEvent`, then gives focus back to
+    /// the dialog under it, or to the app.
+    pub(super) fn show_dialog<V: Render + Focusable + EventEmitter<DismissEvent>>(
+        &mut self,
+        dialog: Entity<V>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = dialog.entity_id();
+        let subscription = cx.subscribe_in(&dialog, window, move |this, _, _, window, cx| {
+            this.dialogs.retain(|open| open.id != id);
+            match this.dialogs.last() {
+                Some(below) => window.focus(&below.focus, cx),
+                None => window.focus(&this.focus, cx),
+            }
+            cx.notify();
+        });
+        log::info!("dialog opened");
+        self.dialogs.push(OpenDialog {
+            id,
+            focus: dialog.focus_handle(cx),
+            view: AnyView::from(dialog),
+            _subscription: subscription,
+        });
+        cx.notify();
+    }
+
+    /// Create Playlist / Create Tag, naming the tracks that will go in.
+    pub(super) fn create_collection_dialog(
+        &mut self,
+        kind: CollectionKind,
+        tracks: Vec<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        let noun = match kind {
+            CollectionKind::Playlist => "playlist",
+            CollectionKind::Tag => "tag",
+        };
+        let title = match kind {
+            CollectionKind::Playlist => "Create Playlist",
+            CollectionKind::Tag => "Create Tag",
+        };
+        let description = match tracks.as_slice() {
+            [] => format!("Name the {noun} before adding it to Playhead."),
+            [(_, title)] => format!("Name the {noun}. {title} will be added to it."),
+            many => format!(
+                "Name the {noun}. {} tracks will be added to it.",
+                many.len()
+            ),
+        };
+        let ids: Vec<String> = tracks.into_iter().map(|(id, _)| id).collect();
+        let library = views.library.clone();
+        let accept = Rc::new(move |name: String, _: &mut Window, cx: &mut App| {
+            library.update(cx, |library, cx| {
+                library.update(cx, |shell| create_collection(shell, kind, &name, &ids))
+            });
+        });
+        let dialog =
+            cx.new(|cx| NameDialog::new(title, description, "Create", "", accept, window, cx));
+        self.show_dialog(dialog, window, cx);
+    }
+
+    pub(super) fn rename_collection_dialog(
+        &mut self,
+        kind: CollectionKind,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        let shell = views.library.read(cx).shell();
+        let list = match kind {
+            CollectionKind::Playlist => &shell.playlists,
+            CollectionKind::Tag => &shell.tags,
+        };
+        let Some(current) = list
+            .iter()
+            .find(|item| item.id == id)
+            .map(|item| item.name.clone())
+        else {
+            return;
+        };
+        let (title, description) = match kind {
+            CollectionKind::Playlist => ("Rename Playlist", "Update the playlist name."),
+            CollectionKind::Tag => ("Rename Tag", "Update the tag name."),
+        };
+        let (library, id) = (views.library.clone(), id.to_string());
+        let accept = Rc::new(move |name: String, _: &mut Window, cx: &mut App| {
+            library.update(cx, |library, cx| {
+                library.update(cx, |shell| rename_collection(shell, kind, &id, &name))
+            });
+        });
+        let dialog = cx
+            .new(|cx| NameDialog::new(title, description, "Rename", &current, accept, window, cx));
+        self.show_dialog(dialog, window, cx);
+    }
+
+    /// Delete Playlist / Delete Tag. An empty one goes without asking, as in Electron.
+    pub(super) fn delete_collection_dialog(
+        &mut self,
+        kind: CollectionKind,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        let shell = views.library.read(cx).shell();
+        let list = match kind {
+            CollectionKind::Playlist => &shell.playlists,
+            CollectionKind::Tag => &shell.tags,
+        };
+        let Some(item) = list.iter().find(|item| item.id == id) else {
+            return;
+        };
+        let (name, empty) = (item.name.clone(), item.track_ids.is_empty());
+        let (library, id) = (views.library.clone(), id.to_string());
+        let delete = move |cx: &mut App| {
+            library.update(cx, |library, cx| {
+                library.update(cx, |shell| delete_collection(shell, kind, &id))
+            });
+        };
+        if empty {
+            delete(cx);
+            return;
+        }
+        let (description, label) = match kind {
+            CollectionKind::Playlist => (
+                "This removes the playlist from Playhead. Your music files will stay where they are.",
+                "Delete Playlist",
+            ),
+            CollectionKind::Tag => (
+                "This removes the tag from Playhead. Your music files will stay where they are.",
+                "Delete Tag",
+            ),
+        };
+        let accept = Rc::new(move |_: (), _: &mut Window, cx: &mut App| delete(cx));
+        let title = format!("Delete {name}?");
+        let dialog = cx.new(|cx| ConfirmDialog::new(title, description, label, accept, window, cx));
+        self.show_dialog(dialog, window, cx);
+    }
+
+    pub(super) fn delete_smart_playlist_dialog(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        let shell = views.library.read(cx).shell();
+        let Some(name) = shell
+            .smart_playlists
+            .iter()
+            .find(|playlist| playlist.id == id)
+            .map(|playlist| playlist.name.clone())
+        else {
+            return;
+        };
+        let (library, id) = (views.library.clone(), id.to_string());
+        let accept = Rc::new(move |_: (), _: &mut Window, cx: &mut App| {
+            library.update(cx, |library, cx| {
+                library.update(cx, |shell| delete_smart_playlist(shell, &id))
+            });
+        });
+        let dialog = cx.new(|cx| {
+            ConfirmDialog::new(
+                format!("Delete {name}?"),
+                "This removes the smart playlist. Your tracks stay in your library.",
+                "Delete Playlist",
+                accept,
+                window,
+                cx,
+            )
+        });
+        self.show_dialog(dialog, window, cx);
+    }
+
+    pub(super) fn remove_folder_dialog(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        let shell = views.library.read(cx).shell();
+        let Some(name) = shell
+            .folders
+            .iter()
+            .find(|folder| folder.id == id)
+            .map(|folder| folder.name.clone())
+        else {
+            return;
+        };
+        let (library, playback, id) = (
+            views.library.clone(),
+            views.playback.clone(),
+            id.to_string(),
+        );
+        let accept = Rc::new(move |_: (), _: &mut Window, cx: &mut App| {
+            remove_folder(&library, &playback, &id, cx)
+        });
+        let dialog = cx.new(|cx| {
+            ConfirmDialog::new(
+                format!("Remove {name}?"),
+                "This removes the folder from Playhead. If any of its tracks are in playlists, \
+                 they will be removed from those playlists too. Your music files will stay where \
+                 they are.",
+                "Remove Folder",
+                accept,
+                window,
+                cx,
+            )
+        });
+        self.show_dialog(dialog, window, cx);
+    }
+}
+
+impl PlayheadApp {
+    /// "Remove N tracks?" before taking several tracks out of a playlist.
+    pub(super) fn remove_tracks_dialog(
+        &mut self,
+        ids: Vec<String>,
+        playlist_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        let library = views.library.clone();
+        let Some(name) = library
+            .read(cx)
+            .shell()
+            .playlists
+            .iter()
+            .find(|playlist| playlist.id == playlist_id)
+            .map(|playlist| playlist.name.clone())
+        else {
+            return;
+        };
+        let count = ids.len();
+        let accept = Rc::new(move |_: (), _: &mut Window, cx: &mut App| {
+            library.update(cx, |library, cx| {
+                library.update(cx, |shell| {
+                    remove_from_collection(shell, CollectionKind::Playlist, &playlist_id, &ids)
+                })
+            })
+        });
+        let dialog = cx.new(|cx| {
+            ConfirmDialog::new(
+                format!("Remove {count} tracks?"),
+                format!(
+                    "This removes the selected tracks from {name}. Your music files will stay \
+                     where they are."
+                ),
+                "Remove Tracks",
+                accept,
+                window,
+                cx,
+            )
+        });
+        self.show_dialog(dialog, window, cx);
+    }
+}
+
+fn remove_folder(
+    library: &Entity<LibraryStore>,
+    playback: &Entity<PlaybackStore>,
+    id: &str,
+    cx: &mut App,
+) {
+    let removed = library.update(cx, |library, cx| library.remove_folder(id, cx));
+    playback.update(cx, |playback, cx| playback.forget(&removed, cx));
+}

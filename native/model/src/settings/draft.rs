@@ -1,0 +1,338 @@
+//! The Settings dialog's model (`SettingsDialog.tsx`, `settings-config.ts`): its categories,
+//! the edited copy of the settings that only applies on Save, and the fixed lists it shows.
+
+use super::{AppSettings, AppearanceSettings, LibrarySettings, PlaybackSettings, ToggleSettings};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsCategory {
+    Library,
+    Playback,
+    Appearance,
+    Shortcuts,
+    Integrations,
+    Advanced,
+}
+
+impl SettingsCategory {
+    pub const ALL: [Self; 6] = [
+        Self::Library,
+        Self::Playback,
+        Self::Appearance,
+        Self::Shortcuts,
+        Self::Integrations,
+        Self::Advanced,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Library => "Library",
+            Self::Playback => "Playback",
+            Self::Appearance => "Appearance",
+            Self::Shortcuts => "Shortcuts",
+            Self::Integrations => "Integrations",
+            Self::Advanced => "Advanced",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Library => "Folder scanning and file visibility.",
+            Self::Playback => "Keyboard playback behavior.",
+            Self::Appearance => "Window transparency and motion.",
+            Self::Shortcuts => "Current keyboard controls.",
+            Self::Integrations => "Connected music services.",
+            Self::Advanced => "Maintenance, backup, and diagnostics.",
+        }
+    }
+}
+
+/// The formats the File formats card lists, in its order.
+pub const FILE_FORMATS: [(&str, &str); 9] = [
+    (".mp3", "MP3"),
+    (".flac", "FLAC"),
+    (".wav", "WAV"),
+    (".aiff", "AIFF"),
+    (".aif", "AIF"),
+    (".m4a", "M4A"),
+    (".ogg", "OGG"),
+    (".opus", "OPUS"),
+    (".aac", "AAC"),
+];
+
+pub const SEEK_STEPS: [(&str, f64); 4] = [("5s", 5.0), ("10s", 10.0), ("15s", 15.0), ("30s", 30.0)];
+pub const VOLUME_STEPS: [(&str, f64); 3] = [("2%", 2.0), ("5%", 5.0), ("10%", 10.0)];
+pub const WINDOW_CORNERS: [(&str, f64); 3] = [("Large", 49.0), ("Medium", 26.0), ("Small", 12.0)];
+pub const TRANSPARENCY_RANGE: (f64, f64) = (45.0, 100.0);
+
+/// The settings as edited in the dialog. Each pane saves its own part.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SettingsDraft {
+    pub library: LibrarySettings,
+    pub playback: PlaybackSettings,
+    pub appearance: AppearanceSettings,
+    pub telemetry: ToggleSettings,
+}
+
+impl SettingsDraft {
+    pub fn new(saved: &AppSettings) -> Self {
+        let mut library = saved.library.clone();
+        // Folder watching is always on; the dialog no longer offers a switch for it.
+        library.watch_folders = true;
+        Self {
+            library,
+            playback: saved.playback.clone(),
+            appearance: saved.appearance.clone(),
+            telemetry: saved.telemetry.clone(),
+        }
+    }
+
+    pub fn library_changed(&self, saved: &AppSettings) -> bool {
+        let (draft, saved) = (&self.library, &saved.library);
+        draft.mode != saved.mode
+            || !saved.watch_folders
+            || draft.rescan_on_launch != saved.rescan_on_launch
+            || draft.show_subfolders != saved.show_subfolders
+            || draft.enabled_audio_extensions != saved.enabled_audio_extensions
+    }
+
+    pub fn playback_changed(&self, saved: &AppSettings) -> bool {
+        let (draft, saved) = (&self.playback, &saved.playback);
+        draft.seek_step_seconds != saved.seek_step_seconds
+            || draft.volume_step_percent != saved.volume_step_percent
+            || draft.normalize_volume != saved.normalize_volume
+            || draft.remember_track_positions != saved.remember_track_positions
+            || draft.restore_last_session != saved.restore_last_session
+            || draft.skip_unavailable_tracks != saved.skip_unavailable_tracks
+    }
+
+    pub fn appearance_changed(&self, saved: &AppSettings) -> bool {
+        let (draft, saved) = (&self.appearance, &saved.appearance);
+        draft.app_transparency != saved.app_transparency
+            || draft.reduce_motion != saved.reduce_motion
+            || draft.window_corner_radius != saved.window_corner_radius
+    }
+
+    pub fn telemetry_changed(&self, saved: &AppSettings) -> bool {
+        self.telemetry.enabled != saved.telemetry.enabled
+    }
+
+    /// Escape and a click outside close the dialog only when nothing is unsaved.
+    pub fn any_changed(&self, saved: &AppSettings) -> bool {
+        self.library_changed(saved)
+            || self.playback_changed(saved)
+            || self.appearance_changed(saved)
+            || self.telemetry_changed(saved)
+    }
+
+    /// Turns a format on or off, keeping the card's order; the last one stays on.
+    pub fn toggle_extension(&mut self, extension: &str) {
+        let enabled = &self.library.enabled_audio_extensions;
+        let on = enabled.iter().any(|value| value == extension);
+        if on && enabled.len() == 1 {
+            return;
+        }
+        let keep = |candidate: &str| {
+            if candidate == extension {
+                !on
+            } else {
+                enabled.iter().any(|value| value == candidate)
+            }
+        };
+        self.library.enabled_audio_extensions = FILE_FORMATS
+            .iter()
+            .filter(|(candidate, _)| keep(candidate))
+            .map(|(candidate, _)| candidate.to_string())
+            .collect();
+    }
+
+    pub fn reset_library(&mut self, saved: &AppSettings) {
+        self.library = Self::new(saved).library;
+    }
+
+    pub fn reset_playback(&mut self, saved: &AppSettings) {
+        self.playback = saved.playback.clone();
+    }
+
+    pub fn reset_appearance(&mut self, saved: &AppSettings) {
+        self.appearance = saved.appearance.clone();
+    }
+
+    pub fn reset_telemetry(&mut self, saved: &AppSettings) {
+        self.telemetry = saved.telemetry.clone();
+    }
+
+    pub fn apply_library(&self, settings: &mut AppSettings) {
+        settings.library = self.library.clone();
+    }
+
+    /// Only the fields the Playback pane edits; the Sound panel owns the rest.
+    pub fn apply_playback(&self, settings: &mut AppSettings) {
+        let (draft, saved) = (&self.playback, &mut settings.playback);
+        saved.seek_step_seconds = draft.seek_step_seconds;
+        saved.volume_step_percent = draft.volume_step_percent;
+        saved.normalize_volume = draft.normalize_volume;
+        saved.remember_track_positions = draft.remember_track_positions;
+        saved.restore_last_session = draft.restore_last_session;
+        saved.skip_unavailable_tracks = draft.skip_unavailable_tracks;
+    }
+
+    pub fn apply_appearance(&self, settings: &mut AppSettings) {
+        settings.appearance = self.appearance.clone();
+    }
+
+    pub fn apply_telemetry(&self, settings: &mut AppSettings) {
+        settings.telemetry = self.telemetry.clone();
+    }
+}
+
+/// The footer's status line.
+pub fn footer_status(pane: &str, changed: bool) -> String {
+    if changed {
+        "Changes will apply after saving.".into()
+    } else {
+        format!("{pane} settings are up to date.")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShortcutRow {
+    pub action: &'static str,
+    pub keys: Vec<String>,
+    pub detail: Option<String>,
+}
+
+fn number(value: f64) -> String {
+    if value.fract() == 0.0 {
+        format!("{}", value as i64)
+    } else {
+        format!("{value}")
+    }
+}
+
+/// The Shortcuts pane, with the saved seek and volume steps in its details.
+pub fn shortcuts(playback: &PlaybackSettings, modifier: &str) -> Vec<ShortcutRow> {
+    let seek = format!(
+        "{} seconds. Hold Shift for {} seconds.",
+        number(playback.seek_step_seconds),
+        number(playback.seek_step_seconds * 2.0)
+    );
+    let volume = format!(
+        "{}%. Hold Shift for {}%.",
+        number(playback.volume_step_percent),
+        number(playback.volume_step_percent * 2.0)
+    );
+    let row = |action, keys: &[&str], detail: Option<String>| ShortcutRow {
+        action,
+        keys: keys.iter().map(|key| key.to_string()).collect(),
+        detail,
+    };
+    let with_modifier = |key: &str| format!("{modifier} {key}");
+    vec![
+        row("Play or pause", &["Space"], None),
+        ShortcutRow {
+            action: "Search tracks",
+            keys: vec![with_modifier("K"), with_modifier("F")],
+            detail: None,
+        },
+        ShortcutRow {
+            action: "Open settings",
+            keys: vec![with_modifier(",")],
+            detail: None,
+        },
+        ShortcutRow {
+            action: "Jump to currently playing song",
+            keys: vec![with_modifier("J")],
+            detail: None,
+        },
+        row("Seek backward", &["←"], Some(seek.clone())),
+        row("Seek forward", &["→"], Some(seek)),
+        row(
+            "Select previous track",
+            &["↑"],
+            Some("Hold Shift to jump 10 tracks.".into()),
+        ),
+        row(
+            "Select next track",
+            &["↓"],
+            Some("Hold Shift to jump 10 tracks.".into()),
+        ),
+        row("Play selected track", &["Enter"], None),
+        row("Love selected track", &["L"], None),
+        row(
+            "Add marker",
+            &["M"],
+            Some("Drops a marker at the playhead. Click a marker's name to rename it.".into()),
+        ),
+        row(
+            "Loop a section",
+            &["Shift", "Drag"],
+            Some("Drag across the waveform while holding Shift.".into()),
+        ),
+        ShortcutRow {
+            action: "Volume up",
+            keys: vec![with_modifier("↑")],
+            detail: Some(volume.clone()),
+        },
+        ShortcutRow {
+            action: "Volume down",
+            keys: vec![with_modifier("↓")],
+            detail: Some(volume),
+        },
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fresh_draft_has_no_changes() {
+        let saved = AppSettings::default();
+        let draft = SettingsDraft::new(&saved);
+        assert!(!draft.any_changed(&saved));
+    }
+
+    #[test]
+    fn toggling_a_format_keeps_card_order_and_never_empties() {
+        let mut saved = AppSettings::default();
+        saved.library.enabled_audio_extensions = vec![".flac".into()];
+        let mut draft = SettingsDraft::new(&saved);
+        draft.toggle_extension(".flac");
+        assert_eq!(draft.library.enabled_audio_extensions, vec![".flac"]);
+        draft.toggle_extension(".aac");
+        draft.toggle_extension(".mp3");
+        assert_eq!(
+            draft.library.enabled_audio_extensions,
+            vec![".mp3", ".flac", ".aac"]
+        );
+        assert!(draft.library_changed(&saved));
+    }
+
+    #[test]
+    fn playback_save_keeps_the_sound_panel_settings() {
+        let mut saved = AppSettings::default();
+        saved.playback.playback_rate = 1.25;
+        let mut draft = SettingsDraft::new(&saved);
+        draft.playback.seek_step_seconds = 15.0;
+        draft.playback.playback_rate = 1.0;
+        assert!(draft.playback_changed(&saved));
+        draft.apply_playback(&mut saved);
+        assert_eq!(saved.playback.seek_step_seconds, 15.0);
+        assert_eq!(saved.playback.playback_rate, 1.25);
+    }
+
+    #[test]
+    fn shortcut_details_use_the_saved_steps() {
+        let playback = PlaybackSettings {
+            seek_step_seconds: 10.0,
+            ..PlaybackSettings::default()
+        };
+        let rows = shortcuts(&playback, "⌘");
+        let seek = rows.iter().find(|row| row.action == "Seek forward");
+        assert_eq!(
+            seek.and_then(|row| row.detail.clone()).as_deref(),
+            Some("10 seconds. Hold Shift for 20 seconds.")
+        );
+        assert_eq!(rows[1].keys, vec!["⌘ K", "⌘ F"]);
+    }
+}

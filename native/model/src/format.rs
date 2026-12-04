@@ -25,6 +25,18 @@ pub fn count(count: u64, singular: &str, plural: &str) -> String {
     format!("{count} {}", if count == 1 { singular } else { plural })
 }
 
+/// The Duplicate tracks dialog's description.
+pub fn duplicates_summary(groups: usize, copies: usize, file_manager: &str) -> String {
+    if groups == 0 {
+        return "No duplicates found. Tracks match when artist, title and length agree.".into();
+    }
+    format!(
+        "{groups} {} copies ({copies} extra {}). Nothing is deleted; remove copies in {file_manager}.",
+        if groups == 1 { "track has" } else { "tracks have" },
+        if copies == 1 { "file" } else { "files" },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -35,6 +47,15 @@ mod tests {
         assert_eq!(duration(3783.0), "63:03");
         assert_eq!(long_duration(8000.0), "2 hr 13 min");
         assert_eq!(count(1, "track", "tracks"), "1 track");
+    }
+
+    #[test]
+    fn describes_duplicates() {
+        assert_eq!(
+            duplicates_summary(1, 2, "Finder"),
+            "1 track has copies (2 extra files). Nothing is deleted; remove copies in Finder."
+        );
+        assert!(duplicates_summary(0, 0, "Finder").starts_with("No duplicates"));
     }
 }
 

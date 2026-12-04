@@ -5,6 +5,7 @@
 
 mod collections;
 mod favorites;
+mod folders;
 mod markers;
 mod smart_playlists;
 
@@ -13,8 +14,11 @@ pub use collections::{
     rename_collection, CollectionKind,
 };
 pub use favorites::{remove_tracks, toggle_favorite};
+pub use folders::remove_folder;
 pub use markers::{add_marker, delete_marker, update_marker};
-pub use smart_playlists::{delete_smart_playlist, save_smart_playlist, SmartPlaylistDraft};
+pub use smart_playlists::{
+    delete_smart_playlist, new_rule, save_smart_playlist, SmartPlaylistDraft,
+};
 
 use crate::shell::ShellKey;
 

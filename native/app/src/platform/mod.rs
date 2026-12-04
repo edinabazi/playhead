@@ -1,0 +1,12 @@
+//! Names and behaviour that differ per operating system.
+
+/// What the system file manager is called in "Show in …" and "remove copies in …".
+pub fn file_manager_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Finder"
+    } else if cfg!(target_os = "windows") {
+        "Explorer"
+    } else {
+        "your file manager"
+    }
+}

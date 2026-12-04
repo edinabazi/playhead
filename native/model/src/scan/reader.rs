@@ -195,6 +195,35 @@ fn read_batch(
     })
 }
 
+/// Reads one file's tags into a library track, the way a scan does (used after saving tags).
+pub fn read_track(
+    path: &Path,
+    folder_id: &str,
+    artwork_dir: &Path,
+    existing: Option<&LibraryTrack>,
+) -> Result<LibraryTrack, ScanError> {
+    let metadata = std::fs::metadata(path).map_err(|error| ScanError::Read {
+        code: playhead_core::tags::io_error_code(&error).into(),
+        message: error.to_string(),
+    })?;
+    let file = FoundFile {
+        path: path.to_string_lossy().into_owned(),
+        size: metadata.len(),
+        modified_ms: metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            // The same arithmetic as Node's `mtimeMs`, as the folder walker does.
+            .map_or(0.0, |time| {
+                time.as_secs() as f64 * 1000.0 + f64::from(time.subsec_nanos()) / 1e6
+            }),
+    };
+    let tags = read_batch(&[&file], &[true], artwork_dir)
+        .pop()
+        .unwrap_or_else(|| Err(TagReadError::Format("reader stopped".into())));
+    track_from_tags(&file, tags, folder_id, None, existing)
+}
+
 /// Walks `folder_path` and reads every changed audio file's tags. Unchanged tracks are reused.
 pub fn scan_folder(
     folder_path: &str,

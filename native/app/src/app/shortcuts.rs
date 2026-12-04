@@ -179,14 +179,14 @@ impl PlayheadApp {
             .on_action(cx.listener(|this, _: &ToggleQueue, _, cx| {
                 if let Ok(views) = &this.views {
                     views
-                        .sidebar
-                        .update(cx, |sidebar, cx| sidebar.toggle_queue(cx));
+                        .playback
+                        .update(cx, |playback, cx| playback.toggle_queue_panel(cx));
                 }
             }))
             // Search and Settings arrive with M4.
-            .on_action(cx.listener(|_, _: &OpenSearch, _, _| log::info!("search not wired yet")))
+            .on_action(cx.listener(|this, _: &OpenSearch, window, cx| this.open_search(window, cx)))
             .on_action(
-                cx.listener(|_, _: &OpenSettings, _, _| log::info!("settings not wired yet")),
+                cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
             )
     }
 }

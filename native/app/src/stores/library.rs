@@ -2,9 +2,9 @@
 
 use gpui_kit::{Context, EventEmitter};
 use playhead_core::library::LibrarySummary;
-use playhead_model::actions::{Change, Toast, Tone};
+use playhead_model::actions::{self, Change, Toast, Tone};
 use playhead_model::paths::DataPaths;
-use playhead_model::records::SelectedSource;
+use playhead_model::records::{LibraryTrack, SelectedSource};
 use playhead_model::shell::{LibraryShell, ShellKey};
 use playhead_model::source;
 use playhead_model::store::{FolderTreeNode, Store};
@@ -96,6 +96,33 @@ impl LibraryStore {
         if let Some(toast) = change.toast {
             cx.emit(LibraryEvent::Toast(toast));
         }
+        cx.notify();
+    }
+
+    /// Removes a folder and its tracks from Playhead (never the files). Returns the removed
+    /// track ids so playback can let go of one that was playing.
+    pub fn remove_folder(&mut self, folder_id: &str, cx: &mut Context<Self>) -> Vec<String> {
+        let mut removed = Vec::new();
+        self.update(cx, |shell| {
+            let (change, ids) = actions::remove_folder(shell, folder_id);
+            removed = ids;
+            change
+        });
+        if let Err(error) = self.store.save_tracks(&[], &removed) {
+            self.toast_error(format!("Could not remove the folder's tracks: {error}"), cx);
+        }
+        self.refresh_counts();
+        cx.emit(LibraryEvent::TracksChanged);
+        removed
+    }
+
+    /// Stores a track read again from its file (after a tag edit) and refreshes the lists.
+    pub fn save_track(&mut self, track: LibraryTrack, cx: &mut Context<Self>) {
+        if let Err(error) = self.store.save_tracks(&[track], &[]) {
+            self.toast_error(format!("Could not save the track: {error}"), cx);
+            return;
+        }
+        cx.emit(LibraryEvent::TracksChanged);
         cx.notify();
     }
 

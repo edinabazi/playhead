@@ -236,6 +236,16 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   neighbouring row, as Electron's paged lists do), Enter, L, M, ⌘J, ⌘L; ⌘K/⌘F/⌘, are bound and
   wait for M4. Double-clicking a row builds the queue from the list as Electron does; the playing
   row shows the bars and is selected.
+- **M4 done (4 Dec 2026).** Queue panel (now playing, up next with drag reorder and remove,
+  clear). Search (⌘K/⌘F): ranked tracks, artists and albums, the Tab scope chip, Enter to play or
+  reveal. Settings (⌘,) with all six panes: Library (mode, folders, formats, rescan and subfolder
+  switches), Playback, Appearance (transparency previews live while dragging, corners, reduce
+  motion), Shortcuts, a minimal Integrations pane, and Advanced with its confirmations; Save and
+  Reset per pane, and Escape or a click outside close only when nothing is unsaved. Name dialogs
+  for create/rename, delete confirmations, "Remove n tracks?" for multi-row playlist removals,
+  the duplicates finder, the smart playlist editor with a live match count, the metadata editor
+  (tags read from the file, only edited fields written, MP3/FLAC/WAV), and the toast stack with
+  Electron's message and track toasts. Dialogs stack, and focus returns to the one below.
 
 ## Parity list
 
@@ -259,7 +269,6 @@ screen and what differs.
 - Track list: columns cannot be resized by dragging yet; saved widths are honoured.
 - Track list: no loading skeleton rows; pages load synchronously from SQLite.
 - Track list: the playing bars are static, not animated, and the index/bars swap has no fade.
-- Track list: "Remove from Playlist" removes at once, without Electron's confirmation dialog.
 - Track list: on Linux the row menu says "Show in File Manager" where Electron says "Show in
   Finder".
 - Menus: gpui-component popups replace the renderer's dropdowns; spacing and the blur backdrop
@@ -269,11 +278,22 @@ screen and what differs.
 - Player: folder watching and the background analysis queue (BPM, key, loudness) are not running
   yet; waveforms are analysed on demand when a track loads. "Scanning..." waits on this.
 - Player: markers on the waveform cannot be renamed, recoloured or deleted from a hover popover
-  yet (M4); M adds them and they draw in their colour.
+  yet; M adds them and they draw in their colour.
 - Player: the Sound panel has no backdrop blur (GPUI has none for elements), so the list shows
   faintly through its 96 % background; it opens and closes without the spring animation.
 - Player: the level meter glow is a soft halo quad, not a canvas shadow blur.
 - Player: the meters, waveform reveal and play button have no enter/exit animations.
-- Player: the sleep timer's "stopped playback" toast and other toasts are logged until the toast
-  layer lands in M4.
 - Player: SoundCloud comments on the waveform and the comment composer wait for M6.
+- Lyrics: the lyrics panel and its menu are not built; the Lyrics button does nothing yet.
+- Updates: the update message dialog waits for the updater (M6).
+- Settings: Add Folder, Rebuild index, Export/Import backup and audio analysis show "not in this
+  build yet" toasts until M5/M7.
+- Settings: the Integrations pane only shows status cards and switches (M6).
+- Settings: saving the Library pane does not rescan; the transparency slider is drag-only (no
+  click to set).
+- Metadata: Comment is a single-line field; Save was only exercised in tests, never against the
+  real music folder the scratch library points at.
+- Dialogs: no backdrop blur, so the glass panels use a higher alpha (98 %) than Electron's.
+- Dialogs and panels: open and close without animation.
+- Menus: context menus use gpui-component's lighter styling.
+- Queue: tracks cannot be dragged from the list into the queue or onto playlists.
