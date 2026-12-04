@@ -405,20 +405,20 @@ Menus (`dropdown.tsx`, `menu-item.tsx`, menus)
 
 Tooltip and slider (`tooltip.tsx`, `slider.tsx`)
 
-- [ ] 8 tooltip: after 200 ms, {opacity 0, scale 0.96, y ±3} → {1, 1, 0}, exit {0, 0.98, ±2},
+- [~] 8 tooltip: after 200 ms, {opacity 0, scale 0.96, y ±3} → {1, 1, 0}, exit {0, 0.98, ±2},
   spring 520/36/0.72 for all.
-- [ ] 9 transparency thumb: springs.moderate on press, release and value change; set directly
+- [x] 9 transparency thumb: springs.moderate on press, release and value change; set directly
   while dragging. The fill follows it (13).
-- [ ] 10 transparency value bubble: while hovered or pressed, {opacity 0, y 4} → {1, 0} on
+- [x] 10 transparency value bubble: while hovered or pressed, {opacity 0, y 4} → {1, 0} on
   springs.fast, exit in 0.1 s.
 - n/a 11 hover value bubble, 12 track, 15 step dots, 16 thumb dot, 19 scrubber root,
   22 pips: static or unused.
-- [ ] 14 hover preview segment: opacity 0.15 s.
-- [ ] 17 volume fill and handle: springs.fast on press and value change, direct while dragging.
-- [ ] 18 volume hover bubble: after 100 ms, {opacity 0, y 4} → {1, 0} on springs.fast, exit
+- [x] 14 hover preview segment: opacity 0.15 s.
+- [x] 17 volume fill and handle: springs.fast on press and value change, direct while dragging.
+- [x] 18 volume hover bubble: after 100 ms, {opacity 0, y 4} → {1, 0} on springs.fast, exit
   0.1 s.
-- [ ] 20 volume hover preview: opacity 0.15 s.
-- [ ] 21 volume icon and value colour: muted → foreground on springs.fast while hovered.
+- [x] 20 volume hover preview: opacity 0.15 s.
+- [x] 21 volume icon and value colour: muted → foreground on springs.fast while hovered.
 
 Player (`Player.tsx`, `IconButton.tsx`, `media-icons.tsx`, panels)
 
@@ -468,11 +468,11 @@ Lyrics, queue, library
 Sidebar and track list
 
 - [x] 49 group disclosure: height 0 ↔ auto, 0.18 s (0.22, 1, 0.36, 1); rows stay until closed.
-- [ ] 50 heart burst ring: {opacity 0.58, scale 0.45} → {0, 2.05}, 0.58 s (0.18, 0.9, 0.26, 1),
+- [x] 50 heart burst ring: {opacity 0.58, scale 0.45} → {0, 2.05}, 0.58 s (0.18, 0.9, 0.26, 1),
   only when a track becomes loved.
-- [ ] 51 heart pop: scale [1, 0.88, 1.2, 0.98, 1.04, 1] over 0.62 s when loved, [1, 0.9, 1]
+- [x] 51 heart pop: scale [1, 0.88, 1.2, 0.98, 1.04, 1] over 0.62 s when loved, [1, 0.9, 1]
   over 0.24 s when not; same ease per segment.
-- [ ] 52 heart sparks: six dots fly out to fixed offsets, opacity [0, 0.95, 0], scale
+- [x] 52 heart sparks: six dots fly out to fixed offsets, opacity [0, 0.95, 0], scale
   [0.45, 1.08, 0.2], 0.6 s, same ease.
 - [x] 53 rows fade: opacity 0 → 1 in 0.14 s on mount and on every sort change.
 - [~] 55 index/bars swap: crossfade, {opacity 0, x −3, blur 3} in, {0, x 3, 3} out; x spring
@@ -517,6 +517,10 @@ screen and what differs.
 - Menus: the sleep menu rises and fades on Electron's spring but without its 0.98 scale.
 - Menus: the smart playlist dialog's selects open a Playhead menu, not the native popup
   Electron's `<select>` shows.
+- Tooltips: the dark pill is anchored to its trigger and slides and fades in on Electron's
+  spring after 200 ms, but without the 0.96 scale, and it disappears at once instead of
+  fading out (GPUI drops a tooltip as soon as the pointer leaves). The play button and the
+  loop region keep GPUI's tooltip at the pointer, as Electron uses a plain `title` there.
 - Player: right-clicking the track title in the player does not open the row menu yet.
 - Fonts: the bundled Inter Medium and SemiBold files name their families "Inter Medium" and
   "Inter SemiBold", so on Windows and Linux the "Inter" family may only find Regular; not

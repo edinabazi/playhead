@@ -12,6 +12,7 @@ use playhead_model::motion::{Gesture, Pressable};
 use super::icon::icon;
 use super::icon_button::IconButton;
 use super::motion;
+use super::tooltip::{self, Side};
 use crate::theme;
 use crate::window::no_drag;
 
@@ -45,8 +46,8 @@ pub fn render(
     let at = |index| press.value(index, now) as f32;
     let size = button.size;
     let muted = button.color.unwrap_or_else(theme::text_secondary);
-    let color = mix(
-        mix(muted, theme::foreground(), at(value::LIT)),
+    let color = motion::mix(
+        motion::mix(muted, theme::foreground(), at(value::LIT)),
         theme::primary(),
         at(value::ON),
     );
@@ -82,9 +83,7 @@ pub fn render(
         element = gestures(element, &state);
     }
     if let Some(tooltip) = button.tooltip {
-        element = element.tooltip(move |window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
-        });
+        element = tooltip::tooltip(element, tooltip, Side::Bottom, 8.0);
     }
     if let Some(handler) = button.on_click.filter(|_| !disabled) {
         element = element.on_click(move |event, window, cx| {
@@ -131,7 +130,7 @@ fn halo(size: f32, press: &Pressable, now: f64) -> impl IntoElement {
     let at = |index| press.value(index, now) as f32;
     let scaled = size * at(value::HALO_SCALE);
     let tint = at(value::HALO_TINT);
-    let glow = mix(
+    let glow = motion::mix(
         theme::white(1.0),
         gpui_kit::hsla(1.0 / 6.0, 1.0, 0.5, 1.0),
         tint,
@@ -160,17 +159,4 @@ fn halo(size: f32, press: &Pressable, now: f64) -> impl IntoElement {
                 )
                 .blur_radius(px(scaled * 0.34))]),
         )
-}
-
-fn mix(from: Hsla, to: Hsla, amount: f32) -> Hsla {
-    let (a, b) = (from.to_rgb(), to.to_rgb());
-    let t = amount.clamp(0.0, 1.0);
-    let lerp = |x: f32, y: f32| x + (y - x) * t;
-    gpui_kit::Rgba {
-        r: lerp(a.r, b.r),
-        g: lerp(a.g, b.g),
-        b: lerp(a.b, b.b),
-        a: lerp(a.a, b.a),
-    }
-    .into()
 }

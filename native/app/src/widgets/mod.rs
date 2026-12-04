@@ -15,11 +15,13 @@ pub mod drag_pill;
 pub mod drop_line;
 pub mod ghost_button;
 pub mod halo_button;
+pub mod heart;
 pub mod modal;
 pub mod motion;
 pub mod now_playing;
 pub mod select;
 pub mod switch;
+pub mod tooltip;
 
 pub use button::{Button, ButtonVariant};
 pub use switch::Switch;

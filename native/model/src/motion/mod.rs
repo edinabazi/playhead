@@ -5,9 +5,12 @@
 mod animated;
 mod bezier;
 pub mod buttons;
+pub mod heart;
 mod highlight;
 mod press;
 pub mod pulse;
+pub mod scrub;
+pub mod slider;
 mod spring;
 pub mod track_swap;
 

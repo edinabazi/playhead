@@ -7,7 +7,8 @@ use playhead_model::records::LibraryTrack;
 
 use super::swap::{self, Shown};
 use super::track_info;
-use crate::theme;
+use crate::widgets::heart::FavoriteHeart;
+use crate::widgets::tooltip::Side;
 use crate::widgets::{Icon, IconButton};
 use crate::window::no_drag;
 
@@ -46,11 +47,6 @@ impl RenderOnce for NowPlaying {
             lyrics,
             favorite,
         } = self.actions;
-        let heart = if self.favorite {
-            Icon::HeartFilled
-        } else {
-            Icon::Heart
-        };
         div()
             .flex()
             .h(px(64.0))
@@ -114,21 +110,9 @@ impl RenderOnce for NowPlaying {
                         .on_click(lyrics),
                     )
                     .child(
-                        IconButton::new("player-favorite", heart)
-                            .plain()
-                            .size(28.0)
-                            .icon_size(18.0)
-                            .color(if self.favorite {
-                                theme::primary()
-                            } else {
-                                theme::text_secondary()
-                            })
+                        FavoriteHeart::new("player-favorite", self.favorite)
+                            .tooltip_side(Side::Bottom)
                             .disabled(!has_track)
-                            .tooltip(if self.favorite {
-                                "Remove from Loved"
-                            } else {
-                                "Add to Loved"
-                            })
                             .on_click(favorite),
                     ),
             )

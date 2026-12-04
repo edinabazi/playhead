@@ -23,6 +23,7 @@ use crate::theme;
 use crate::widgets::artwork::Artwork;
 use crate::widgets::drag_pill::DragPill;
 use crate::widgets::drop_line::drop_line;
+use crate::widgets::heart::FavoriteHeart;
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::menu::{self, Align, MenuMotion, Placement};
 use crate::widgets::motion;
@@ -156,16 +157,6 @@ impl TrackRow {
     }
 
     fn actions_cell(&self) -> impl IntoElement {
-        let heart = if self.favorite {
-            Icon::HeartFilled
-        } else {
-            Icon::Heart
-        };
-        let heart_color = if self.favorite {
-            theme::primary()
-        } else {
-            theme::text_secondary()
-        };
         let menu_state = self.menu.clone();
         let menu_list = self.list.clone();
         self.layout
@@ -176,17 +167,10 @@ impl TrackRow {
             .gap(px(16.0))
             .text_color(theme::text_secondary())
             .child(
-                div()
-                    .id("favorite")
-                    .flex()
-                    .size(px(28.0))
-                    .items_center()
-                    .justify_center()
-                    .child(icon(heart, 18.0, heart_color))
-                    .on_click(Self::action(
-                        &self.list,
-                        RowAction::ToggleFavorite(self.track.id.clone()),
-                    )),
+                FavoriteHeart::new("favorite", self.favorite).on_click(Self::action(
+                    &self.list,
+                    RowAction::ToggleFavorite(self.track.id.clone()),
+                )),
             )
             .child(menu_trigger(menu_list, menu_state))
     }

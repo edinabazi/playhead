@@ -1,19 +1,13 @@
 //! The Playback, Appearance and Integrations panes (`PlaybackSettingsPane.tsx`,
 //! `AppearanceSettingsPane.tsx`, `IntegrationsSettingsPane.tsx`).
 
-use gpui_kit::{
-    div, prelude::*, px, AnyElement, AppContext, Context, DragMoveEvent, FontWeight, IntoElement,
-    ParentElement, Pixels, Render, Styled, Window,
-};
+use gpui_kit::{div, prelude::*, AnyElement, Context, IntoElement, ParentElement, Styled, Window};
 use playhead_model::actions::Change;
-use playhead_model::settings::{
-    footer_status, SEEK_STEPS, TRANSPARENCY_RANGE, VOLUME_STEPS, WINDOW_CORNERS,
-};
+use playhead_model::settings::{footer_status, SEEK_STEPS, VOLUME_STEPS, WINDOW_CORNERS};
 use playhead_model::shell::ShellKey;
 
 use super::controls::{card, footer, option_card, pane_body, switch_card, title_block};
 use super::dialog::SettingsDialog;
-use crate::theme;
 
 pub fn playback(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
     let playback = &this.draft.playback;
@@ -108,90 +102,6 @@ pub fn playback(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyE
         .into_any_element()
 }
 
-/// What the transparency slider drags; it draws nothing.
-#[derive(Clone)]
-struct TransparencyDrag;
-
-impl Render for TransparencyDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
-
-fn transparency_at(x: Pixels, left: Pixels, width: Pixels) -> f64 {
-    let (min, max) = TRANSPARENCY_RANGE;
-    let fraction = (f32::from(x - left) / f32::from(width).max(1.0)).clamp(0.0, 1.0) as f64;
-    (min + fraction * (max - min)).round()
-}
-
-impl SettingsDialog {
-    fn set_transparency(&mut self, value: f64, window: &mut Window, cx: &mut Context<Self>) {
-        self.previewing = true;
-        self.draft.appearance.app_transparency = value;
-        (self.hooks.preview_transparency)(Some(value), window, cx);
-        cx.notify();
-    }
-}
-
-fn transparency_slider(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
-    let (min, max) = TRANSPARENCY_RANGE;
-    let value = this.draft.appearance.app_transparency;
-    let fraction = ((value - min) / (max - min)).clamp(0.0, 1.0) as f32;
-    div()
-        .id("transparency-slider")
-        .relative()
-        .mt(px(16.0))
-        .h(px(36.0))
-        .flex()
-        .items_center()
-        .cursor_ew_resize()
-        .on_drag(TransparencyDrag, |_, _, _, cx| cx.new(|_| TransparencyDrag))
-        .on_drag_move(cx.listener(
-            |this, event: &DragMoveEvent<TransparencyDrag>, window, cx| {
-                let value = transparency_at(
-                    event.event.position.x,
-                    event.bounds.left(),
-                    event.bounds.size.width,
-                );
-                this.set_transparency(value, window, cx);
-            },
-        ))
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .h(px(18.0))
-                .rounded_full()
-                .border_1()
-                .border_color(theme::white(0.14))
-                .bg(theme::black(0.35))
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(-2.0))
-                        .left(gpui_kit::relative(fraction))
-                        .ml(px(-16.0 * fraction))
-                        .size(px(16.0))
-                        .rounded_full()
-                        .bg(gpui_kit::white())
-                        .shadow_md(),
-                ),
-        )
-        .when(this.previewing, |slider| {
-            slider.child(
-                div()
-                    .absolute()
-                    .top(px(-22.0))
-                    .left(gpui_kit::relative(fraction))
-                    .ml(px(-18.0))
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(format!("{value}%")),
-            )
-        })
-        .into_any_element()
-}
-
 pub fn appearance(
     this: &mut SettingsDialog,
     window: &mut Window,
@@ -215,7 +125,7 @@ pub fn appearance(
                 "App transparency",
                 "Adjust how much of the desktop shows through Playhead.",
             )))
-            .child(transparency_slider(this, cx))
+            .child(super::transparency::slider(this, window, cx))
             .into_any_element(),
         hide(div().child(switch_card(
             "reduce-motion",

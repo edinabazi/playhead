@@ -11,6 +11,7 @@ use crate::theme;
 use crate::widgets::disclosure::Disclosure;
 use crate::widgets::drag_pill::DragPill;
 use crate::widgets::icon::{icon, Icon};
+use crate::widgets::tooltip::{tooltip, Side};
 
 /// A group header being dragged to reorder the sidebar.
 #[derive(Clone, Copy, Debug)]
@@ -112,18 +113,16 @@ impl RenderOnce for SidebarGroup {
                 icon: name,
                 handler,
             } = action;
-            div()
+            let action = div()
                 .id(ElementId::Name(label.into()))
                 .text_color(theme::text_secondary())
                 .hover(|s| s.text_color(theme::foreground()))
                 .child(icon(name, 15.0, theme::text_secondary()))
-                .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
-                })
                 .on_click(move |event, window, cx| {
                     cx.stop_propagation();
                     handler(event, window, cx);
-                })
+                });
+            tooltip(action, label, Side::Top, 7.0)
         });
         let title = self.title;
         let mut header = div().id("header");

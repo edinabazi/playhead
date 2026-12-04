@@ -68,3 +68,17 @@ pub fn movement_delayed(transition: Transition, delay: f64, cx: &gpui_kit::App) 
         delayed(transition, delay)
     }
 }
+
+/// `from` blended toward `to` in RGB, as CSS and Framer interpolate colours.
+pub fn mix(from: gpui_kit::Hsla, to: gpui_kit::Hsla, amount: f32) -> gpui_kit::Hsla {
+    let (a, b) = (from.to_rgb(), to.to_rgb());
+    let t = amount.clamp(0.0, 1.0);
+    let lerp = |x: f32, y: f32| x + (y - x) * t;
+    gpui_kit::Rgba {
+        r: lerp(a.r, b.r),
+        g: lerp(a.g, b.g),
+        b: lerp(a.b, b.b),
+        a: lerp(a.a, b.a),
+    }
+    .into()
+}

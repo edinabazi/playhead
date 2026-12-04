@@ -5,6 +5,10 @@ use gpui_kit::{rgb, rgba, Hsla};
 pub fn foreground() -> Hsla {
     rgb(0xffffff).into()
 }
+/// `--background`: the near-black the window is painted on, used for text on white.
+pub fn background() -> Hsla {
+    rgb(0x050503).into()
+}
 /// `--text-secondary`, `--muted-foreground`.
 pub fn text_secondary() -> Hsla {
     rgb(0xa6a6a2).into()

@@ -18,6 +18,7 @@ use crate::theme;
 use crate::widgets::ghost_button::ghost_icon_button;
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::menu::{self, MenuItem, MenuMotion, MenuSpec, Placement};
+use crate::widgets::tooltip::{tooltip, Side};
 
 #[derive(Clone, Debug)]
 pub enum HeaderAction {
@@ -212,11 +213,8 @@ impl RenderOnce for TrackListHeader {
                     .items_center()
                     .justify_center()
                     .child(icon(Icon::Hash, 12.0, theme::text_secondary()))
-                    .tooltip(|window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new("Restore source order")
-                            .build(window, cx)
-                    })
-                    .on_click(run(&self.list, HeaderAction::ClearSort)),
+                    .on_click(run(&self.list, HeaderAction::ClearSort))
+                    .map(|button| tooltip(button, "Restore source order", Side::Top, 8.0)),
             )
             .children(
                 columns

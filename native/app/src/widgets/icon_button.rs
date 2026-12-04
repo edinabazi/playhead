@@ -9,6 +9,7 @@ use gpui_kit::{
 use playhead_model::motion::buttons::IconMotion;
 
 use super::icon::{icon, Icon};
+use super::tooltip::{self, Side};
 use crate::theme;
 use crate::window::no_drag;
 
@@ -144,9 +145,8 @@ impl RenderOnce for IconButton {
                     .group_hover("icon-button", move |style| style.text_color(hover_color)),
             );
         if let Some(tooltip) = self.tooltip {
-            button = button.tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
-            });
+            // The sidebar header's buttons: above, 7 px off.
+            button = tooltip::tooltip(button, tooltip, Side::Top, 7.0);
         }
         if let Some(handler) = self.on_click.filter(|_| !self.disabled) {
             button = button.on_click(move |event, window, cx| {

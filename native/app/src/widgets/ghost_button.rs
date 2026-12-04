@@ -5,6 +5,7 @@
 use gpui_kit::{div, prelude::*, px, Div, ElementId, SharedString, Stateful, Styled};
 
 use super::icon::icon_stroke;
+use super::tooltip::{self, Side};
 use super::Icon;
 use crate::theme;
 use crate::window::no_drag;
@@ -45,9 +46,7 @@ pub fn ghost_icon_button(
         })
         .child(glyph);
     match tooltip {
-        Some(text) => button.tooltip(move |window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
-        }),
+        Some(text) => tooltip::tooltip(button, text, Side::Top, 8.0),
         None => button,
     }
 }

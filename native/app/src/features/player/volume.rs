@@ -1,17 +1,21 @@
 //! The volume scrubber (`SliderComfortable variant="scrubber"`): a 152 × 28 pill with the speaker
-//! icon, a soft fill and the percentage; drag or click anywhere to set.
+//! icon, a soft fill and the percentage; drag or click anywhere to set. Hovering lights the icon
+//! and value, tints the span from the fill to the pointer, and after 100 ms shows the value
+//! there in a bubble. The fill springs to clicks and outside changes and follows drags directly.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    canvas, div, prelude::*, px, relative, App, Bounds, Entity, IntoElement, MouseButton,
+    canvas, div, prelude::*, px, App, Bounds, ElementId, Entity, IntoElement, MouseButton,
     ParentElement, Pixels, RenderOnce, Styled, Window,
 };
+use playhead_model::motion::scrub::Scrub;
 
 use crate::stores::PlaybackStore;
 use crate::theme;
 use crate::widgets::icon::{icon, Icon};
+use crate::widgets::motion;
 
 pub const VOLUME_WIDTH: f32 = 152.0;
 
@@ -23,32 +27,53 @@ pub struct VolumeScrubber {
     pub playback: Entity<PlaybackStore>,
 }
 
+/// The value under `x`, in whole percent steps.
 fn value_at(bounds: &Cell<Bounds<Pixels>>, x: Pixels, max: f64) -> f64 {
+    (local_fraction(bounds, x) * max * 100.0).round() / 100.0
+}
+
+fn local_fraction(bounds: &Cell<Bounds<Pixels>>, x: Pixels) -> f64 {
     let bounds = bounds.get();
     let width = f32::from(bounds.size.width).max(1.0);
-    let fraction = (f32::from(x - bounds.origin.x) / width).clamp(0.0, 1.0) as f64;
-    (fraction * max * 100.0).round() / 100.0
+    (f32::from(x - bounds.origin.x) / width).clamp(0.0, 1.0) as f64
 }
 
 impl RenderOnce for VolumeScrubber {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let bounds = Rc::new(Cell::new(Bounds::default()));
-        let paint_bounds = bounds.clone();
-        let (down_bounds, drag_bounds) = (bounds.clone(), bounds);
-        let (down, drag, mute) = (self.playback.clone(), self.playback.clone(), self.playback);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let max = self.max;
         let shown = if self.muted { 0.0 } else { self.volume };
-        let fill = (shown / max).clamp(0.0, 1.0) as f32;
+        let fill = (shown / max).clamp(0.0, 1.0);
+        let state = window.use_keyed_state(ElementId::Name("volume-scrub".into()), cx, |_, _| {
+            Scrub::new(fill)
+        });
+        let now = motion::now();
+        let reduced = motion::reduced(cx);
+        let frame = state.update(cx, |scrub, _| scrub.frame(fill, max, now, reduced));
+        if frame.animating {
+            window.request_animation_frame();
+        }
+        let bounds = Rc::new(Cell::new(Bounds::default()));
+        let paint_bounds = bounds.clone();
         let speaker = if self.muted || shown == 0.0 {
             Icon::VolumeX
         } else {
             Icon::Volume2
         };
-        div()
+        let color = motion::mix(theme::text_secondary(), theme::foreground(), frame.lit);
+        let width = VOLUME_WIDTH;
+        let preview = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(frame.preview.0 * width))
+            .w(px(frame.preview.1 * width))
+            .bg(theme::white(0.04))
+            .opacity(frame.preview_opacity);
+        let scrubber = div()
             .id("volume")
             .relative()
             .flex()
-            .w(px(VOLUME_WIDTH))
+            .w(px(width))
             .h(px(28.0))
             .items_center()
             .gap(px(12.0))
@@ -59,7 +84,7 @@ impl RenderOnce for VolumeScrubber {
             .bg(theme::white(0.045))
             .overflow_hidden()
             .text_size(px(13.0))
-            .text_color(theme::text_secondary())
+            .text_color(color)
             .child(
                 canvas(
                     move |bounds, _, _| paint_bounds.set(bounds),
@@ -68,35 +93,125 @@ impl RenderOnce for VolumeScrubber {
                 .absolute()
                 .inset_0(),
             )
+            .child(preview)
             .child(
                 div()
                     .absolute()
                     .top_0()
                     .bottom_0()
                     .left_0()
-                    .w(relative(fill))
+                    .w(px(frame.fill * width))
                     .bg(theme::white(0.08)),
             )
             .child(
                 div()
                     .id("mute")
-                    .child(icon(speaker, 15.0, theme::text_secondary()))
+                    .child(icon(speaker, 15.0, color))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, _, cx| {
-                        mute.update(cx, |playback, cx| playback.toggle_mute(cx))
+                    .on_click({
+                        let playback = self.playback.clone();
+                        move |_, _, cx| playback.update(cx, |playback, cx| playback.toggle_mute(cx))
                     }),
             )
             .child(div().flex_1())
-            .child(format!("{}%", (shown * 100.0).round()))
-            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                let value = value_at(&down_bounds, event.position.x, max);
-                down.update(cx, |playback, cx| playback.set_volume(value, cx));
-            })
-            .on_mouse_move(move |event, _, cx| {
-                if event.pressed_button == Some(MouseButton::Left) {
-                    let value = value_at(&drag_bounds, event.position.x, max);
-                    drag.update(cx, |playback, cx| playback.set_volume(value, cx));
-                }
-            })
+            .child(format!("{}%", (shown * 100.0).round()));
+        let scrubber = pointer(scrubber, &state, &bounds, &self.playback, max);
+        // The bubble sits outside the clipped pill, 30 px above it, centred on the pointer.
+        let bubble = frame.bubble.map(|(at, value, opacity, y)| {
+            div()
+                .absolute()
+                .top(px(-30.0 + y))
+                .left(px(at * width - 40.0))
+                .w(px(80.0))
+                .flex()
+                .justify_center()
+                .opacity(opacity)
+                .child(
+                    div()
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .rounded(px(8.0))
+                        .bg(theme::foreground())
+                        .text_size(px(12.0))
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .line_height(px(16.0))
+                        .text_color(theme::background())
+                        .child(format!("{}%", value.round())),
+                )
+        });
+        // Above 100 %, a tick marks where 100 % is.
+        let tick = (max > 1.0).then(|| {
+            div()
+                .absolute()
+                .top(px(-6.0))
+                .left(px(width / max as f32))
+                .w(px(1.0))
+                .h(px(4.0))
+                .bg(theme::white(0.30))
+        });
+        div()
+            .relative()
+            .flex_none()
+            .children(tick)
+            .child(scrubber)
+            .children(bubble)
     }
+}
+
+/// Hover, press and drag feed the scrubber's state and set the volume.
+fn pointer(
+    scrubber: gpui_kit::Stateful<gpui_kit::Div>,
+    state: &Entity<Scrub>,
+    bounds: &Rc<Cell<Bounds<Pixels>>>,
+    playback: &Entity<PlaybackStore>,
+    max: f64,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let (hover, down, moved, up, up_out) = (
+        state.clone(),
+        state.clone(),
+        state.clone(),
+        state.clone(),
+        state.clone(),
+    );
+    let (down_bounds, move_bounds) = (bounds.clone(), bounds.clone());
+    let (set, drag) = (playback.clone(), playback.clone());
+    scrubber
+        .on_hover(move |hovered, _, cx| {
+            hover.update(cx, |scrub, cx| {
+                scrub.hover(*hovered, motion::now());
+                cx.notify();
+            })
+        })
+        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+            let value = value_at(&down_bounds, event.position.x, max);
+            down.update(cx, |scrub, cx| {
+                scrub.press(motion::now());
+                cx.notify();
+            });
+            set.update(cx, |playback, cx| playback.set_volume(value, cx));
+        })
+        .on_mouse_move(move |event, _, cx| {
+            let at = local_fraction(&move_bounds, event.position.x);
+            let dragging = event.pressed_button == Some(MouseButton::Left);
+            moved.update(cx, |scrub, cx| {
+                scrub.pointer_at(at, dragging);
+                cx.notify();
+            });
+            if dragging {
+                let value = value_at(&move_bounds, event.position.x, max);
+                drag.update(cx, |playback, cx| playback.set_volume(value, cx));
+            }
+        })
+        .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+            up.update(cx, |scrub, cx| {
+                scrub.release();
+                cx.notify();
+            })
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+            up_out.update(cx, |scrub, cx| {
+                scrub.release();
+                cx.notify();
+            })
+        })
 }
