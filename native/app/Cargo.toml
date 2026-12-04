@@ -5,8 +5,10 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# macOS names an unbundled app after its binary: the menu bar, the app switcher, the Dock and
+# Now Playing all show this name until the app is bundled.
 [[bin]]
-name = "playhead-app"
+name = "Playhead"
 path = "src/main.rs"
 
 [dependencies]

@@ -663,8 +663,12 @@ screen and what differs.
 - Dialogs: they open with Electron's scrim fade and the panel's spring rise and fade, without
   the slight scale and blur (GPUI elements have neither), and close with Electron's exit (the
   panel sinks 10 px and fades while the scrim fades).
-- Menu: run unbuilt (`cargo run`), macOS titles the app menu "playhead-app"; a bundle shows
-  "Playhead". Electron's Reload, Developer Tools and zoom items are left out.
+- Menu: the binary is named `Playhead` (the crate stays `playhead-app`), because macOS names an
+  unbundled app after its binary in the menu bar, the app switcher, the Dock and Now Playing.
+  The About panel is given the icon, since unbundled AppKit has none and shows a folder. An
+  Info.plist linked into the binary would fix the menu bar only, and with a bundle identifier
+  in it GPUI asks for the notification centre and AppKit aborts. Electron's Reload, Developer
+  Tools and zoom items are left out.
 - Menu: Check for Updates shows a "not in this build yet" toast until the updater (M6).
 - Windows: the tray, hide-on-close and SMTC are written but untested; they need a run on
   Windows (build, close the window, click the tray icon, use both menu items, press a media key).
