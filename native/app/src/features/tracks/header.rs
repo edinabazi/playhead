@@ -158,7 +158,6 @@ impl TrackListHeader {
                     .h(px(theme::ROW_HEAD))
                     .items_center()
                     .gap(px(theme::SPACE_2))
-                    .when(column.numeric(), |button| button.justify_end())
                     .when(direction.is_some(), |button| {
                         button.text_color(theme::ink())
                     })

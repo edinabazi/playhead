@@ -88,10 +88,6 @@ impl TrackColumn {
         }
     }
 
-    pub fn numeric(self) -> bool {
-        matches!(self, Self::Year | Self::Bpm | Self::Duration)
-    }
-
     /// Cell text; missing values show an em dash.
     pub fn format(self, track: &LibraryTrack, musical_key: Option<&str>) -> String {
         let text = |value: Option<&str>| value.filter(|v| !v.is_empty()).map(str::to_string);

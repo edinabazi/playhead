@@ -155,7 +155,6 @@ impl TrackRow {
             .truncate()
             .text_style(TextStyle::Caption)
             .text_color(theme::muted())
-            .when(column.numeric(), |cell| cell.text_right())
             .child(text)
     }
 
