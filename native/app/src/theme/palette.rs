@@ -1,0 +1,200 @@
+//! The design system's colours (`tokens.json` in the Playhead design system), dark and light.
+//! Views call the functions below; the palette they read follows the app's appearance, which
+//! [`set_appearance`] switches at run time. A global keeps the ~150 views free of a theme
+//! argument: GPUI re-renders every window when the appearance changes, so each read is current.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::LazyLock;
+
+use gpui_kit::{rgb, rgba, Hsla};
+use playhead_model::records::MarkerColor;
+use playhead_model::settings::Appearance;
+
+pub struct Palette {
+    /// The window, the sidebar column and a dialog's sidebar.
+    pub frame: Hsla,
+    /// The page card, dialogs and menus' base. Content sits on it.
+    pub ground: Hsla,
+    /// Text and icons that matter; the one filled button; played waveform bars.
+    pub ink: Hsla,
+    /// Text and icons on an ink fill.
+    pub on_ink: Hsla,
+    /// Secondary lines, artists, times, counts, resting icons. At least 4.5:1 everywhere.
+    pub muted: Hsla,
+    /// Placeholders and the loading waveform. Never text.
+    pub faint: Hsla,
+    /// The unplayed waveform, a switch's track when off, a slider's rail. 3:1 on ground.
+    pub line_strong: Hsla,
+    /// 1 px rules: the page card's edge, under a column head, the edge of glass.
+    pub hairline: Hsla,
+    /// The selected row, a segmented control's track, a field's fill.
+    pub wash: Hsla,
+    /// What the pointer is over.
+    pub hover: Hsla,
+    /// The floating player and menus over content, with a blur behind.
+    pub glass: Hsla,
+    /// Behind a dialog.
+    pub scrim: Hsla,
+    /// A destructive action's word. Never a fill.
+    pub danger: Hsla,
+    /// Playhead's yellow. The 1.0 app draws nothing in it; see the design system.
+    pub brand: Hsla,
+    pub on_brand: Hsla,
+    /// `shadow-floating` and `shadow-overlay`: their colour; offsets live in `metrics`.
+    pub shadow_floating: Hsla,
+    pub shadow_overlay: Hsla,
+    markers: [Hsla; 8],
+}
+
+fn hex(value: u32) -> Hsla {
+    rgb(value).into()
+}
+
+fn hexa(value: u32) -> Hsla {
+    rgba(value).into()
+}
+
+static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
+    frame: hex(0x131313),
+    ground: hex(0x1c1c1c),
+    ink: hex(0xededed),
+    on_ink: hex(0x1c1c1c),
+    muted: hex(0x949494),
+    faint: hex(0x525252),
+    line_strong: hex(0x6b6b6b),
+    hairline: hex(0x333333),
+    wash: hex(0x2d2d2d),
+    hover: hex(0x262626),
+    glass: hexa(0x1c1c_1cb8),
+    scrim: hexa(0x0000_0080),
+    danger: hex(0xff6467),
+    brand: hex(0xffff00),
+    on_brand: hex(0x353500),
+    shadow_floating: hexa(0x0000_0066),
+    shadow_overlay: hexa(0x0000_008c),
+    markers: [
+        0xffff00, 0xff9a1f, 0xff4545, 0xff5fc4, 0xa874ff, 0x3d8bff, 0x2fe0e0, 0x45e070,
+    ]
+    .map(hex),
+});
+
+static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
+    frame: hex(0xf4f4f4),
+    ground: hex(0xffffff),
+    ink: hex(0x171717),
+    on_ink: hex(0xffffff),
+    muted: hex(0x6b6b6b),
+    faint: hex(0xd4d4d4),
+    line_strong: hex(0x9e9e9e),
+    hairline: hex(0xe8e8e8),
+    wash: hex(0xefefef),
+    hover: hex(0xf6f6f6),
+    glass: hexa(0xffff_ffb8),
+    scrim: hexa(0x0000_0033),
+    danger: hex(0xc62828),
+    brand: hex(0xffff00),
+    on_brand: hex(0x353500),
+    shadow_floating: hexa(0x0000_0024),
+    shadow_overlay: hexa(0x0000_004d),
+    // Darker so a marker's flag holds 3:1 on white.
+    markers: [
+        0x8f7f00, 0xc96a00, 0xd12c2c, 0xc4308f, 0x7a45d6, 0x1f63d1, 0x0f8f8f, 0x1f9a45,
+    ]
+    .map(hex),
+});
+
+static LIGHT_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Switches every colour read after this call. The caller refreshes the windows.
+pub fn set_appearance(appearance: Appearance) {
+    LIGHT_ACTIVE.store(appearance == Appearance::Light, Ordering::Relaxed);
+}
+
+pub fn appearance() -> Appearance {
+    if LIGHT_ACTIVE.load(Ordering::Relaxed) {
+        Appearance::Light
+    } else {
+        Appearance::Dark
+    }
+}
+
+pub fn palette() -> &'static Palette {
+    match appearance() {
+        Appearance::Dark => &DARK,
+        Appearance::Light => &LIGHT,
+    }
+}
+
+pub fn frame() -> Hsla {
+    palette().frame
+}
+pub fn ground() -> Hsla {
+    palette().ground
+}
+pub fn ink() -> Hsla {
+    palette().ink
+}
+pub fn on_ink() -> Hsla {
+    palette().on_ink
+}
+pub fn muted() -> Hsla {
+    palette().muted
+}
+pub fn faint() -> Hsla {
+    palette().faint
+}
+pub fn line_strong() -> Hsla {
+    palette().line_strong
+}
+pub fn hairline() -> Hsla {
+    palette().hairline
+}
+pub fn wash() -> Hsla {
+    palette().wash
+}
+pub fn hover() -> Hsla {
+    palette().hover
+}
+pub fn glass() -> Hsla {
+    palette().glass
+}
+pub fn scrim() -> Hsla {
+    palette().scrim
+}
+pub fn danger() -> Hsla {
+    palette().danger
+}
+
+/// A marker the person coloured, as a flag over the waveform.
+pub fn marker_color(color: Option<MarkerColor>) -> Hsla {
+    let index = match color.unwrap_or_default() {
+        MarkerColor::Yellow => 0,
+        MarkerColor::Orange => 1,
+        MarkerColor::Red => 2,
+        MarkerColor::Pink => 3,
+        MarkerColor::Purple => 4,
+        MarkerColor::Blue => 5,
+        MarkerColor::Cyan => 6,
+        MarkerColor::Green => 7,
+    };
+    palette().markers[index]
+}
+
+/// `color` at `alpha` of its own opacity, for fades and scrims built on a token.
+pub fn alpha(mut color: Hsla, alpha: f32) -> Hsla {
+    color.a *= alpha;
+    color
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn appearance_switches_the_palette() {
+        set_appearance(Appearance::Light);
+        assert_eq!(ink(), hex(0x171717));
+        set_appearance(Appearance::Dark);
+        assert_eq!(ink(), hex(0xededed));
+    }
+}

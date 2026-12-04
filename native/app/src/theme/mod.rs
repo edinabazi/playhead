@@ -1,15 +1,31 @@
-//! Design tokens taken from the Electron renderer's `index.css`. Views use these, never literals.
+//! Design tokens from the Playhead design system. Views use these, never literals.
 
-// The token set is the full palette from index.css; features pick from it as they land.
+// The token set is the design system's full set; views pick from it as they move over, and
+// the last step of the design system pass drops these allowances.
 #[allow(dead_code)]
 pub mod colors;
 mod component;
 #[allow(dead_code)]
+pub mod curves;
+#[allow(dead_code)]
 pub mod fonts;
+mod look;
 #[allow(dead_code)]
 pub mod metrics;
+#[allow(dead_code)]
+pub mod palette;
+#[allow(dead_code)]
+pub mod typography;
 
 pub use colors::*;
 pub use component::install as install_component_theme;
 pub use fonts::*;
+pub use look::follow as follow_theme;
 pub use metrics::*;
+#[allow(unused_imports)]
+pub use palette::{
+    alpha, appearance, danger, faint, frame, glass, ground, hairline, hover, ink, line_strong,
+    marker_color, muted, on_ink, scrim, set_appearance, wash,
+};
+#[allow(unused_imports)]
+pub use typography::{TextStyle, TypeStyled};

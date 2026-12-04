@@ -164,6 +164,18 @@ pub struct AppearanceSettings {
     /// setting; the value is kept so the file round-trips for Electron.
     #[serde(serialize_with = "crate::records::js_number::num")]
     pub window_corner_radius: f64,
+    /// Auto, Light or Dark. Native only: Electron keeps its own dark look.
+    #[serde(
+        deserialize_with = "super::look::or_default",
+        skip_serializing_if = "super::look::is_default"
+    )]
+    pub theme: super::ThemePreference,
+    /// Player on top or floating over the list. Native only.
+    #[serde(
+        deserialize_with = "super::look::or_default",
+        skip_serializing_if = "super::look::is_default"
+    )]
+    pub layout: super::PlayerLayout,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -174,6 +186,8 @@ impl Default for AppearanceSettings {
             app_transparency: 95.0,
             reduce_motion: false,
             window_corner_radius: 49.0,
+            theme: super::ThemePreference::default(),
+            layout: super::PlayerLayout::default(),
             extra: Extra::new(),
         }
     }

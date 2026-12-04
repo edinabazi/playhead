@@ -369,6 +369,32 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   one clock, as Framer runs one transition per property, and every slide-and-fade uses it
   (dialogs, the Sound panel, tooltips, queue sections and rows, the playing bars).
 
+## Design system pass
+
+Ed moved the GPUI app off Electron parity and onto the Playhead design system
+(https://claude.ai/artifact/X6553ZRLGMEd1McnZuXkSF): Quo's Mac tokens at Roomy, monochrome
+with the brand yellow unused in 1.0, two layouts (player on top, floating player), settings
+without boxes, the system font on the Mac and Inter elsewhere. The parity list below stops
+applying to looks; behaviour still follows Electron.
+
+Each step ends with clippy, the workspace tests, a debug-build screenshot against scratch data,
+and a commit.
+
+- **DS0. Tokens.** `theme/` holds the design system's colours (dark and light, switched at run
+  time), type styles (with Inter's tracking off the Mac), spacing, radii and motion curves.
+  Settings gain Theme (Auto, Light, Dark) and Layout (player on top, floating player).
+- **DS1. Window and sidebar.** The window is `frame`; the sidebar sits on it unboxed; the page
+  is one `ground` card with a hairline edge. Sidebar rows are 40 px with one travelling pill.
+- **DS2. Track list.** Rows, header, the playing row, selection and the page heading.
+- **DS3. Player on top.** Track info, waveform (ink and line-strong), transport, volume, markers.
+- **DS4. Floating player.** The second layout, on glass over the list, chosen in Settings.
+- **DS5. Settings.** Every pane as headed sections of floating rows; one filled Save.
+- **DS6. Menus, tooltips and toasts.** Glass, radii and the travelling menu highlight.
+- **DS7. Dialogs and panels.** Search, metadata, smart playlists, queue, lyrics, Sound and EQ,
+  duplicates, the library browser.
+- **DS8. Light theme and sweep.** Light across every view, Lucide at a 1.5 stroke, and no
+  colour or size literals left in views.
+
 ## Motion inventory
 
 Every Framer Motion use in the renderer (framer-motion 12.43), to be ported with the same

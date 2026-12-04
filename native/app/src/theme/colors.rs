@@ -1,174 +1,126 @@
-//! Colours from `index.css` (`:root` and `@theme`).
+//! The Electron colour names views still use, each pointed at the design system's palette so
+//! the whole app follows it (and the appearance) while views move over one by one. New code
+//! uses `palette`'s names; these go in the last step of the design system pass.
 
-use gpui_kit::{rgb, rgba, Hsla};
+use gpui_kit::Hsla;
+
+use super::palette::{self, alpha, palette};
 
 pub fn foreground() -> Hsla {
-    rgb(0xffffff).into()
+    palette().ink
 }
-/// `--background`: the near-black the window is painted on, used for text on white.
+/// Text on a white (ink) fill.
 pub fn background() -> Hsla {
-    rgb(0x050503).into()
+    palette().on_ink
 }
-/// `--text-secondary`, `--muted-foreground`.
 pub fn text_secondary() -> Hsla {
-    rgb(0xa6a6a2).into()
+    palette().muted
 }
-/// `--text-tertiary`.
 pub fn text_tertiary() -> Hsla {
-    rgb(0x787672).into()
+    palette().muted
 }
-/// `--brand-primary`.
+/// Electron's yellow. The 1.0 app draws in ink where Electron used it (the design system keeps
+/// the brand yellow out of the interface).
 pub fn primary() -> Hsla {
-    rgb(0xffff00).into()
+    palette().ink
 }
 pub fn primary_foreground() -> Hsla {
-    rgb(0x353500).into()
+    palette().on_ink
 }
-/// `--menu-item-foreground`.
+pub fn primary_alpha(value: f32) -> Hsla {
+    alpha(palette().ink, value)
+}
 pub fn menu_item_foreground() -> Hsla {
-    rgb(0xb6b6b2).into()
+    palette().ink
 }
 pub fn menu_hover() -> Hsla {
-    white(0.14)
+    palette().wash
 }
-/// The menus' `bg-[rgba(10,10,10,0.96)]`.
 pub fn menu_background() -> Hsla {
-    rgba(0x0a0a_0af5).into()
+    palette().glass
 }
-/// Menus' `border-border/60`.
 pub fn menu_border() -> Hsla {
-    white(0.12)
+    palette().hairline
 }
 pub fn border() -> Hsla {
-    white(0.2)
+    palette().hairline
 }
 pub fn input() -> Hsla {
-    white(0.16)
+    palette().wash
 }
-/// `--surface-track-active`.
 pub fn surface_active() -> Hsla {
-    white(0.15)
+    palette().wash
 }
-/// `--surface-track-hover`.
 pub fn surface_hover() -> Hsla {
-    white(0.045)
+    palette().hover
 }
-/// The sidebar card: `bg-[rgba(0,0,0,0.2)]`.
+/// The sidebar sits straight on the window: no fill of its own.
 pub fn sidebar_background() -> Hsla {
-    black(0.2)
+    alpha(palette().frame, 0.0)
 }
-/// Menus and dialogs: `--panel-glass`.
 pub fn panel_glass() -> Hsla {
-    rgba(0x0000_009e).into()
+    palette().glass
 }
 pub fn popover_background() -> Hsla {
-    rgba(0x1c1c_1bf5).into()
+    palette().glass
 }
 
-pub fn white(alpha: f32) -> Hsla {
-    Hsla {
-        h: 0.0,
-        s: 0.0,
-        l: 1.0,
-        a: alpha,
-    }
+/// Ink at `alpha`: the Electron views' white overlays, which follow the theme this way.
+pub fn white(value: f32) -> Hsla {
+    alpha(palette().ink, value)
 }
 
-pub fn black(alpha: f32) -> Hsla {
+/// Shadows and scrims: black in both themes.
+pub fn black(value: f32) -> Hsla {
     Hsla {
         h: 0.0,
         s: 0.0,
         l: 0.0,
-        a: alpha,
+        a: value,
     }
 }
 
-pub fn primary_alpha(alpha: f32) -> Hsla {
-    let mut color = primary();
-    color.a = alpha;
-    color
-}
-
-/// The window tint over the native blur. Electron's `html.native-backdrop .app-shell` maps the
-/// transparency setting (0..100) onto the tint's opacity with
-/// `clamp(0.15, (t - 0.35) / 0.65, 1)`, so 100 is fully opaque and low values let the blur show.
+/// How opaque the window is over the native blur. The transparency setting (0..100) maps onto
+/// the frame's opacity with Electron's `clamp(0.15, (t - 0.35) / 0.65, 1)`, so 100 is opaque.
 pub fn shell_alpha(app_transparency: f64) -> f32 {
     let t = (app_transparency / 100.0).clamp(0.0, 1.0);
     ((t - 0.35) / 0.65).clamp(0.15, 1.0) as f32
 }
 
-pub fn shell_top(alpha: f32) -> Hsla {
-    let mut color: Hsla = rgb(0x141413).into();
-    color.a = alpha;
-    color
+/// The window: `frame` at the transparency setting's opacity.
+pub fn window_frame(app_transparency: f64) -> Hsla {
+    alpha(palette().frame, shell_alpha(app_transparency))
 }
 
-pub fn shell_bottom(alpha: f32) -> Hsla {
-    let mut color: Hsla = rgb(0x0c0c0b).into();
-    color.a = alpha;
-    color
-}
-
-/// Marker colours, close to rekordbox and Serato hot cues (`marker-colors.ts`).
-pub fn marker_color(color: Option<playhead_model::records::MarkerColor>) -> Hsla {
-    use playhead_model::records::MarkerColor;
-    let hex = match color.unwrap_or_default() {
-        MarkerColor::Yellow => 0xffff00,
-        MarkerColor::Orange => 0xff9a1f,
-        MarkerColor::Red => 0xff4545,
-        MarkerColor::Pink => 0xff5fc4,
-        MarkerColor::Purple => 0xa874ff,
-        MarkerColor::Blue => 0x3d8bff,
-        MarkerColor::Cyan => 0x2fe0e0,
-        MarkerColor::Green => 0x45e070,
-    };
-    gpui_kit::rgb(hex).into()
-}
-
-/// The level meters' panel (`meter-drawing.ts`).
+/// The level meters' panel and labels.
 pub fn meter_background() -> Hsla {
-    rgb(0x0a0a09).into()
+    palette().frame
 }
-
-/// The level meters' L/R and dB labels.
 pub fn meter_label() -> Hsla {
-    rgb(0x8a8884).into()
+    palette().muted
 }
 
-/// The Sound panel (`bg-[rgba(10,10,10,0.96)]`).
 pub fn sound_panel_background() -> Hsla {
-    rgba(0x0a0a_0af5).into()
+    palette().ground
 }
 
-/// The LIM badge while the limiter works: border `red-400/60`, fill `red-500/15`, text
-/// `red-300`.
+/// The LIM badge while the limiter works: a danger word in a hairline ring, no fill.
 pub fn limiter_active() -> (Hsla, Hsla, Hsla) {
-    (
-        rgba(0xf871_7199).into(),
-        rgba(0xef44_4426).into(),
-        rgb(0xfca5a5).into(),
-    )
+    let danger = palette::danger();
+    (alpha(danger, 0.6), alpha(danger, 0.0), danger)
 }
 
-/// Destructive buttons: Tailwind v4 `red-500`, `red-400` on hover.
-pub fn danger() -> Hsla {
-    rgb(0xfb2c36).into()
-}
 pub fn danger_hover() -> Hsla {
-    rgb(0xff6467).into()
+    palette::danger()
 }
-/// The search panel: `bg-[rgba(8,8,8,0.97)]`.
 pub fn search_background() -> Hsla {
-    rgba(0x0808_08fd).into()
+    palette().ground
 }
-/// Dialog panels: `bg-[rgba(10,10,10,0.96)]` with `backdrop-blur-3xl`. GPUI has no backdrop
-/// blur, so the panel is nearly opaque to hide the app under it the way the blur does.
 pub fn dialog_background() -> Hsla {
-    rgba(0x0a0a_0afc).into()
+    palette().ground
 }
-/// The folder toast's initial tile: `bg-white/10`.
 pub fn tile_background() -> Hsla {
-    white(0.1)
+    palette().wash
 }
 
 #[cfg(test)]

@@ -1,6 +1,49 @@
-//! Sizes, radii and durations from the Electron layout.
+//! Sizes and radii. The design system's tokens come first; the Electron values below them go as
+//! each view moves onto the design system (`docs/gpui-rewrite.md`, Design system pass).
 
 use std::time::Duration;
+
+/// A 4 px grid: `space-1` to `space-9`.
+pub const SPACE_1: f32 = 2.0;
+pub const SPACE_2: f32 = 4.0;
+pub const SPACE_3: f32 = 8.0;
+pub const SPACE_4: f32 = 10.0;
+pub const SPACE_5: f32 = 12.0;
+pub const SPACE_6: f32 = 16.0;
+pub const SPACE_7: f32 = 20.0;
+pub const SPACE_8: f32 = 24.0;
+/// Between sections on a page. Space, not a box, separates them.
+pub const SPACE_9: f32 = 32.0;
+
+/// A sidebar row.
+pub const ROW_SIDEBAR: f32 = 40.0;
+/// A settings row's least height; it grows with a two-line description.
+pub const ROW_SETTING: f32 = 56.0;
+/// A track row, with `ART_ROW` artwork.
+pub const ROW_TRACK: f32 = 56.0;
+/// The sidebar column, on `frame`.
+pub const SIDEBAR_COLUMN: f32 = 236.0;
+pub const ART_ROW: f32 = 40.0;
+pub const ART_PLAYER: f32 = 56.0;
+
+/// Segments inside a control; keycaps.
+pub const RADIUS_XS: f32 = 5.0;
+/// Rows, icon buttons, artwork.
+pub const RADIUS_SM: f32 = 8.0;
+/// The page card; fields.
+pub const RADIUS_MD: f32 = 10.0;
+/// Menus, popovers, dialogs, the floating player.
+pub const RADIUS_LG: f32 = 14.0;
+/// Large artwork.
+pub const RADIUS_XL: f32 = 20.0;
+/// Buttons with words, chips, switches, Play.
+pub const RADIUS_FULL: f32 = 9999.0;
+
+/// `shadow-floating` and `shadow-overlay`: offset and blur (colours in `palette`).
+pub const SHADOW_FLOATING_Y: f32 = 8.0;
+pub const SHADOW_FLOATING_BLUR: f32 = 20.0;
+pub const SHADOW_OVERLAY_Y: f32 = 14.0;
+pub const SHADOW_OVERLAY_BLUR: f32 = 30.0;
 
 /// `p-4` and `gap-4` on `.app-shell`.
 pub const SHELL_PADDING: f32 = 16.0;

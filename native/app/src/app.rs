@@ -12,7 +12,7 @@ mod shortcuts;
 pub use shortcuts::bind as bind_keys;
 
 use gpui_kit::{
-    div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, Context, Entity,
+    div, prelude::*, px, AnyElement, App, Context, Entity,
     ExternalPaths, FocusHandle, IntoElement, ParentElement, Render, SharedString, Styled,
     Subscription, Task, Window,
 };
@@ -104,14 +104,23 @@ impl PlayheadApp {
                 subscriptions.push(cx.subscribe(&library, Self::on_library));
                 subscriptions.push(cx.subscribe_in(&sidebar, window, Self::on_sidebar));
                 subscriptions.push(cx.subscribe_in(&tracks, window, Self::on_tracks));
-                let reduce = |library: &Entity<LibraryStore>, cx: &mut App| {
-                    let reduced = library.read(cx).shell().settings.appearance.reduce_motion;
+                // Reduce motion and the theme follow the saved settings; the theme also follows
+                // the system's appearance while it is Auto.
+                let look = |library: &Entity<LibraryStore>, cx: &mut App| {
+                    let appearance = &library.read(cx).shell().settings.appearance;
+                    let (reduced, preference) = (appearance.reduce_motion, appearance.theme);
                     crate::widgets::motion::set_reduced(reduced, cx);
+                    theme::follow_theme(preference, cx);
                 };
-                reduce(&library, cx);
+                look(&library, cx);
                 subscriptions.push(cx.observe(&library, move |_, library, cx| {
-                    reduce(&library, cx);
+                    look(&library, cx);
                     cx.notify();
+                }));
+                let library_for_system = library.clone();
+                subscriptions.push(cx.observe_window_appearance(window, move |_, _, cx| {
+                    let preference = library_for_system.read(cx).shell().settings.appearance.theme;
+                    theme::follow_theme(preference, cx);
                 }));
                 let scan = cx.new(|_| ScanStore::new(library.clone()));
                 subscriptions.push(cx.subscribe(&scan, Self::on_scan));
@@ -269,7 +278,7 @@ impl PlayheadApp {
 
 impl Render for PlayheadApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let alpha = theme::shell_alpha(self.app_transparency(cx));
+        let transparency = self.app_transparency(cx);
         let root = frame::drag_root(div().id("app-shell").track_focus(&self.focus));
         self.on_shortcuts(root, cx)
             .size_full()
@@ -282,11 +291,7 @@ impl Render for PlayheadApp {
             .font_family(theme::sans_family())
             .text_color(theme::foreground())
             .text_size(px(theme::TEXT_BASE))
-            .bg(linear_gradient(
-                180.0,
-                linear_color_stop(theme::shell_top(alpha), 0.0),
-                linear_color_stop(theme::shell_bottom(alpha), 1.0),
-            ))
+            .bg(theme::window_frame(transparency))
             .child(
                 frame::drag_region(div())
                     .flex()

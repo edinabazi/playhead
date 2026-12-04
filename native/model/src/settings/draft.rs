@@ -108,6 +108,8 @@ impl SettingsDraft {
         let (draft, saved) = (&self.appearance, &saved.appearance);
         draft.app_transparency != saved.app_transparency
             || draft.reduce_motion != saved.reduce_motion
+            || draft.theme != saved.theme
+            || draft.layout != saved.layout
     }
 
     pub fn telemetry_changed(&self, saved: &AppSettings) -> bool {
