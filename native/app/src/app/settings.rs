@@ -39,6 +39,13 @@ impl PlayheadApp {
                     app.update(cx, |this, cx| this.add_folder(window, cx)).ok();
                 }
             }),
+            rescan: Rc::new({
+                let app = app.clone();
+                move |window, cx| {
+                    app.update(cx, |this, cx| this.rescan_library(window, cx))
+                        .ok();
+                }
+            }),
             remove_folder: Rc::new({
                 let app = app.clone();
                 move |folder_id, window, cx| {

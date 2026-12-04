@@ -85,8 +85,11 @@ impl PlayheadApp {
             SidebarEvent::ToggleQueue => views
                 .playback
                 .update(cx, |playback, cx| playback.toggle_queue_panel(cx)),
-            // Folder picking, import and export land in M5.
-            other => log::info!("sidebar action not wired yet: {other:?}"),
+            SidebarEvent::AddFolder => self.add_folder(window, cx),
+            SidebarEvent::ImportPlaylist => self.import_playlist(window, cx),
+            SidebarEvent::ExportPlaylist(id, format) => {
+                self.export_playlist(id.clone(), *format, window, cx)
+            }
         }
     }
 

@@ -4,6 +4,7 @@ mod dialogs;
 mod editors;
 mod events;
 mod library_ops;
+mod playlists;
 mod search;
 mod settings;
 mod shortcuts;
@@ -12,8 +13,8 @@ pub use shortcuts::bind as bind_keys;
 
 use gpui_kit::{
     div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Entity,
-    FocusHandle, IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Task,
-    Window,
+    ExternalPaths, FocusHandle, IntoElement, ParentElement, Render, SharedString, Styled,
+    Subscription, Task, Window,
 };
 use playhead_model::paths::DataPaths;
 
@@ -23,7 +24,9 @@ use crate::features::queue::QueuePanel;
 use crate::features::sidebar::Sidebar;
 use crate::features::toasts::Toasts;
 use crate::features::tracks::TrackList;
-use crate::stores::{LibraryStore, PlaybackStore, ToastStore, TrackListStore};
+use crate::platform::menu::CheckForUpdates;
+use crate::platform::now_playing::NowPlaying;
+use crate::stores::{LibraryStore, PlaybackStore, ScanStore, ToastStore, TrackListStore};
 use crate::{theme, window as frame};
 
 /// The open library and the views over it. `None` when the database could not be opened.
@@ -36,6 +39,8 @@ struct Views {
     player: Entity<Player>,
     toasts: Entity<ToastStore>,
     toast_view: Entity<Toasts>,
+    scan: Entity<ScanStore>,
+    _now_playing: Option<Entity<NowPlaying>>,
 }
 
 pub struct PlayheadApp {
@@ -83,6 +88,15 @@ impl PlayheadApp {
                 subscriptions.push(cx.subscribe_in(&sidebar, window, Self::on_sidebar));
                 subscriptions.push(cx.subscribe_in(&tracks, window, Self::on_tracks));
                 subscriptions.push(cx.observe(&library, |_, _, cx| cx.notify()));
+                let scan = cx.new(|_| ScanStore::new(library.clone()));
+                subscriptions.push(cx.subscribe(&scan, Self::on_scan));
+                // Quitting stops a running scan instead of waiting for it.
+                let scan_on_quit = scan.clone();
+                subscriptions.push(cx.on_app_quit(move |_, cx| {
+                    scan_on_quit.read(cx).cancel();
+                    async {}
+                }));
+                let now_playing = NowPlaying::start(playback.clone(), cx);
                 Ok(Views {
                     library,
                     sidebar,
@@ -92,12 +106,18 @@ impl PlayheadApp {
                     player,
                     toasts,
                     toast_view,
+                    scan,
+                    _now_playing: now_playing,
                 })
             }
             Err(error) => Err(format!("Could not open the library: {error}").into()),
         };
         let focus = cx.focus_handle();
         shortcuts::focus_root(window, &focus, cx);
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |this, cx| this.rescan_on_launch(cx));
+        })
+        .detach();
         Self {
             paths,
             focus,
@@ -242,6 +262,13 @@ impl Render for PlayheadApp {
                             .h(px(theme::TOP_DRAG_HEIGHT)),
                     ),
             )
+            // Folders dropped anywhere on the window are added, as on Electron's sidebar and list.
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.add_folder_paths(paths.paths().to_vec(), cx)
+            }))
+            .on_action(cx.listener(|this, _: &CheckForUpdates, _, cx| {
+                this.not_yet("Checking for updates", cx)
+            }))
             .children(self.overlays())
     }
 }

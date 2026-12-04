@@ -23,6 +23,11 @@ pub enum ToastKind {
         track: Box<LibraryTrack>,
         detail: Option<String>,
     },
+    /// "Folder added" with the folder's initial, its name and how many tracks were scanned.
+    Folder {
+        name: String,
+        tracks: usize,
+    },
 }
 
 pub struct ToastItem {
@@ -58,7 +63,7 @@ impl ToastStore {
         self.next_id += 1;
         let duration = match kind {
             ToastKind::Message { .. } => SIMPLE,
-            ToastKind::Track { .. } => RICH,
+            ToastKind::Track { .. } | ToastKind::Folder { .. } => RICH,
         };
         self.items.push(ToastItem { id, kind });
         let timer = cx.spawn(async move |this, cx| {

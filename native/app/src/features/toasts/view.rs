@@ -105,6 +105,71 @@ fn track(
         )
 }
 
+/// `showFolderActionToast`: the folder's initial on a tile, then its name and track count.
+fn folder(name: &str, tracks: usize) -> impl IntoElement {
+    let initial = name
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_default();
+    let count = format!(
+        "{tracks} {} scanned",
+        if tracks == 1 { "track" } else { "tracks" }
+    );
+    card(320.0)
+        .rounded(px(20.0))
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .p(px(12.0))
+        .child(
+            div()
+                .flex_none()
+                .size(px(48.0))
+                .rounded(px(14.0))
+                .bg(theme::tile_background())
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(16.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::primary())
+                .child(initial),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .line_height(px(16.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::primary())
+                        .child("Folder added"),
+                )
+                .child(
+                    div()
+                        .mt(px(2.0))
+                        .truncate()
+                        .text_size(px(13.0))
+                        .line_height(px(16.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name.to_string()),
+                )
+                .child(
+                    div()
+                        .mt(px(2.0))
+                        .truncate()
+                        .text_size(px(12.0))
+                        .line_height(px(16.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme::text_secondary())
+                        .child(count),
+                ),
+        )
+}
+
 fn toast(item: &ToastItem) -> gpui_kit::AnyElement {
     match &item.kind {
         ToastKind::Message { text, tone } => message(text, *tone).into_any_element(),
@@ -113,6 +178,7 @@ fn toast(item: &ToastItem) -> gpui_kit::AnyElement {
             track: t,
             detail,
         } => track(action, t, detail.as_deref()).into_any_element(),
+        ToastKind::Folder { name, tracks } => folder(name, *tracks).into_any_element(),
     }
 }
 

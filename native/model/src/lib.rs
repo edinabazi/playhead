@@ -18,6 +18,7 @@ pub mod paths;
 pub mod playback_loop;
 pub mod player;
 pub mod playlist_format;
+pub mod playlist_io;
 pub mod positions;
 pub mod queue;
 pub mod records;

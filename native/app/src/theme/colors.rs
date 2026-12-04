@@ -154,6 +154,10 @@ pub fn search_background() -> Hsla {
 pub fn dialog_background() -> Hsla {
     rgba(0x0a0a_0afc).into()
 }
+/// The folder toast's initial tile: `bg-white/10`.
+pub fn tile_background() -> Hsla {
+    white(0.1)
+}
 
 #[cfg(test)]
 mod tests {

@@ -316,6 +316,24 @@ impl PlaybackStore {
         }
     }
 
+    /// Seeks to `seconds` (Now Playing's scrubber).
+    pub fn seek_to(&mut self, seconds: f64, cx: &mut Context<Self>) {
+        if self.track.is_some() {
+            self.player.seek(seconds.max(0.0));
+            cx.notify();
+        }
+    }
+
+    /// The saved seek step, which the system's skip buttons use too.
+    pub fn seek_step(&self, cx: &gpui_kit::App) -> f64 {
+        self.library
+            .read(cx)
+            .shell()
+            .settings
+            .playback
+            .seek_step_seconds
+    }
+
     pub fn seek_by(&mut self, seconds: f64, cx: &mut Context<Self>) {
         let position = self.player.status().position;
         self.player.seek(position + seconds);

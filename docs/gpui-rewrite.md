@@ -247,6 +247,22 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   (tags read from the file, only edited fields written, MP3/FLAC/WAV), and the toast stack with
   Electron's message and track toasts. Dialogs stack, and focus returns to the one below.
 
+- **M5 done (4 Dec 2026).** macOS menu bar with `menu.ts`'s items (About, Check for Updates,
+  Services, Hide/Hide Others/Show All, Quit; File › Close Window; Edit; View with the system's
+  full-screen item; Window; Help) and its shortcuts; the standard About panel named "Playhead"
+  with the version, and the Playhead icon on the Dock. Closing the window hides the app so
+  playback keeps going, and clicking the Dock icon brings it back (Electron's tray is Windows and
+  Linux only). Now Playing and media keys through `souvlaki`: title, artist, album, cover,
+  duration and position, and play/pause/next/previous/seek from the system. Add Folder (sidebar
+  and Settings) opens the folder picker; folders dropped on the window are added; scans run on a
+  background thread, one at a time, with "Scanning..." in the Folders group and Electron's
+  folder toast. Rescan on launch (the setting, or folders scanned by an older metadata version),
+  Settings › Advanced › Rebuild index, and saving new file formats all rescan. Playlist import
+  (M3U/M3U8, Playhead JSON, rekordbox XML, Traktor NML, Serato crates) and export (M3U,
+  Playhead JSON, rekordbox XML, Traktor NML) are ported to `playhead-model::playlist_io` with
+  Electron's matching rules and toast wording; a rekordbox export of a 42-track playlist
+  re-imported into the same 42 tracks. `playhead://` links reach the app and are logged.
+
 ## Parity list
 
 Differences from Electron that are known and not yet fixed go here, one line each, with the
@@ -264,7 +280,7 @@ screen and what differs.
 - Icons: GPUI tints SVGs as a mask, so stroke width is fixed per file (1.7) instead of the
   per-use 1.6 to 1.9 the renderer passes.
 - Sidebar: groups cannot be reordered by dragging yet; the saved order is honoured.
-- Sidebar: "Scanning..." in the Folders group and the SoundCloud group wait for M3 and M6.
+- Sidebar: the SoundCloud group waits for M6.
 - Track list: rows cannot be dragged onto sidebar playlists or reordered inside a playlist yet.
 - Track list: columns cannot be resized by dragging yet; saved widths are honoured.
 - Track list: no loading skeleton rows; pages load synchronously from SQLite.
@@ -276,7 +292,7 @@ screen and what differs.
 - Artwork: Electron's dev build showed broken images for cached covers in the reference
   screenshot; the GPUI app shows the covers.
 - Player: folder watching and the background analysis queue (BPM, key, loudness) are not running
-  yet; waveforms are analysed on demand when a track loads. "Scanning..." waits on this.
+  yet; waveforms are analysed on demand when a track loads.
 - Player: markers on the waveform cannot be renamed, recoloured or deleted from a hover popover
   yet; M adds them and they draw in their colour.
 - Player: the Sound panel has no backdrop blur (GPUI has none for elements), so the list shows
@@ -286,14 +302,27 @@ screen and what differs.
 - Player: SoundCloud comments on the waveform and the comment composer wait for M6.
 - Lyrics: the lyrics panel and its menu are not built; the Lyrics button does nothing yet.
 - Updates: the update message dialog waits for the updater (M6).
-- Settings: Add Folder, Rebuild index, Export/Import backup and audio analysis show "not in this
-  build yet" toasts until M5/M7.
+- Settings: Export/Import backup and audio analysis show "not in this build yet" toasts.
 - Settings: the Integrations pane only shows status cards and switches (M6).
-- Settings: saving the Library pane does not rescan; the transparency slider is drag-only (no
-  click to set).
+- Settings: the transparency slider is drag-only (no click to set).
 - Metadata: Comment is a single-line field; Save was only exercised in tests, never against the
   real music folder the scratch library points at.
 - Dialogs: no backdrop blur, so the glass panels use a higher alpha (98 %) than Electron's.
 - Dialogs and panels: open and close without animation.
 - Menus: context menus use gpui-component's lighter styling.
 - Queue: tracks cannot be dragged from the list into the queue or onto playlists.
+- Menu: run unbuilt (`cargo run`), macOS titles the app menu "playhead-app"; a bundle shows
+  "Playhead". Electron's Reload, Developer Tools and zoom items are left out.
+- Menu: Check for Updates shows a "not in this build yet" toast until the updater (M6).
+- Windows/Linux: there is no tray yet, so closing the window quits instead of hiding to the tray.
+- Media keys: Now Playing was exercised only through playback without errors; the system's Now
+  Playing widget and the media keys were not checked on screen. On Windows, media controls need
+  the window handle, which is not passed yet, so they are off there.
+- Deep links: `playhead://` is registered only by a bundled app; links are logged and ignored
+  until the SoundCloud sign-in (M6) needs them.
+- Drop: dropping folders on the window was not exercised on screen, and there is no drag-over
+  highlight.
+- Open/save panels: no file-type filters (GPUI's panels take none); unsupported files report
+  "Unsupported playlist file format." on import.
+- Import: like Electron, importing a playlist whose name exists creates a second one with the
+  same name.

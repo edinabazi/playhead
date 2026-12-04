@@ -28,6 +28,7 @@ pub struct SettingsHooks {
     /// Shows the shell at a transparency while the slider moves; `None` ends the preview.
     pub preview_transparency: Accept<Option<f64>>,
     pub add_folder: CloseHandler,
+    pub rescan: CloseHandler,
     pub remove_folder: Accept<String>,
     pub find_duplicates: CloseHandler,
     pub toast: Accept<(String, Tone)>,
@@ -95,6 +96,7 @@ impl SettingsDialog {
         cx: &mut Context<Self>,
     ) {
         let draft = self.draft.clone();
+        let formats = self.saved(cx).library.enabled_audio_extensions.clone();
         self.library.update(cx, |library, cx| {
             library.update(cx, |shell| {
                 apply(&draft, &mut shell.settings);
@@ -102,7 +104,13 @@ impl SettingsDialog {
                 Change::keys(&[ShellKey::Settings, ShellKey::SelectedSource])
             });
         });
+        // A change of file formats reads every folder again, as Electron's library save does.
+        let rescan = self.saved(cx).library.enabled_audio_extensions != formats;
+        let hook = self.hooks.rescan.clone();
         self.close(window, cx);
+        if rescan {
+            hook(window, cx);
+        }
     }
 
     pub(super) fn edit(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut SettingsDraft)) {

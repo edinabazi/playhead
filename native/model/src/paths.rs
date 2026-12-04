@@ -17,6 +17,13 @@ pub fn user_data_dir() -> PathBuf {
         .join("Playhead")
 }
 
+/// Where save dialogs start when nothing better is known: Documents, else home.
+pub fn documents_dir() -> PathBuf {
+    dirs::document_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 /// Paths inside the data folder that both apps share.
 #[derive(Clone, Debug)]
 pub struct DataPaths {

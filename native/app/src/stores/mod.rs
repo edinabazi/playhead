@@ -10,3 +10,5 @@ pub mod playback;
 pub use playback::{PlaybackEvent, PlaybackStore};
 pub mod toasts;
 pub use toasts::ToastStore;
+pub mod scan;
+pub use scan::{ScanEvent, ScanKind, ScanStore};

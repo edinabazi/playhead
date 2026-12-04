@@ -1,10 +1,14 @@
 //! The open library: the SQLite store, the in-memory shell and the sidebar's counts.
 
+use std::collections::HashMap;
+
 use gpui_kit::{Context, EventEmitter};
 use playhead_core::library::LibrarySummary;
 use playhead_model::actions::{self, Change, Toast, Tone};
 use playhead_model::paths::DataPaths;
-use playhead_model::records::{LibraryTrack, SelectedSource};
+use playhead_model::records::{LibraryTrack, SelectedSource, SourceType};
+use playhead_model::scan::{merge_scanned_folder, ScannedFolder};
+use playhead_model::settings::LibraryMode;
 use playhead_model::shell::{LibraryShell, ShellKey};
 use playhead_model::source;
 use playhead_model::store::{FolderTreeNode, Store};
@@ -23,6 +27,8 @@ pub struct LibraryStore {
     summary: LibrarySummary,
     folder_trees: Vec<FolderTreeNode>,
     paths: DataPaths,
+    /// A folder scan is running ("Scanning..." in the sidebar).
+    scanning: bool,
 }
 
 impl EventEmitter<LibraryEvent> for LibraryStore {}
@@ -42,6 +48,7 @@ impl LibraryStore {
             summary,
             folder_trees,
             paths,
+            scanning: false,
         })
     }
 
@@ -124,6 +131,60 @@ impl LibraryStore {
         }
         cx.emit(LibraryEvent::TracksChanged);
         cx.notify();
+    }
+
+    pub fn scanning(&self) -> bool {
+        self.scanning
+    }
+
+    pub fn set_scanning(&mut self, scanning: bool, cx: &mut Context<Self>) {
+        self.scanning = scanning;
+        cx.notify();
+    }
+
+    /// The stored tracks of the folder at `path`, if Playhead has it already.
+    pub fn folder_tracks(&self, path: &str) -> HashMap<String, LibraryTrack> {
+        let Some(folder) = self.shell.folders.iter().find(|folder| folder.path == path) else {
+            return HashMap::new();
+        };
+        match self.store.tracks_by_ids(&folder.track_ids) {
+            Ok(tracks) => tracks
+                .into_iter()
+                .map(|track| (track.id.clone(), track))
+                .collect(),
+            Err(error) => {
+                log::warn!("could not read {path}'s tracks before scanning: {error}");
+                HashMap::new()
+            }
+        }
+    }
+
+    /// Puts a finished folder scan into the library. `select` shows the folder (or the whole
+    /// library in library mode), as adding a folder does in Electron.
+    pub fn apply_scan(
+        &mut self,
+        scanned: ScannedFolder,
+        previous: &HashMap<String, LibraryTrack>,
+        select: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.shell.selected_source.clone();
+        let library_mode = self.shell.settings.library.mode == LibraryMode::Library;
+        let merged =
+            merge_scanned_folder(&mut self.shell, scanned, previous, select && !library_mode);
+        let mut change = merged.change;
+        if select && library_mode {
+            self.shell.selected_source = Some(SelectedSource::new(SourceType::LibraryTracks, None));
+            change.keys.push(ShellKey::SelectedSource);
+        }
+        if let Err(error) = self.store.save_tracks(&merged.upserts, &merged.deletes) {
+            self.toast_error(format!("Could not save the scanned tracks: {error}"), cx);
+        }
+        self.commit(change, cx);
+        cx.emit(LibraryEvent::TracksChanged);
+        if self.shell.selected_source != before {
+            cx.emit(LibraryEvent::SourceChanged);
+        }
     }
 
     pub fn select(&mut self, source: SelectedSource, cx: &mut Context<Self>) {

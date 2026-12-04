@@ -107,10 +107,12 @@ fn library_group(collapsed: bool, context: &GroupContext, cx: &mut Context<Sideb
     }
     let group = SidebarGroup::new("library", "Folders", collapsed, toggle).action(add_folder);
     if shell.folders.is_empty() {
-        // "Scanning..." replaces this while the first scan runs (wired with scanning in M3).
-        return group
-            .child(sidebar_empty("No folders added"))
-            .into_any_element();
+        let empty = if context.library.read(cx).scanning() {
+            "Scanning..."
+        } else {
+            "No folders added"
+        };
+        return group.child(sidebar_empty(empty)).into_any_element();
     }
     group.children(folder_items(context, cx)).into_any_element()
 }

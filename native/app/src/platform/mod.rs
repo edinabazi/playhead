@@ -10,3 +10,7 @@ pub fn file_manager_name() -> &'static str {
         "your file manager"
     }
 }
+
+pub mod about;
+pub mod menu;
+pub mod now_playing;

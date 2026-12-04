@@ -1,0 +1,186 @@
+//! Folder scans (`scan-service.ts`, and `addFolder`, `addFolderPaths` and `rescanLibrary` in
+//! `App.tsx`): one scan at a time, files read off the main thread, and each folder merged into
+//! the library as soon as it finishes.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use gpui_kit::{Context, Entity, EventEmitter, Task};
+use playhead_model::records::LibraryTrack;
+use playhead_model::scan::{scan_folder, ScanError, ScannedFolder};
+
+use super::LibraryStore;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScanKind {
+    /// Folders picked in the dialog or dropped on the window; each one shows "Folder added".
+    Add,
+    /// Every folder again: rescan on launch, or a change of file formats.
+    Rescan,
+    /// Rebuild index in Settings: a rescan that says "Library index rebuilt." when done.
+    Rebuild,
+}
+
+impl ScanKind {
+    /// Electron's fallback message when a scan fails without one of its own.
+    fn fallback(self) -> &'static str {
+        match self {
+            Self::Add => "Could not scan that folder.",
+            Self::Rescan | Self::Rebuild => "Could not rescan the library.",
+        }
+    }
+}
+
+pub enum ScanEvent {
+    FolderAdded { name: String, tracks: usize },
+    Failed(String),
+    Finished(ScanKind),
+}
+
+struct Job {
+    path: String,
+    /// The folder's stored tracks, so unchanged files are reused and analysed BPMs kept.
+    existing: HashMap<String, LibraryTrack>,
+}
+
+type FolderResult = Result<(ScannedFolder, HashMap<String, LibraryTrack>), ScanError>;
+
+pub struct ScanStore {
+    library: Entity<LibraryStore>,
+    cancel: Arc<AtomicBool>,
+    task: Option<Task<()>>,
+}
+
+impl EventEmitter<ScanEvent> for ScanStore {}
+
+impl ScanStore {
+    pub fn new(library: Entity<LibraryStore>) -> Self {
+        Self {
+            library,
+            cancel: Arc::new(AtomicBool::new(false)),
+            task: None,
+        }
+    }
+
+    pub fn running(&self) -> bool {
+        self.task.is_some()
+    }
+
+    /// Starts a scan of `paths`. Returns false when one is already running, as Electron's
+    /// `startScan` does.
+    pub fn scan(&mut self, paths: Vec<String>, kind: ScanKind, cx: &mut Context<Self>) -> bool {
+        if self.running() {
+            return false;
+        }
+        let mut unique: Vec<String> = Vec::new();
+        for path in paths {
+            if !unique.contains(&path) {
+                unique.push(path);
+            }
+        }
+        if unique.is_empty() {
+            return false;
+        }
+        let (jobs, extensions, artwork) = {
+            let library = self.library.read(cx);
+            let jobs: Vec<Job> = unique
+                .into_iter()
+                .map(|path| Job {
+                    existing: library.folder_tracks(&path),
+                    path,
+                })
+                .collect();
+            let extensions = library
+                .shell()
+                .settings
+                .library
+                .enabled_audio_extensions
+                .clone();
+            (jobs, extensions, library.paths().artwork())
+        };
+        self.library
+            .update(cx, |library, cx| library.set_scanning(true, cx));
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = cancel.clone();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let total = jobs.len();
+            for (index, job) in jobs.into_iter().enumerate() {
+                let result =
+                    read_folder(job, extensions.clone(), artwork.clone(), cancel.clone(), cx).await;
+                let last = index + 1 == total;
+                let go_on = this
+                    .update(cx, |this, cx| this.finish_folder(result, kind, last, cx))
+                    .unwrap_or(false);
+                if !go_on {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.task = None;
+                this.library
+                    .update(cx, |library, cx| library.set_scanning(false, cx));
+                cx.emit(ScanEvent::Finished(kind));
+            });
+        }));
+        true
+    }
+
+    /// Stops a running scan; the folders already merged stay.
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    fn finish_folder(
+        &mut self,
+        result: FolderResult,
+        kind: ScanKind,
+        last: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match result {
+            Ok((scanned, previous)) => {
+                let name = scanned.folder.name.clone();
+                let tracks = scanned.tracks.len();
+                // Only an added folder moves the selection, and only the last one.
+                let select = kind == ScanKind::Add && last;
+                self.library.update(cx, |library, cx| {
+                    library.apply_scan(scanned, &previous, select, cx)
+                });
+                if kind == ScanKind::Add {
+                    cx.emit(ScanEvent::FolderAdded { name, tracks });
+                }
+                true
+            }
+            Err(ScanError::Cancelled) => false,
+            Err(error) => {
+                let message = error.to_string();
+                let message = if message.is_empty() {
+                    kind.fallback().to_string()
+                } else {
+                    message
+                };
+                log::warn!("scan failed: {message}");
+                cx.emit(ScanEvent::Failed(message));
+                false
+            }
+        }
+    }
+}
+
+async fn read_folder(
+    job: Job,
+    extensions: Vec<String>,
+    artwork: PathBuf,
+    cancel: Arc<AtomicBool>,
+    cx: &mut gpui_kit::AsyncApp,
+) -> FolderResult {
+    cx.background_executor()
+        .spawn(async move {
+            let Job { path, existing } = job;
+            scan_folder(&path, &extensions, &existing, &artwork, &cancel, |_| {})
+                .map(|scanned| (scanned, existing))
+        })
+        .await
+}
