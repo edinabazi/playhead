@@ -9,12 +9,12 @@ use gpui_kit::{
     canvas, div, fill, point, prelude::*, px, size, App, Bounds, Entity, IntoElement, MouseButton,
     ParentElement, Pixels, RenderOnce, Styled, Window,
 };
-use playhead_model::records::TrackMarker;
 use playhead_model::waveform::Waveform;
 
 use playhead_model::playback_loop::{LoopDrag, PlaybackLoop};
 
 use super::loop_region::{self, DragState};
+use super::markers::MarkerLayer;
 use crate::stores::PlaybackStore;
 use crate::theme;
 
@@ -24,7 +24,7 @@ pub const WAVEFORM_HEIGHT: f32 = 74.0;
 pub struct WaveformStrip {
     pub waveform: Option<Arc<Waveform>>,
     pub progress: f32,
-    pub markers: Vec<TrackMarker>,
+    pub markers: Entity<MarkerLayer>,
     pub duration: f64,
     pub loading: bool,
     pub has_track: bool,
@@ -98,20 +98,6 @@ impl RenderOnce for WaveformStrip {
         let (down_drag, move_drag) = (self.drag.clone(), self.drag.clone());
         let duration = self.duration;
         let section = self.section.filter(|_| duration > 0.0);
-        let markers = self
-            .markers
-            .iter()
-            .filter(|_| self.duration > 0.0)
-            .map(|marker| {
-                let left = (marker.time / self.duration).clamp(0.0, 1.0) as f32;
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(gpui_kit::relative(left))
-                    .w(px(2.0))
-                    .bg(theme::marker_color(marker.color))
-            });
         strip
             .id("waveform")
             .cursor_pointer()
@@ -122,12 +108,12 @@ impl RenderOnce for WaveformStrip {
                 )
                 .size_full(),
             )
-            .children(markers)
             .children(
                 section.map(|section| {
                     loop_region::overlay(section, duration, &self.drag, &self.playback)
                 }),
             )
+            .child(self.markers)
             .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                 let at = fraction(&down_bounds, event.position.x);
                 // Shift-drag draws a loop; a plain press seeks.

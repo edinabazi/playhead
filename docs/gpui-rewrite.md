@@ -329,6 +329,11 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   the scratch library, moving "Shada Shada" below row 4 saved positions 0–3 in that order, and
   dropping it on the upper half of a queue row inserted it there. An empty toast stack no
   longer adds a 16 px gap beside the main column.
+  Markers on the waveform match `WaveformMarkers.tsx` (`features/player/markers.rs`,
+  `marker_bubble.rs`): a faint line and a flag that seeks when clicked, and on hover a bubble to
+  rename (Enter or leaving the field saves, Escape cancels), pick one of the eight colours or
+  delete. The bubble waits 250 ms before hiding so the pointer can reach it. Renaming a marker to
+  "Drop", making it blue and deleting it each saved to the scratch library's `trackMarkers`.
 
 ## Parity list
 
@@ -364,8 +369,8 @@ screen and what differs.
 - Player: loudness measured for Normalize volume is kept for the session only; Electron keeps it
   in renderer storage (2,000 tracks), which the GPUI app cannot read. Tagged ReplayGain is used
   first in both.
-- Player: markers on the waveform cannot be renamed, recoloured or deleted from a hover popover
-  yet; M adds them and they draw in their colour.
+- Player: the marker rename field is gpui-component's input at its smallest (20 px), held
+  inside the bubble by a negative margin; Electron's field is a few pixels shorter.
 - Player: the Sound panel has no backdrop blur (GPUI has none for elements), so the list shows
   faintly through its 96 % background; it opens and closes without the spring animation.
 - Player: the level meter glow is a soft halo quad, not a canvas shadow blur.

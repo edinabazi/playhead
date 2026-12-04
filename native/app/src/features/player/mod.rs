@@ -4,6 +4,8 @@ mod eq;
 mod error;
 mod levels;
 mod loop_region;
+mod marker_bubble;
+mod markers;
 mod now_playing;
 mod sound;
 mod transport;

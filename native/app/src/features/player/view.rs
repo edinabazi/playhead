@@ -14,6 +14,7 @@ use playhead_model::{failure, format, levels};
 use super::error::PlaybackError;
 use super::levels::LevelsMeter;
 use super::loop_region::DragState;
+use super::markers::MarkerLayer;
 use super::now_playing::{NowPlaying, NowPlayingActions};
 use super::sound::{SoundEvent, SoundPanel};
 use super::transport::Transport;
@@ -29,6 +30,7 @@ pub struct Player {
     playback: Entity<PlaybackStore>,
     lyrics: Entity<LyricsStore>,
     levels: Entity<LevelsMeter>,
+    markers: Entity<MarkerLayer>,
     sound: Option<Entity<SoundPanel>>,
     loop_drag: DragState,
     /// When the Sound panel last closed from a click outside it; the same click on the Sound
@@ -47,11 +49,13 @@ impl Player {
         cx.observe(&lyrics, |_, _, cx| cx.notify()).detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         let levels = cx.new(|cx| LevelsMeter::new(playback.clone(), cx));
+        let markers = cx.new(|_| MarkerLayer::new(library.clone(), playback.clone()));
         Self {
             library,
             playback,
             lyrics,
             levels,
+            markers,
             sound: None,
             loop_drag: DragState::default(),
             sound_closed_at: None,
@@ -131,10 +135,6 @@ impl Player {
         let playback = self.playback.read(cx);
         let status = playback.status().clone();
         let track = playback.track().cloned();
-        let markers = track
-            .as_ref()
-            .map(|track| self.library.read(cx).shell().markers(&track.id).to_vec())
-            .unwrap_or_default();
         let duration = if status.duration > 0.0 {
             status.duration
         } else {
@@ -153,7 +153,7 @@ impl Player {
                 playback.waveform().cloned()
             },
             progress,
-            markers,
+            markers: self.markers.clone(),
             duration,
             loading: status.loading || playback.waveform().is_none(),
             has_track: track.is_some(),
