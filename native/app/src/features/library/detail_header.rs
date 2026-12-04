@@ -1,11 +1,12 @@
-//! The card above an artist's or album's tracks (`LibraryDetailHeader.tsx`) with a back button.
+//! The heading of an artist's or album's page: a back button, the artwork, and the name as a
+//! title between its kind and a footnote summary. Unboxed, like every page heading.
 
-use gpui_kit::{div, prelude::*, px, App, FontWeight, IntoElement, ParentElement, Styled};
+use gpui_kit::{div, prelude::*, px, App, IntoElement, ParentElement, Styled};
 use playhead_model::records::{SelectedSource, SourceType};
 
 use super::collection_art::collection_art;
 use crate::stores::LibraryStore;
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
 
 pub fn detail_header(
@@ -35,7 +36,8 @@ pub fn detail_header(
                 "Artist",
                 artist.name,
                 tracks(count),
-                collection_art(&srcs, Icon::User, 48.0, 14.0).into_any_element(),
+                collection_art(&srcs, Icon::User, theme::ART_PLAYER, theme::RADIUS_SM)
+                    .into_any_element(),
             )
         }
         SourceType::LibraryAlbum => {
@@ -57,7 +59,8 @@ pub fn detail_header(
                 "Album",
                 album.title,
                 subtitle,
-                collection_art(&srcs, Icon::Music, 48.0, 14.0).into_any_element(),
+                collection_art(&srcs, Icon::Music, theme::ART_PLAYER, theme::RADIUS_SM)
+                    .into_any_element(),
             )
         }
         _ => return None,
@@ -67,28 +70,22 @@ pub fn detail_header(
         div()
             .flex()
             .flex_none()
-            .mr(px(8.0))
-            .mb(px(10.0))
+            .pb(px(theme::SPACE_6))
             .items_center()
-            .gap(px(12.0))
-            .rounded(px(16.0))
-            .border_1()
-            .border_color(theme::white(0.10))
-            .bg(theme::white(0.035))
-            .px(px(10.0))
-            .py(px(7.0))
+            .gap(px(theme::SPACE_5))
             .child(
                 div()
                     .id("detail-back")
                     .flex()
                     .flex_none()
-                    .size(px(24.0))
-                    .mr(px(-8.0))
+                    .size(px(theme::ICON_BUTTON))
+                    .ml(px(-theme::SPACE_3))
+                    .mr(px(-theme::SPACE_2))
                     .items_center()
                     .justify_center()
-                    .rounded_full()
-                    .hover(|s| s.bg(theme::white(0.10)))
-                    .child(icon(Icon::ChevronLeft, 14.0, theme::text_secondary()))
+                    .rounded(px(theme::RADIUS_FULL))
+                    .hover(|s| s.bg(theme::hover_tint()))
+                    .child(icon(Icon::ChevronLeft, 16.0, theme::muted()))
                     .on_click(move |_, _, cx| {
                         library.update(cx, |library, cx| {
                             library.select(SelectedSource::new(back, None), cx)
@@ -103,27 +100,22 @@ pub fn detail_header(
                     .min_w_0()
                     .child(
                         div()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .line_height(px(16.0))
-                            .text_color(theme::text_secondary())
+                            .text_style(TextStyle::Caption)
+                            .text_color(theme::muted())
                             .child(kind),
                     )
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(18.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .line_height(px(24.0))
+                            .text_style(TextStyle::Title)
+                            .text_color(theme::ink())
                             .child(title),
                     )
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .line_height(px(16.0))
-                            .text_color(theme::text_secondary())
+                            .text_style(TextStyle::Footnote)
+                            .text_color(theme::muted())
                             .child(subtitle),
                     ),
             ),

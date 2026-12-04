@@ -1,13 +1,16 @@
-//! Column widths for the header and rows (`getTrackListLayout` in `track-columns.ts`): a 20 px index,
-//! the visible columns, and a 64 px actions cell. The title fills the free space unless resized.
+//! Column widths for the header and rows: the number, the visible columns, and a 64 px actions
+//! cell. The title fills the free space unless resized.
 
 use gpui_kit::{div, px, Div, Styled};
 use playhead_model::settings::TrackListSettings;
 use playhead_model::track_list::{self, TrackColumn};
 
-pub const INDEX_WIDTH: f32 = 20.0;
+use crate::theme;
+
+/// The number column; with the gap after it, the design system's 32 px.
+pub const INDEX_WIDTH: f32 = 24.0;
 pub const ACTIONS_WIDTH: f32 = 64.0;
-pub const CELL_GAP: f32 = 8.0;
+pub const CELL_GAP: f32 = theme::SPACE_3;
 
 #[derive(Clone)]
 pub struct ColumnLayout {

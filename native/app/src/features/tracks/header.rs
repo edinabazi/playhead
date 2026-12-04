@@ -1,12 +1,12 @@
-//! The column header row (`TrackListHeader.tsx`): restore-order `#`, sortable labels and the
-//! visible-columns menu (also on right-click).
+//! The column head: restore-order `#`, sortable labels and the visible-columns menu (also on
+//! right-click). 32 px of muted captions over a hairline.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, prelude::*, px, App, Bounds, Entity, FontWeight, IntoElement, MouseButton, Pixels,
-    RenderOnce, SharedString, Styled, Window,
+    div, prelude::*, px, App, Bounds, Entity, IntoElement, MouseButton, Pixels, RenderOnce,
+    SharedString, Styled, Window,
 };
 use playhead_model::settings::{SortDirection, TrackListSettings};
 use playhead_model::track_list::{self, TrackColumn};
@@ -14,7 +14,7 @@ use playhead_model::track_list::{self, TrackColumn};
 use super::layout::{ColumnLayout, CELL_GAP, INDEX_WIDTH};
 use super::resize;
 use super::track_list::TrackList;
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::ghost_button::ghost_icon_button;
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::menu::{self, MenuItem, MenuMotion, MenuSpec, Placement};
@@ -152,15 +152,14 @@ impl TrackListHeader {
                     .id(group.clone())
                     .group(group.clone())
                     .flex()
-                    .h(px(28.0))
+                    .h(px(theme::ROW_HEAD))
                     .items_center()
-                    .gap(px(4.0))
-                    .rounded(px(6.0))
+                    .gap(px(theme::SPACE_2))
                     .when(column.numeric(), |button| button.justify_end())
                     .when(direction.is_some(), |button| {
-                        button.text_color(theme::foreground())
+                        button.text_color(theme::ink())
                     })
-                    .hover(|style| style.text_color(theme::foreground()))
+                    .hover(|style| style.text_color(theme::ink()))
                     .child(div().truncate().child(column.label()))
                     .child(
                         div()
@@ -172,9 +171,9 @@ impl TrackListHeader {
                                 arrow,
                                 12.0,
                                 if direction.is_some() {
-                                    theme::primary()
+                                    theme::ink()
                                 } else {
-                                    theme::text_secondary()
+                                    theme::muted()
                                 },
                             )),
                     )
@@ -193,26 +192,26 @@ impl RenderOnce for TrackListHeader {
         div()
             .flex()
             .flex_none()
-            .h(px(36.0))
-            .mr(px(8.0))
+            .h(px(theme::ROW_HEAD))
+            .mr(px(theme::SPACE_3))
             .items_center()
             .gap(px(CELL_GAP))
-            .px(px(10.0))
+            .px(px(theme::SPACE_5))
             .border_b_1()
-            .border_color(theme::white(0.08))
-            .text_size(px(theme::TEXT_XS))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme::text_secondary())
+            .border_color(theme::hairline())
+            .text_style(TextStyle::Caption)
+            .text_color(theme::muted())
             .child(
                 div()
                     .id("restore-order")
                     .flex()
                     .flex_none()
                     .w(px(INDEX_WIDTH))
-                    .h(px(28.0))
+                    .h(px(theme::ROW_HEAD))
                     .items_center()
-                    .justify_center()
-                    .child(icon(Icon::Hash, 12.0, theme::text_secondary()))
+                    .text_color(theme::muted())
+                    .hover(|s| s.text_color(theme::ink()))
+                    .child(icon(Icon::Hash, 12.0, theme::muted()))
                     .on_click(run(&self.list, HeaderAction::ClearSort))
                     .map(|button| tooltip_fixed(button, "Restore source order", Side::Top, 8.0)),
             )

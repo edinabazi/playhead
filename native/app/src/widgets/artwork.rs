@@ -38,7 +38,7 @@ impl Artwork {
     pub fn small(track: &LibraryTrack) -> Self {
         Self {
             file: track.artwork_file(),
-            size: theme::TRACK_ARTWORK,
+            size: theme::ART_ROW,
             radius: 6.0,
             icon_size: 18.0,
         }
@@ -48,7 +48,7 @@ impl Artwork {
 impl RenderOnce for Artwork {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let icon_size = self.icon_size;
-        let fallback = move || icon(Icon::Music, icon_size, theme::foreground()).into_any_element();
+        let fallback = move || icon(Icon::Music, icon_size, theme::muted()).into_any_element();
         div()
             .flex()
             .flex_none()
@@ -57,7 +57,7 @@ impl RenderOnce for Artwork {
             .size(px(self.size))
             .rounded(px(self.radius))
             .overflow_hidden()
-            .bg(theme::white(0.10))
+            .bg(theme::wash_tint())
             .map(|cell| match self.file {
                 Some(file) => cell.child(
                     img(std::path::PathBuf::from(file))

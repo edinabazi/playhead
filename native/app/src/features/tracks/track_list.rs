@@ -16,11 +16,12 @@ use playhead_model::records::{SelectedSource, SourceType};
 use playhead_model::source;
 use playhead_model::track_list::{self, TrackColumn};
 
-use super::empty;
 use super::header::{HeaderAction, TrackListHeader};
 use super::layout::ColumnLayout;
 use super::row::TrackRow;
+use super::{empty, heading};
 use crate::stores::{LibraryStore, TrackListStore};
+use crate::theme;
 use crate::widgets::motion;
 use crate::widgets::now_playing::{bars_time, BarsTicker};
 
@@ -372,8 +373,8 @@ impl Render for TrackList {
             )
             .track_scroll(&self.scroll)
             .flex_1()
-            .mt(px(4.0))
-            .pr(px(8.0))
+            .mt(px(theme::SPACE_2))
+            .pr(px(theme::SPACE_3))
             .with_animation(
                 rows_key,
                 motion::animation(Transition::duration(0.14)),
@@ -381,11 +382,13 @@ impl Render for TrackList {
             )
             .into_any_element()
         };
+        let heading = heading::page_heading(self.library.read(cx).shell(), count);
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
+            .children(heading)
             .child(header)
             .child(body)
     }

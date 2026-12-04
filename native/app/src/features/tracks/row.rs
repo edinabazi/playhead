@@ -1,5 +1,5 @@
-//! One 56 px track row (`TrackListRow.tsx`): index or playing bars, the columns, the heart and the
-//! "…" menu.
+//! One 56 px track row: the number or the playing bars, the columns, the heart and the "…" menu.
+//! The playing track's title is medium weight; selection and hover tint the see-through card.
 
 use std::rc::Rc;
 
@@ -7,7 +7,7 @@ use std::cell::Cell;
 
 use gpui_kit::{
     div, prelude::*, px, AnimationExt, AnyElement, App, Bounds, ClickEvent, ElementId, Entity,
-    FontWeight, IntoElement, MouseButton, Pixels, RenderOnce, SharedString, Styled, Window,
+    IntoElement, MouseButton, Pixels, RenderOnce, SharedString, Styled, Window,
 };
 use playhead_model::list::DropEdge;
 use playhead_model::motion::Transition;
@@ -19,7 +19,7 @@ use super::layout::{ColumnLayout, CELL_GAP, INDEX_WIDTH};
 use super::reorder;
 use super::row_menu::{self, RowMenuState};
 use super::track_list::{RowAction, TrackList};
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::artwork::Artwork;
 use crate::widgets::drag_pill::DragPill;
 use crate::widgets::drop_line::drop_line;
@@ -68,13 +68,14 @@ impl TrackRow {
             .flex()
             .flex_none()
             .w(px(INDEX_WIDTH))
-            .h(px(16.0))
+            .h(px(theme::SPACE_6))
             .items_center()
-            .justify_center()
-            .font_family(theme::mono_family())
-            .text_size(px(12.0))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme::text_secondary());
+            .text_style(TextStyle::Caption)
+            .text_color(if self.active {
+                theme::ink()
+            } else {
+                theme::muted()
+            });
         let number = (self.index + 1).to_string();
         if !self.active {
             return cell.child(number).into_any_element();
@@ -114,7 +115,7 @@ impl TrackRow {
         ColumnLayout::cell(TrackColumn::Title, width)
             .flex()
             .items_center()
-            .gap(px(12.0))
+            .gap(px(theme::ART_TEXT_GAP))
             .child(Artwork::small(&self.track))
             .child(
                 div()
@@ -124,21 +125,20 @@ impl TrackRow {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(14.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .line_height(px(14.0 * 1.18))
-                            .text_color(theme::foreground())
+                            .text_style(if self.active {
+                                TextStyle::BodyMedium
+                            } else {
+                                TextStyle::Body
+                            })
+                            .text_color(theme::ink())
                             .child(SharedString::from(self.track.display_title().to_string())),
                     )
                     .when(show_artist, |text| {
                         text.child(
                             div()
-                                .mt(px(2.0))
                                 .truncate()
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .line_height(px(13.0 * 1.25))
-                                .text_color(theme::text_secondary())
+                                .text_style(TextStyle::Footnote)
+                                .text_color(theme::muted())
                                 .child(SharedString::from(self.track.display_artist().to_string())),
                         )
                     }),
@@ -149,9 +149,8 @@ impl TrackRow {
         let text = column.format(&self.track, self.musical_key.as_deref());
         ColumnLayout::cell(column, width)
             .truncate()
-            .text_size(px(13.0))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme::text_secondary())
+            .text_style(TextStyle::Caption)
+            .text_color(theme::muted())
             .when(column.numeric(), |cell| cell.text_right())
             .child(text)
     }
@@ -164,8 +163,8 @@ impl TrackRow {
             .flex()
             .items_center()
             .justify_end()
-            .gap(px(16.0))
-            .text_color(theme::text_secondary())
+            .gap(px(theme::SPACE_6))
+            .text_color(theme::muted())
             .child(
                 FavoriteHeart::new("favorite", self.favorite).on_click(Self::action(
                     &self.list,
@@ -183,11 +182,6 @@ impl RenderOnce for TrackRow {
         let list = self.list.clone();
         let menu_list = self.list.clone();
         let menu_state = self.menu.clone();
-        let background = if self.selected {
-            Some(theme::white(0.15))
-        } else {
-            None
-        };
         let cells = self.layout.columns.clone();
         let dragged = DraggedTracks::new(self.menu.track_ids.clone(), self.track.display_title());
         let reorder_list = self.reorderable.then(|| self.list.clone());
@@ -198,12 +192,12 @@ impl RenderOnce for TrackRow {
             .flex()
             .items_center()
             .gap(px(CELL_GAP))
-            .h(px(theme::TRACK_ROW_HEIGHT))
-            .px(px(10.0))
-            .rounded(px(16.0))
-            .when_some(background, |row, color| row.bg(color))
+            .h(px(theme::ROW_TRACK))
+            .px(px(theme::SPACE_5))
+            .rounded(px(theme::RADIUS_SM))
+            .when(self.selected, |row| row.bg(theme::wash_tint()))
             .when(!self.selected, |row| {
-                row.hover(|style| style.bg(theme::white(0.045)))
+                row.hover(|style| style.bg(theme::hover_tint()))
             })
             .child(self.index_cell(cx))
             .children(cells.iter().map(|(column, width)| {
@@ -219,7 +213,7 @@ impl RenderOnce for TrackRow {
                 row.on_drag_move(reorder::on_move(id.clone(), list.clone()))
                     .on_drop(reorder::on_drop(id, list))
             })
-            .children(self.drop_edge.map(|edge| drop_line(edge, 10.0)))
+            .children(self.drop_edge.map(|edge| drop_line(edge, theme::SPACE_5)))
             .on_drag(dragged, |dragged, grab, _, cx| {
                 cx.new(|_| DragPill::new(Icon::ListMusic, dragged.label.clone(), grab))
             })
@@ -241,10 +235,10 @@ impl RenderOnce for TrackRow {
                     }
                 });
             });
-        div()
-            .py(px(0.0))
-            .child(row)
-            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+        // 2 px between rows, so neighbouring selections read as separate rows.
+        div().pb(px(theme::SPACE_1)).child(row).on_mouse_down(
+            MouseButton::Right,
+            move |event, window, cx| {
                 let (list, state) = (menu_list.clone(), menu_state.clone());
                 menu::open(
                     menu_owner(&state),
@@ -254,7 +248,8 @@ impl RenderOnce for TrackRow {
                     window,
                     cx,
                 );
-            })
+            },
+        )
     }
 }
 
@@ -282,8 +277,8 @@ fn menu_trigger(list: Entity<TrackList>, state: RowMenuState) -> impl IntoElemen
                 .items_center()
                 .justify_center()
                 .child(
-                    icon(Icon::Ellipsis, 18.0, theme::text_secondary())
-                        .group_hover("row-menu", |style| style.text_color(theme::foreground())),
+                    icon(Icon::Ellipsis, 18.0, theme::muted())
+                        .group_hover("row-menu", |style| style.text_color(theme::ink())),
                 )
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
@@ -316,7 +311,6 @@ fn swap_layer(content: AnyElement, bars: bool, swap: u64, entering: bool, cx: &A
         .size_full()
         .flex()
         .items_center()
-        .justify_center()
         .child(content);
     let id = |name: &'static str| ElementId::NamedInteger(name.into(), swap);
     let fade = motion::animation(Transition::duration(0.14));

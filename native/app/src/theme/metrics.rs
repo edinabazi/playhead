@@ -29,6 +29,10 @@ pub const ROW_TRACK: f32 = 56.0;
 /// The sidebar column, on `frame`.
 pub const SIDEBAR_COLUMN: f32 = 236.0;
 pub const ART_ROW: f32 = 40.0;
+/// Between a row's artwork and its title.
+pub const ART_TEXT_GAP: f32 = 14.0;
+/// The track list's column head.
+pub const ROW_HEAD: f32 = 32.0;
 pub const ART_PLAYER: f32 = 56.0;
 
 /// Segments inside a control; keycaps.
@@ -62,11 +66,6 @@ pub const TEXT_LG: f32 = 17.0;
 pub const TEXT_TITLE: f32 = 18.0;
 /// `letter-spacing: -0.3px` on `body`.
 pub const LETTER_SPACING: f32 = -0.3;
-
-/// Track list.
-pub const TRACK_ROW_HEIGHT: f32 = 56.0;
-pub const TRACK_ARTWORK: f32 = 40.0;
-pub const TRACK_HEADER_HEIGHT: f32 = 34.0;
 
 /// macOS traffic lights: in line with the logo and the sidebar rows' icons, in the
 /// `TITLEBAR_INSET` above the header row.

@@ -388,7 +388,10 @@ and a commit.
   edge, as see-through as the frame. Sidebar rows are 32 px (shorter than the design system's
   40, by request) with one travelling pill. Selection and hover on see-through surfaces are
   `wash_tint` and `hover_tint`, ink at a low alpha, never the opaque `wash`.
-- **DS2. Track list.** Rows, header, the playing row, selection and the page heading.
+- **DS2. Track list.** Rows, header, the playing row, selection and the page heading. Each page
+  opens with the source's name as a title over a footnote count; 56 px rows 2 px apart with a
+  body title (medium for the playing track), a footnote artist and caption columns; a 32 px
+  caption head over a hairline; selection and hover in the tints; the empty state unboxed.
 - **DS3. Player on top.** Track info, waveform (ink and line-strong), transport, volume, markers.
 - **DS4. Floating player.** The second layout, on glass over the list, chosen in Settings.
 - **DS5. Settings.** Every pane as headed sections of floating rows; one filled Save.
