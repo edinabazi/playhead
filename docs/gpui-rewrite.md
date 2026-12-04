@@ -1,0 +1,203 @@
+# Playhead 1.0: GPUI rewrite plan
+
+The goal is a native Rust app that looks and behaves as close to the Electron 0.4 app as
+possible, built on `playhead-core`, which already ships in 0.4. The Electron app stays as it is
+and keeps shipping until the GPUI app is ready. Nothing in this plan pushes, merges or releases.
+
+## Ground rules for unattended work
+
+- Work happens on the `gpui-rewrite` branch. Commit at the end of each milestone (approved by
+  Ed on 4 Dec 2026), never push, and never touch `main`, tags or release workflows.
+- Never write to the real `~/Library/Application Support/Playhead` or real music files. Both apps
+  run against a scratch clone of that folder (`cp -c`, approved by Ed), passed as
+  `PLAYHEAD_USER_DATA_DIR`. Tag edits and other file writes go to scratch copies of the music.
+- The Electron app must still build and pass its tests after every milestone. Logic moved out
+  of TypeScript into Rust stays wired into Electron, or the TypeScript copy stays as it is.
+- Before every commit: `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace`, and for any milestone that touched TypeScript, `npm test` and
+  `npm run lint`.
+- Every milestone ends with a side-by-side check: same scratch data, same window size,
+  screenshots of both apps, and the differences fixed or noted in the parity list at the
+  bottom of this file.
+- Run the debug build first; open the window, drive it, take a screenshot, then quit. Never leave
+  app instances running.
+
+## Native over hacks
+
+Close to Electron means the layout, controls, wording and behaviour. It does not mean copying the
+places where Electron fought the OS. Where matching Electron would take a workaround (masking,
+private APIs, faking system chrome), use what each OS does natively instead and note the change
+in the parity list.
+
+- **Window corners are native on every OS.** macOS uses its system window radius, Windows 11 its
+  DWM rounded corners, Linux whatever the compositor draws. No custom 12, 26 or 49 px radius, no
+  masked blur views. The corner radius setting is removed from the GPUI settings; its stored value
+  stays in `library.sqlite` untouched, so Electron still reads it.
+- **Background blur uses GPUI's built-in window backgrounds:** `Blurred` on macOS, Mica or Acrylic
+  on Windows 11, and blur only where the Linux compositor provides it. The transparency setting
+  maps onto how much the app's own background lets that blur show through.
+- **Window controls are native too:** macOS traffic lights, Windows caption buttons from GPUI's
+  Windows platform code, and client-side decorations on Linux as GPUI provides them.
+
+## Code structure
+
+The Electron renderer grew into a 5,000-line `App.tsx` holding every piece of state and
+behaviour. The GPUI app must not repeat that. These rules are hard limits, not aims.
+
+### Crates
+
+| Crate | Path | Holds | Depends on GPUI |
+|---|---|---|---|
+| `playhead-core` | `native/core` | Engine: decoding, playback, DSP, analysis, tags, scanning, SQLite, caches. Already shipping. | No |
+| `playhead-model` | `native/model` (new) | App logic: typed library records, library actions, queue, playback controller, session restore, settings, scan and analysis queues, playlist import and export, integration clients. | No |
+| `playhead-app` | `native/app` (new) | GPUI views, theme, widgets, window and OS glue. | Yes |
+| `playhead-node` | `native/node` | The Electron bridge. Gains bindings to `playhead-model` only where Electron reuses the logic. | No |
+
+Anything that can be tested without a window goes in `playhead-model` and has unit tests there.
+Views read state and dispatch actions; they hold no business logic.
+
+### `playhead-app` layout
+
+```
+native/app/src/
+  main.rs            app start, assets, fonts, first window (short)
+  app.rs             root view: sidebar | main column layout only
+  actions.rs         every command as a GPUI action (menus, shortcuts and buttons share them)
+  keymap.rs          default key bindings, same keys as Electron
+  theme/             colour, spacing and type tokens taken from index.css; fonts; icons
+  window/            native frame and controls, window background, drag regions, size and position
+  stores/            GPUI entities wrapping playhead-model: library, playback, queue, settings, scan
+  widgets/           shared pieces: icon button, slider, menu, context menu, dialog, tooltip, toast, switch, artwork
+  features/
+    sidebar/         sources, folder tree, playlists, tags, smart playlists, group order, drops
+    tracks/          virtual track list, columns, header, row, row menu, selection, drag
+    browser/         artists and albums grids, detail header
+    player/          artwork and title, transport, waveform, markers, loop, comments, speed, sleep timer, volume
+    queue/  lyrics/  levels/  sound/  search/  metadata/  playlists/  duplicates/  updates/
+    settings/        one file per pane
+  platform/          app menu, tray, media keys and Now Playing, deep links
+```
+
+### Rules
+
+- A file stays under 400 lines; 600 is the hard cap, and passing it means splitting the file.
+- One view per file. A view's `render` builds elements and wires actions; anything else goes to a
+  store or `playhead-model`.
+- State lives in a few GPUI entities (library, playback, queue, settings, UI), not in one root
+  struct. Views subscribe to the entities they show.
+- Typed records everywhere: no JSON strings or `serde_json::Value` past the store boundary.
+- No `unwrap` or `expect` in app code outside start-up; errors use `thiserror` types and reach the
+  UI as a toast or an inline message, the way Electron shows them.
+- Colours, sizes, radii and durations come from `theme/`, never literals in views.
+- Comments explain why, in the same plain style as `playhead-core`.
+
+## Starting point
+
+- `gpui-kit` 0.12.0 from crates.io: GPUI as `gpui-pre` 0.3.15 (a snapshot of Zed's GPUI with
+  macOS, Windows, Linux Wayland and X11), 60+ components (virtual list and table, inputs, menus,
+  dialogs, sliders, switches, tooltips), and the Lucide icon set, which is what the Electron UI uses.
+- A test window built in 37 seconds and opened with `WindowBackgroundAppearance::Blurred` and no
+  title bar on macOS arm64.
+- `gpui-pre` includes springs (`spring.rs`) and element animations, which cover what Framer Motion
+  does today.
+- The official `gpui` crate on crates.io is still 0.2.2 from October 2025; Zed has said a new
+  release is coming. Moving from `gpui-pre` to it later should be a version change, not a rewrite.
+
+## Milestones
+
+Each milestone lists what is done when it is done. Order matters: later ones build on earlier
+ones. Estimates are rough for one unattended night.
+
+### M0. Scaffold (about 1 hour)
+
+- Branch `gpui-rewrite`; add `native/model` and `native/app` to the workspace.
+- Window: native corners and controls, blurred background, the Electron default size of 980
+  wide and its minimum size, saved size and position, macOS traffic lights inset like
+  `hiddenInset`. No custom corner radius (see "Native over hacks").
+- Theme tokens from `index.css`; Inter and Geist Mono (system UI font on macOS, like Electron);
+  Lucide icons.
+- The app opens the same data folder Electron uses, or `PLAYHEAD_USER_DATA_DIR`.
+- Done: an empty shell that looks like the Electron window frame, and `cargo run -p playhead-app`
+  works.
+
+### M1. Model layer (about 2 hours)
+
+- Typed records for tracks, folders, playlists, tags, smart playlists and settings, read from the
+  same `library.sqlite`. They must match the JSON Electron stores exactly; tests read real
+  rows written by Electron.
+- Library actions ported from `store.ts`, `library-ipc.ts`, `use-library-actions.ts` and
+  `library-model.ts`: favourites, playlists, tags, smart playlists, folders, track analysis
+  writes, session settings.
+- Queue ported from `queue-model.ts` and `use-playback-queue.ts`; playback controller over
+  `NativePlayer` with track positions, repeat, shuffle, skip unavailable, session restore.
+- Scan and watch coordination from `scan-service.ts`; batch analysis queue.
+- Done: every action and the queue have unit tests, and Electron still passes its tests.
+
+### M2. Sidebar and track list (about 2 hours)
+
+- Sidebar: library sources and counts, folder tree with expand state, playlists, tags, smart
+  playlists, group reordering, context menus, update and settings buttons, empty state, scan status.
+- Track list: virtual list over paged SQLite queries, column widths, column menu, sort header,
+  click, shift-click and cmd-click selection, row menu, playing indicator bars, artwork, heart,
+  dragging rows onto sidebar items.
+- Artists and albums grids with detail header.
+- Done: browsing, sorting and selecting a scratch library looks and behaves like Electron.
+
+### M3. Player (about 2 to 3 hours)
+
+- Now playing artwork and text, transport, volume, favourite, playback errors and retry.
+- Waveform drawn from cached peaks: progress, hover time, seek, markers, loop region, empty state.
+- Speed and preserve pitch, sleep timer, lyrics toggle, level meters, sound panel with the 10-band
+  EQ, preamp, boost and presets.
+- Keyboard shortcuts from `use-player-keyboard-shortcuts.ts`.
+- Done: local playback of every format works from the GPUI app with the same controls.
+
+### M4. Panels and dialogs (about 2 hours)
+
+- Queue sidebar with drag reordering; lyrics panel with synced lyrics and the lyrics menu.
+- Search dialog (cmd-K, scoped search with Tab), settings with all six panes, metadata editor,
+  smart playlist editor, create and rename dialogs, delete and remove confirmations, duplicates,
+  update message, toasts.
+- Done: every dialog in the Electron app exists, with matching fields and wording.
+
+### M5. OS integration (about 1 to 2 hours)
+
+- App menu (same items as `menu.ts`), tray for background playback, close-to-tray behaviour.
+- Media keys and Now Playing: `souvlaki` (macOS Now Playing, Windows media controls, Linux MPRIS).
+- Dropping folders onto the window, playlist import and export (port `playlist-export.ts`),
+  `playhead://` deep links.
+- Done: media keys, the menu and the tray work on macOS.
+
+### M6. Integrations (likely after tonight)
+
+- Last.fm scrobbling and Discord presence, both small.
+- SoundCloud: sign-in, likes and playlists, comments, and HLS streaming in Rust so SoundCloud tracks
+  play through the native engine. The biggest single item left; `soundcloud.ts` alone is 1,900 lines.
+- Telemetry, matching what 0.4 sends and when.
+- Updater: the 0.4 to 1.0 bridge and the Rust updater, as planned earlier. Not before the app is
+  close to release.
+
+### M7. Parity pass
+
+- Screen by screen comparison against Electron at the same window size and data, fixing
+  spacing, type, colours, hover states and animation timing.
+- 100k-track scratch library: scroll, sort and search must stay smooth.
+
+## What one night realistically covers
+
+M0 to M3 are likely, M4 partly. M5 and M6 are follow-up nights. Windows and Linux will compile
+only on those machines or in CI, so tonight's checks are macOS-only; the code avoids
+macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
+
+## Risks
+
+- **Windows and Linux rendering.** Fonts, scaling, frameless resizing and Wayland window dragging
+  all need testing on real machines or VMs before 1.0.
+- **`gpui-pre` is a snapshot.** Its API can change between releases; pin the exact version.
+- **Text inputs and menus.** The Kit components may not match the Electron look closely; restyle
+  them through `widgets/` rather than in each view.
+
+## Parity list
+
+Differences from Electron that are known and not yet fixed go here, one line each, with the
+screen and what differs.
