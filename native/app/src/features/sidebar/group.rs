@@ -1,4 +1,5 @@
-//! A titled, collapsible sidebar section (`SidebarGroup.tsx`) whose actions show on hover.
+//! A titled, collapsible sidebar section whose actions show on hover. The label is a muted
+//! caption, in line with the rows' icons.
 
 use gpui_kit::{
     div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, Entity, IntoElement, MouseButton,
@@ -7,7 +8,7 @@ use gpui_kit::{
 use playhead_model::settings::SidebarGroupId;
 
 use super::view::Sidebar;
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::disclosure::Disclosure;
 use crate::widgets::drag_pill::DragPill;
 use crate::widgets::icon::{icon, Icon};
@@ -115,9 +116,14 @@ impl RenderOnce for SidebarGroup {
             } = action;
             let action = div()
                 .id(ElementId::Name(label.into()))
-                .text_color(theme::text_secondary())
-                .hover(|s| s.text_color(theme::foreground()))
-                .child(icon(name, 15.0, theme::text_secondary()))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(theme::SPACE_7))
+                .rounded(px(theme::RADIUS_XS))
+                .text_color(theme::muted())
+                .hover(|s| s.bg(theme::hover_tint()).text_color(theme::ink()))
+                .child(icon(name, 14.0, theme::muted()))
                 .on_click(move |event, window, cx| {
                     cx.stop_propagation();
                     handler(event, window, cx);
@@ -158,19 +164,20 @@ impl RenderOnce for SidebarGroup {
             .child(
                 header
                     .flex()
-                    .min_h(px(24.0))
                     .items_center()
                     .justify_between()
+                    .pt(px(theme::SPACE_6))
+                    .pb(px(theme::SPACE_2))
+                    .px(px(theme::SPACE_4))
                     .child(
                         div()
                             .id("title")
                             .flex()
                             .items_center()
-                            .gap(px(4.0))
-                            .text_size(px(theme::TEXT_SM))
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .line_height(px(theme::TEXT_SM * 1.35))
-                            .text_color(theme::text_tertiary())
+                            .gap(px(theme::SPACE_2))
+                            .text_style(TextStyle::Caption)
+                            .text_color(theme::muted())
+                            .hover(|s| s.text_color(theme::ink()))
                             .child(self.title)
                             .child(icon(
                                 if self.collapsed {
@@ -179,7 +186,7 @@ impl RenderOnce for SidebarGroup {
                                     Icon::ChevronDown
                                 },
                                 12.0,
-                                theme::text_tertiary(),
+                                theme::muted(),
                             ))
                             .on_click(move |event, window, cx| on_toggle(event, window, cx)),
                     )
@@ -187,25 +194,20 @@ impl RenderOnce for SidebarGroup {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(theme::SPACE_1))
+                            .my(px(-theme::SPACE_2))
+                            .mr(px(-theme::SPACE_2))
                             .opacity(0.0)
                             .group_hover(group, |s| s.opacity(1.0))
                             .children(actions),
                     ),
             )
-            // `SidebarDisclosure`'s body: `flex flex-col gap-1 pt-1`.
-            .children(
-                self.disclosure.render(
-                    group_id,
-                    !self.collapsed,
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .pt(px(4.0))
-                        .children(self.children),
-                    cx,
-                ),
-            )
+            // The rows sit flush: the pill travels between them without a seam.
+            .children(self.disclosure.render(
+                group_id,
+                !self.collapsed,
+                div().flex().flex_col().children(self.children),
+                cx,
+            ))
     }
 }

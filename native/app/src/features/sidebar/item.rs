@@ -1,12 +1,14 @@
-//! One sidebar row (`SidebarItem.tsx`): icon, label, optional disclosure chevron and a count.
+//! One sidebar row: icon, label, an optional disclosure chevron and a count. 40 px tall; the
+//! selected row is medium weight over the sidebar's travelling pill.
 
 use gpui_kit::{
     div, prelude::*, px, App, ClickEvent, ElementId, IntoElement, ParentElement, RenderOnce,
     SharedString, Styled, Window,
 };
 
+use super::pill::PillProbe;
 use crate::features::tracks::DraggedTracks;
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
 
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -24,6 +26,7 @@ pub struct SidebarItem {
     on_click: Option<Handler>,
     on_toggle: Option<Handler>,
     on_drop: Option<DropHandler>,
+    pill: Option<PillProbe>,
 }
 
 impl SidebarItem {
@@ -39,6 +42,7 @@ impl SidebarItem {
             on_click: None,
             on_toggle: None,
             on_drop: None,
+            pill: None,
         }
     }
 
@@ -49,6 +53,12 @@ impl SidebarItem {
 
     pub fn active(mut self, active: bool) -> Self {
         self.active = active;
+        self
+    }
+
+    /// Measures the row for the sidebar's pill while it is selected.
+    pub fn pill(mut self, probe: &PillProbe) -> Self {
+        self.pill = Some(probe.clone());
         self
     }
 
@@ -85,45 +95,39 @@ impl SidebarItem {
 
 impl RenderOnce for SidebarItem {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let color = if self.active {
-            theme::foreground()
-        } else {
-            theme::text_secondary()
-        };
+        let active = self.active;
         let group = SharedString::from(format!("sidebar-item-{:?}", self.id));
-        let indent = if self.depth > 0 {
-            8.0 + self.depth as f32 * theme::SIDEBAR_INDENT
-        } else {
-            8.0
-        };
+        let key = format!("{:?}", self.id);
+        // Nested folders step in by an icon's width per level.
+        let indent = theme::SPACE_4 + self.depth as f32 * theme::SPACE_6;
+        let icon_color = if active { theme::ink() } else { theme::muted() };
         let mut row = div()
             .id(self.id)
             .group(group.clone())
             .relative()
             .flex()
+            .flex_none()
             .items_center()
-            .gap(px(8.0))
-            .mx(px(-8.0))
-            .min_h(px(theme::SIDEBAR_ITEM_HEIGHT))
+            .gap(px(theme::SPACE_4))
+            .h(px(theme::ROW_SIDEBAR))
             .pl(px(indent))
-            .pr(px(8.0))
-            .py(px(4.0))
-            .rounded(px(theme::SIDEBAR_ITEM_RADIUS))
-            .text_size(px(theme::TEXT_BASE))
-            .font_weight(gpui_kit::FontWeight::MEDIUM)
-            .line_height(px(theme::TEXT_BASE * 1.35))
-            .text_color(color)
-            .when(self.active, |row| row.bg(theme::surface_hover()))
-            .when(!self.active, |row| {
-                row.hover(|style| {
-                    style
-                        .bg(theme::surface_hover())
-                        .text_color(theme::foreground())
-                })
+            .pr(px(theme::SPACE_4))
+            .rounded(px(theme::RADIUS_SM))
+            .text_style(if active {
+                TextStyle::BodyMedium
+            } else {
+                TextStyle::Body
             })
+            .text_color(theme::ink())
+            // The selected row's wash is the sidebar's travelling pill; without one, its own.
+            .when(active, |row| match &self.pill {
+                Some(pill) => row.child(pill.row(key)),
+                None => row.bg(theme::wash_tint()),
+            })
+            .when(!active, |row| row.hover(|style| style.bg(theme::hover_tint())))
             .child(
-                icon(self.icon, 17.0, color)
-                    .group_hover(group.clone(), |s| s.text_color(theme::foreground())),
+                icon(self.icon, 16.0, icon_color)
+                    .group_hover(group.clone(), |s| s.text_color(theme::ink())),
             )
             .child(
                 div()
@@ -131,7 +135,7 @@ impl RenderOnce for SidebarItem {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .gap(px(4.0))
+                    .gap(px(theme::SPACE_2))
                     .child(div().min_w_0().truncate().child(self.label))
                     .when_some(
                         self.expanded.zip(self.on_toggle),
@@ -143,10 +147,9 @@ impl RenderOnce for SidebarItem {
                                     .flex_none()
                                     .items_center()
                                     .justify_center()
-                                    .h(px(18.0))
-                                    .w(px(12.0))
-                                    .text_color(theme::text_tertiary())
-                                    .hover(|s| s.text_color(theme::foreground()))
+                                    .size(px(theme::SPACE_6))
+                                    .rounded(px(theme::RADIUS_XS))
+                                    .hover(|s| s.bg(theme::hover_tint()))
                                     .child(icon(
                                         if expanded {
                                             Icon::ChevronDown
@@ -154,7 +157,7 @@ impl RenderOnce for SidebarItem {
                                             Icon::ChevronRight
                                         },
                                         12.0,
-                                        theme::text_tertiary(),
+                                        theme::muted(),
                                     ))
                                     .on_click(move |event, window, cx| {
                                         cx.stop_propagation();
@@ -168,10 +171,8 @@ impl RenderOnce for SidebarItem {
                 row.child(
                     div()
                         .flex_none()
-                        .font_family(theme::mono_family())
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .text_size(px(theme::TEXT_XS))
-                        .text_color(theme::text_tertiary())
+                        .text_style(TextStyle::Caption)
+                        .text_color(theme::muted())
                         .child(detail),
                 )
             });
@@ -180,11 +181,7 @@ impl RenderOnce for SidebarItem {
         }
         if let Some(handler) = self.on_drop {
             row = row
-                .drag_over::<DraggedTracks>(|style, _, _, _| {
-                    style
-                        .bg(theme::primary_alpha(0.18))
-                        .text_color(theme::foreground())
-                })
+                .drag_over::<DraggedTracks>(|style, _, _, _| style.bg(theme::wash_tint()))
                 .on_drop(move |dragged: &DraggedTracks, window, cx| {
                     cx.stop_propagation();
                     handler(dragged, window, cx);
@@ -194,12 +191,14 @@ impl RenderOnce for SidebarItem {
     }
 }
 
-/// `SidebarEmpty`: grey text where a group has nothing to list.
+/// Muted text where a group has nothing to list, in line with the rows' labels.
 pub fn sidebar_empty(text: &'static str) -> impl IntoElement {
     div()
-        .text_size(px(theme::TEXT_BASE))
-        .font_weight(gpui_kit::FontWeight::MEDIUM)
-        .line_height(px(theme::TEXT_BASE * 1.35))
-        .text_color(theme::text_secondary())
+        .flex()
+        .items_center()
+        .h(px(theme::ROW_SIDEBAR))
+        .px(px(theme::SPACE_4))
+        .text_style(TextStyle::Footnote)
+        .text_color(theme::muted())
         .child(text)
 }

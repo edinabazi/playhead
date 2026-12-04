@@ -1,4 +1,5 @@
-//! The root view: the sidebar and the main column side by side, and nothing else.
+//! The root view: the sidebar column straight on the window's frame, and the page card beside it
+//! (ground, a hairline, 8 px in from the window's edges) holding the player and the list.
 
 mod dialogs;
 mod editors;
@@ -12,9 +13,8 @@ mod shortcuts;
 pub use shortcuts::bind as bind_keys;
 
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, App, Context, Entity,
-    ExternalPaths, FocusHandle, IntoElement, ParentElement, Render, SharedString, Styled,
-    Subscription, Task, Window,
+    div, prelude::*, px, AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, IntoElement,
+    ParentElement, Render, SharedString, Styled, Subscription, Task, Window,
 };
 use playhead_model::paths::DataPaths;
 
@@ -31,7 +31,8 @@ use crate::stores::{
     AnalysisQueue, FolderWatcher, LibraryStore, LyricsStore, PlaybackStore, ScanStore, ToastStore,
     TrackListStore,
 };
-use crate::{theme, window as frame};
+use crate::theme::{self, TypeStyled};
+use crate::window as frame;
 
 /// The open library and the views over it. `None` when the database could not be opened.
 struct Views {
@@ -119,7 +120,12 @@ impl PlayheadApp {
                 }));
                 let library_for_system = library.clone();
                 subscriptions.push(cx.observe_window_appearance(window, move |_, _, cx| {
-                    let preference = library_for_system.read(cx).shell().settings.appearance.theme;
+                    let preference = library_for_system
+                        .read(cx)
+                        .shell()
+                        .settings
+                        .appearance
+                        .theme;
                     theme::follow_theme(preference, cx);
                 }));
                 let scan = cx.new(|_| ScanStore::new(library.clone()));
@@ -248,13 +254,13 @@ impl PlayheadApp {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .gap(px(theme::MAIN_GAP))
+                    .pt(px(theme::SPACE_8))
+                    .px(px(theme::SPACE_8))
                     .child(views.player.clone())
-                    // Electron keeps the player's track menu host, an empty element, in this
-                    // column while a track is loaded; its gap moves the list 10 px down.
+                    // Space, not a box, between the player and the list.
                     .when(
                         views.playback.read(cx).status().track_id.is_some(),
-                        |column| column.child(div()),
+                        |column| column.child(div().flex_none().h(px(theme::SPACE_9))),
                     )
                     // Lists, lyrics and the browser are `no-drag` in Electron.
                     .child(
@@ -281,30 +287,25 @@ impl Render for PlayheadApp {
         let transparency = self.app_transparency(cx);
         let root = frame::drag_root(div().id("app-shell").track_focus(&self.focus));
         self.on_shortcuts(root, cx)
+            .relative()
             .size_full()
             .flex()
-            .gap(px(theme::SHELL_GAP))
-            // No bottom padding: the track list runs to the window's bottom edge. The sidebar
-            // panel keeps its inset below with its own margin.
-            .pt(px(theme::SHELL_PADDING))
-            .px(px(theme::SHELL_PADDING))
             .font_family(theme::sans_family())
-            .text_color(theme::foreground())
-            .text_size(px(theme::TEXT_BASE))
+            .text_color(theme::ink())
+            .text_style(theme::TextStyle::Body)
             .bg(theme::window_frame(transparency))
             .child(
                 frame::drag_region(div())
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .w(px(theme::SIDEBAR_WIDTH))
-                    .mb(px(theme::SHELL_PADDING))
-                    .overflow_hidden()
-                    .rounded(px(theme::PANEL_RADIUS))
-                    .bg(theme::sidebar_background())
-                    .pt(px(theme::SIDEBAR_PADDING_TOP))
-                    .px(px(theme::SIDEBAR_PADDING_X))
-                    .pb(px(theme::SIDEBAR_PADDING_BOTTOM))
+                    .w(px(theme::SIDEBAR_COLUMN))
+                    .pt(px(if cfg!(target_os = "macos") {
+                        theme::TITLEBAR_INSET
+                    } else {
+                        theme::SPACE_3
+                    }))
+                    .px(px(theme::SPACE_4))
                     .child(self.sidebar_content()),
             )
             .child(
@@ -314,17 +315,32 @@ impl Render for PlayheadApp {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .h_full()
-                    .gap(px(theme::MAIN_GAP))
+                    .my(px(theme::SPACE_3))
+                    .mr(px(theme::SPACE_3))
+                    .overflow_hidden()
+                    .rounded(px(theme::RADIUS_MD))
+                    .border_1()
+                    .border_color(theme::hairline())
+                    .bg(theme::window_ground(transparency))
                     .child(self.main_content(cx))
+                    // The card's top inset moves the window, as a title bar would.
                     .child(
                         frame::drag_region(div())
                             .absolute()
                             .top_0()
                             .left_0()
                             .right_0()
-                            .h(px(theme::TOP_DRAG_HEIGHT)),
+                            .h(px(theme::SPACE_8)),
                     ),
+            )
+            // The frame above the card moves the window too.
+            .child(
+                frame::drag_region(div())
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(theme::SPACE_3)),
             )
             // Folders dropped anywhere on the window are added, as on Electron's sidebar and list.
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {

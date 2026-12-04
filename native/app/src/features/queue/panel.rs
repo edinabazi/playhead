@@ -267,7 +267,7 @@ impl Render for QueuePanel {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .mt(px(theme::SIDEBAR_GROUP_GAP))
+            .mt(px(theme::SPACE_6))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             // Drops below the rows go to the end (`appendDroppedItems`).
             .on_drop(cx.listener(|this, dragged: &DraggedTracks, _, cx| {

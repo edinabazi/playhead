@@ -1,5 +1,6 @@
-//! The sidebar view (`Sidebar.tsx`): header, then the Library/Folders, Playlists and Tags groups in
-//! the saved order. Actions that need a dialog are emitted for the app to handle.
+//! The sidebar view: header, then the Library/Folders, Playlists and Tags groups in the saved
+//! order, with one pill under the selected row. Actions that need a dialog are emitted for the
+//! app to handle.
 
 use std::collections::{HashMap, HashSet};
 
@@ -13,11 +14,13 @@ use playhead_model::sidebar;
 
 use super::group::DraggedGroup;
 use super::groups::{self, GroupContext};
+use super::pill::SelectionPill;
 use super::SidebarHeader;
 use crate::features::queue::QueuePanel;
 use crate::stores::LibraryStore;
 use crate::theme;
 use crate::widgets::disclosure::Disclosure;
+use crate::widgets::motion::now;
 use crate::window::no_drag;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +52,7 @@ pub struct Sidebar {
     /// The group order while a group header is dragged; saved when the drag ends.
     drag_order: Option<Vec<SidebarGroupId>>,
     dragged_group: Option<SidebarGroupId>,
+    pill: SelectionPill,
     _observe: Subscription,
 }
 
@@ -68,6 +72,7 @@ impl Sidebar {
             queue,
             drag_order: None,
             dragged_group: None,
+            pill: SelectionPill::default(),
             _observe: observe,
         }
     }
@@ -164,6 +169,7 @@ impl Render for Sidebar {
             library,
             dragged: self.dragged_group,
             disclosures: self.disclosures.clone(),
+            pill: self.pill.probe(),
         };
         let groups = order
             .into_iter()
@@ -171,6 +177,8 @@ impl Render for Sidebar {
             .filter(|id| *id != SidebarGroupId::Soundcloud)
             .map(|id| groups::render(id, self.is_collapsed(id), &context, cx))
             .collect::<Vec<_>>();
+        let probe = context.pill.container();
+        let pill = self.pill.render(now(), window);
         div()
             .flex()
             .flex_col()
@@ -181,9 +189,6 @@ impl Render for Sidebar {
                     .id("sidebar-scroll")
                     .flex_1()
                     .min_h_0()
-                    .mt(px(theme::SIDEBAR_GROUP_GAP))
-                    .mx(px(-8.0))
-                    .px(px(8.0))
                     .overflow_y_scroll()
                     .on_drop(
                         cx.listener(|this, _: &DraggedGroup, _, cx| this.finish_group_drag(cx)),
@@ -192,10 +197,12 @@ impl Render for Sidebar {
                     // the window.
                     .child(
                         no_drag(div())
+                            .relative()
                             .flex()
                             .flex_col()
-                            .gap(px(theme::SIDEBAR_GROUP_GAP))
-                            .pb(px(8.0))
+                            .pb(px(theme::SPACE_6))
+                            .child(probe)
+                            .children(pill)
                             .children(groups),
                     ),
             )

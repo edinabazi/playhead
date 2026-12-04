@@ -10,6 +10,7 @@ mod highlight;
 mod press;
 pub mod pulse;
 pub mod scrub;
+mod selection;
 pub mod slider;
 mod spring;
 pub mod sweep;
@@ -19,6 +20,7 @@ pub use animated::Animated;
 pub use bezier::CubicBezier;
 pub use highlight::{Highlight, Rect};
 pub use press::{Gesture, Pressable, Target};
+pub use selection::Selection;
 pub use spring::Spring;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -383,8 +383,11 @@ and a commit.
 - **DS0. Tokens.** `theme/` holds the design system's colours (dark and light, switched at run
   time), type styles (with Inter's tracking off the Mac), spacing, radii and motion curves.
   Settings gain Theme (Auto, Light, Dark) and Layout (player on top, floating player).
-- **DS1. Window and sidebar.** The window is `frame`; the sidebar sits on it unboxed; the page
-  is one `ground` card with a hairline edge. Sidebar rows are 40 px with one travelling pill.
+- **DS1. Window and sidebar.** The window is `frame`; the sidebar sits on it unboxed, the logo
+  and its three buttons under the traffic lights; the page is one `ground` card with a hairline
+  edge, as see-through as the frame. Sidebar rows are 32 px (shorter than the design system's
+  40, by request) with one travelling pill. Selection and hover on see-through surfaces are
+  `wash_tint` and `hover_tint`, ink at a low alpha, never the opaque `wash`.
 - **DS2. Track list.** Rows, header, the playing row, selection and the page heading.
 - **DS3. Player on top.** Track info, waveform (ink and line-strong), transport, volume, markers.
 - **DS4. Floating player.** The second layout, on glass over the list, chosen in Settings.

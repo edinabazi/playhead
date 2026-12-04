@@ -77,6 +77,7 @@ fn node(
     )
     .detail(tree.track_count.to_string())
     .depth(depth)
+    .pill(&context.pill)
     .active(active)
     .on_click(context.select(source));
     let has_children = state.show_subfolders && !tree.children.is_empty();

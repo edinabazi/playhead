@@ -11,6 +11,7 @@ use super::folders::folder_items;
 use super::group::{GroupAction, SidebarGroup};
 use super::item::{sidebar_empty, DropHandler, SidebarItem};
 use super::menus;
+use super::pill::PillProbe;
 use super::view::{Sidebar, SidebarEvent};
 use crate::stores::LibraryStore;
 use crate::widgets::disclosure::Disclosure;
@@ -22,6 +23,8 @@ pub struct GroupContext {
     /// The group whose header is being dragged.
     pub dragged: Option<SidebarGroupId>,
     pub disclosures: HashMap<SidebarGroupId, Disclosure>,
+    /// Where the selected row measures itself for the travelling pill.
+    pub pill: PillProbe,
 }
 
 pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -121,6 +124,7 @@ fn library_group(collapsed: bool, context: &GroupContext, cx: &mut Context<Sideb
         let items = entries.map(|(key, icon, label, count, kind)| {
             SidebarItem::new(key, icon, label)
                 .detail(count.to_string())
+                .pill(&context.pill)
                 .active(is_source(selected, kind, None))
                 .on_click(context.select(SelectedSource::new(kind, None)))
                 .into_any_element()
@@ -188,6 +192,7 @@ fn playlists_group(
         group = group.child(
             SidebarItem::new("loved", Icon::HeartFilled, "Loved")
                 .detail(loved_count.to_string())
+                .pill(&context.pill)
                 .active(is_source(selected, SourceType::Loved, None))
                 .on_click(context.select(SelectedSource::new(SourceType::Loved, None))),
         );
@@ -199,6 +204,7 @@ fn playlists_group(
             playlist.name.clone(),
         )
         .detail(playlist.track_ids.len().to_string())
+        .pill(&context.pill)
         .active(is_source(
             selected,
             SourceType::Playlist,
@@ -217,6 +223,7 @@ fn playlists_group(
             Icon::ListFilter,
             playlist.name.clone(),
         )
+        .pill(&context.pill)
         .active(is_source(
             selected,
             SourceType::SmartPlaylist,
@@ -258,6 +265,7 @@ fn tags_group(collapsed: bool, context: &GroupContext, cx: &mut Context<Sidebar>
             tag.name.clone(),
         )
         .detail(tag.track_ids.len().to_string())
+        .pill(&context.pill)
         .active(is_source(selected, SourceType::Tag, Some(&tag.id)))
         .on_click(context.select(SelectedSource::new(SourceType::Tag, Some(tag.id.clone()))))
         .on_drop_tracks(context.add_dropped(CollectionKind::Tag, &tag.id));

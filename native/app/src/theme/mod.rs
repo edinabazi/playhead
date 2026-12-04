@@ -24,8 +24,8 @@ pub use look::follow as follow_theme;
 pub use metrics::*;
 #[allow(unused_imports)]
 pub use palette::{
-    alpha, appearance, danger, faint, frame, glass, ground, hairline, hover, ink, line_strong,
-    marker_color, muted, on_ink, scrim, set_appearance, wash,
+    alpha, appearance, danger, faint, frame, glass, ground, hairline, hover, hover_tint, ink,
+    line_strong, marker_color, muted, on_ink, scrim, set_appearance, wash, wash_tint,
 };
 #[allow(unused_imports)]
 pub use typography::{TextStyle, TypeStyled};

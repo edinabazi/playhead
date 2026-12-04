@@ -31,6 +31,10 @@ pub struct Palette {
     pub wash: Hsla,
     /// What the pointer is over.
     pub hover: Hsla,
+    /// `wash` and `hover` on a see-through surface (the frame, the page card while the window
+    /// is translucent): ink at a low alpha, which tints what is behind instead of covering it.
+    pub wash_tint: Hsla,
+    pub hover_tint: Hsla,
     /// The floating player and menus over content, with a blur behind.
     pub glass: Hsla,
     /// Behind a dialog.
@@ -65,6 +69,8 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
     hairline: hex(0x333333),
     wash: hex(0x2d2d2d),
     hover: hex(0x262626),
+    wash_tint: hexa(0xffff_ff17),
+    hover_tint: hexa(0xffff_ff0d),
     glass: hexa(0x1c1c_1cb8),
     scrim: hexa(0x0000_0080),
     danger: hex(0xff6467),
@@ -89,6 +95,8 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     hairline: hex(0xe8e8e8),
     wash: hex(0xefefef),
     hover: hex(0xf6f6f6),
+    wash_tint: hexa(0x0000_0012),
+    hover_tint: hexa(0x0000_000a),
     glass: hexa(0xffff_ffb8),
     scrim: hexa(0x0000_0033),
     danger: hex(0xc62828),
@@ -154,6 +162,12 @@ pub fn wash() -> Hsla {
 }
 pub fn hover() -> Hsla {
     palette().hover
+}
+pub fn wash_tint() -> Hsla {
+    palette().wash_tint
+}
+pub fn hover_tint() -> Hsla {
+    palette().hover_tint
 }
 pub fn glass() -> Hsla {
     palette().glass

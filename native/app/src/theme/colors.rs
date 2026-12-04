@@ -92,6 +92,11 @@ pub fn window_frame(app_transparency: f64) -> Hsla {
     alpha(palette().frame, shell_alpha(app_transparency))
 }
 
+/// The page card: `ground` at the same opacity as the frame, so the blur shows through both.
+pub fn window_ground(app_transparency: f64) -> Hsla {
+    alpha(palette().ground, shell_alpha(app_transparency))
+}
+
 /// The level meters' panel and labels.
 pub fn meter_background() -> Hsla {
     palette().frame

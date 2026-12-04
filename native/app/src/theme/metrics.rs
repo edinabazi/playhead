@@ -16,7 +16,12 @@ pub const SPACE_8: f32 = 24.0;
 pub const SPACE_9: f32 = 32.0;
 
 /// A sidebar row.
-pub const ROW_SIDEBAR: f32 = 40.0;
+pub const ROW_SIDEBAR: f32 = 32.0;
+/// The logo in the sidebar's header row, at its 188 × 55 proportions.
+pub const LOGO_HEIGHT: f32 = 26.0;
+pub const LOGO_WIDTH: f32 = 26.0 * 188.0 / 55.0;
+/// Above the sidebar's header row on macOS: room for the traffic lights.
+pub const TITLEBAR_INSET: f32 = 44.0;
 /// A settings row's least height; it grows with a two-line description.
 pub const ROW_SETTING: f32 = 56.0;
 /// A track row, with `ART_ROW` artwork.
@@ -45,30 +50,8 @@ pub const SHADOW_FLOATING_BLUR: f32 = 20.0;
 pub const SHADOW_OVERLAY_Y: f32 = 14.0;
 pub const SHADOW_OVERLAY_BLUR: f32 = 30.0;
 
-/// `p-4` and `gap-4` on `.app-shell`.
-pub const SHELL_PADDING: f32 = 16.0;
-pub const SHELL_GAP: f32 = 16.0;
-/// `sidebarWidth` in `App.tsx`.
-pub const SIDEBAR_WIDTH: f32 = 260.0;
-/// Panels inset from the window edge. Electron derived this from its custom window radius; with
-/// native corners the panels keep a fixed radius that sits well inside the system's.
-pub const PANEL_RADIUS: f32 = 16.0;
-/// `pt-[54px] px-[18px] pb-[18px]` on the sidebar.
-pub const SIDEBAR_PADDING_TOP: f32 = 54.0;
-pub const SIDEBAR_PADDING_X: f32 = 18.0;
-pub const SIDEBAR_PADDING_BOTTOM: f32 = 18.0;
-pub const SIDEBAR_GROUP_GAP: f32 = 30.0;
-pub const SIDEBAR_ITEM_HEIGHT: f32 = 28.0;
-pub const SIDEBAR_ITEM_RADIUS: f32 = 8.0;
-pub const SIDEBAR_INDENT: f32 = 12.0;
-pub const LOGO_HEIGHT: f32 = 26.0;
-pub const LOGO_WIDTH: f32 = 26.0 * 188.0 / 55.0;
 /// Round icon buttons, `size-8`.
 pub const ICON_BUTTON: f32 = 32.0;
-/// The draggable strip along the top of the main column (`h-8`).
-pub const TOP_DRAG_HEIGHT: f32 = 32.0;
-/// Gap between the main column's sections (`gap-[10px]`).
-pub const MAIN_GAP: f32 = 10.0;
 
 /// Type scale.
 pub const TEXT_XS: f32 = 11.0;
@@ -85,8 +68,9 @@ pub const TRACK_ROW_HEIGHT: f32 = 56.0;
 pub const TRACK_ARTWORK: f32 = 40.0;
 pub const TRACK_HEADER_HEIGHT: f32 = 34.0;
 
-/// macOS traffic lights, `trafficLightPosition` in `create-window.ts`.
-pub const TRAFFIC_LIGHT_X: f32 = 35.0;
-pub const TRAFFIC_LIGHT_Y: f32 = 38.0;
+/// macOS traffic lights: in line with the logo and the sidebar rows' icons, in the
+/// `TITLEBAR_INSET` above the header row.
+pub const TRAFFIC_LIGHT_X: f32 = 20.0;
+pub const TRAFFIC_LIGHT_Y: f32 = 17.0;
 
 pub const HOVER_DURATION: Duration = Duration::from_millis(150);
