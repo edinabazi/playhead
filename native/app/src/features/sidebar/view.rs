@@ -1,7 +1,7 @@
 //! The sidebar view (`Sidebar.tsx`): header, then the Library/Folders, Playlists and Tags groups in
 //! the saved order. Actions that need a dialog are emitted for the app to handle.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{
     div, prelude::*, px, App, Context, Entity, EventEmitter, IntoElement, ParentElement, Render,
@@ -17,6 +17,7 @@ use super::SidebarHeader;
 use crate::features::queue::QueuePanel;
 use crate::stores::LibraryStore;
 use crate::theme;
+use crate::widgets::disclosure::Disclosure;
 use crate::window::no_drag;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +43,8 @@ pub enum SidebarEvent {
 pub struct Sidebar {
     library: Entity<LibraryStore>,
     collapsed: HashSet<SidebarGroupId>,
+    /// Each group's open/close animation (`SidebarDisclosure`).
+    disclosures: HashMap<SidebarGroupId, Disclosure>,
     queue: Entity<QueuePanel>,
     /// The group order while a group header is dragged; saved when the drag ends.
     drag_order: Option<Vec<SidebarGroupId>>,
@@ -61,6 +64,7 @@ impl Sidebar {
         Self {
             library,
             collapsed: HashSet::new(),
+            disclosures: HashMap::new(),
             queue,
             drag_order: None,
             dragged_group: None,
@@ -72,6 +76,7 @@ impl Sidebar {
         if !self.collapsed.remove(&group) {
             self.collapsed.insert(group);
         }
+        self.disclosures.entry(group).or_default().toggled();
         cx.notify();
     }
 
@@ -158,6 +163,7 @@ impl Render for Sidebar {
             sidebar: sidebar.clone(),
             library,
             dragged: self.dragged_group,
+            disclosures: self.disclosures.clone(),
         };
         let groups = order
             .into_iter()

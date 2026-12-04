@@ -467,6 +467,6 @@ impl Render for SmartPlaylistDialog {
                             ),
                     ),
             );
-        modal::modal(Frame::dialog(WIDTH), panel, close)
+        modal::modal(Frame::dialog(WIDTH), panel, close, cx.entity_id(), cx)
     }
 }

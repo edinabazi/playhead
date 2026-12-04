@@ -139,6 +139,6 @@ impl Render for NameDialog {
                 ),
             )
             .child(modal::footer(buttons));
-        modal::modal(Frame::dialog(WIDTH), panel, close)
+        modal::modal(Frame::dialog(WIDTH), panel, close, cx.entity_id(), cx)
     }
 }

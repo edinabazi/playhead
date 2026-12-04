@@ -12,7 +12,7 @@ mod shortcuts;
 pub use shortcuts::bind as bind_keys;
 
 use gpui_kit::{
-    div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Entity,
+    div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, Context, Entity,
     ExternalPaths, FocusHandle, IntoElement, ParentElement, Render, SharedString, Styled,
     Subscription, Task, Window,
 };
@@ -104,7 +104,15 @@ impl PlayheadApp {
                 subscriptions.push(cx.subscribe(&library, Self::on_library));
                 subscriptions.push(cx.subscribe_in(&sidebar, window, Self::on_sidebar));
                 subscriptions.push(cx.subscribe_in(&tracks, window, Self::on_tracks));
-                subscriptions.push(cx.observe(&library, |_, _, cx| cx.notify()));
+                let reduce = |library: &Entity<LibraryStore>, cx: &mut App| {
+                    let reduced = library.read(cx).shell().settings.appearance.reduce_motion;
+                    crate::widgets::motion::set_reduced(reduced, cx);
+                };
+                reduce(&library, cx);
+                subscriptions.push(cx.observe(&library, move |_, library, cx| {
+                    reduce(&library, cx);
+                    cx.notify();
+                }));
                 let scan = cx.new(|_| ScanStore::new(library.clone()));
                 subscriptions.push(cx.subscribe(&scan, Self::on_scan));
                 let watcher = cx.new(|cx| FolderWatcher::new(library.clone(), scan.clone(), cx));

@@ -5,11 +5,11 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    deferred, div, prelude::*, px, AnimationExt, AnyElement, App, FontWeight, Hsla, IntoElement,
-    MouseButton, ParentElement, SharedString, Styled, Window,
+    deferred, div, prelude::*, px, AnyElement, App, ElementId, EntityId, FontWeight, Hsla,
+    IntoElement, MouseButton, ParentElement, SharedString, Styled, Window,
 };
 
-use super::{motion, Icon, IconButton};
+use super::{dialog_motion, Icon, IconButton};
 use crate::theme;
 
 pub type CloseHandler = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
@@ -37,58 +37,54 @@ impl Frame {
     }
 }
 
-/// Draws `panel` over everything, `frame.width` wide at most.
-pub fn modal(frame: Frame, panel: impl IntoElement, on_close: CloseHandler) -> AnyElement {
-    deferred(
-        div()
-            .id("modal-backdrop")
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .justify_center()
-            .map(|backdrop| match frame.top {
-                Some(top) => backdrop.items_start().pt(px(top)).px(px(24.0)),
-                None => backdrop.items_center().px(px(20.0)),
-            })
-            .bg(theme::black(frame.scrim))
-            .occlude()
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| on_close(window, cx))
-            .child(
-                div()
-                    .id("modal-panel")
-                    .relative()
-                    .w_full()
-                    .max_w(px(frame.width))
-                    .overflow_hidden()
-                    .rounded(px(28.0))
-                    .border_1()
-                    .border_color(theme::white(0.1))
-                    .bg(frame.background)
-                    .p(px(frame.padding))
-                    .shadow_2xl()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(panel)
-                    // `dialogPanelMotion`: rises 18 px on a spring and fades in over 140 ms.
-                    .with_animations(
-                        "modal-panel-in",
-                        vec![motion::spring(520.0, 38.0, 0.78), motion::fade(140)],
-                        |panel, index, progress| match index {
-                            0 => panel.top(px(18.0 * (1.0 - progress))),
-                            _ => panel.opacity(progress),
-                        },
-                    ),
-            )
-            // `dialogOverlayMotion`: the scrim fades in over 160 ms.
-            .with_animation(
-                "modal-backdrop-in",
-                motion::fade(160),
-                |backdrop, progress| backdrop.opacity(progress),
-            ),
-    )
-    .with_priority(2)
-    .into_any_element()
+/// Draws `panel` over everything, `frame.width` wide at most, with Electron's dialog motion.
+/// `dialog` is the dialog's entity, which the app marks while its exit plays.
+pub fn modal(
+    frame: Frame,
+    panel: impl IntoElement,
+    on_close: CloseHandler,
+    dialog: EntityId,
+    cx: &App,
+) -> AnyElement {
+    let exiting = dialog_motion::is_exiting(dialog, cx);
+    let card = div()
+        .id("modal-panel")
+        .relative()
+        .w_full()
+        .max_w(px(frame.width))
+        .overflow_hidden()
+        .rounded(px(28.0))
+        .border_1()
+        .border_color(theme::white(0.1))
+        .bg(frame.background)
+        .p(px(frame.padding))
+        .shadow_2xl()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(panel);
+    let backdrop = div()
+        .id(ElementId::NamedInteger(
+            "modal-backdrop".into(),
+            dialog.as_u64(),
+        ))
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .justify_center()
+        .map(|backdrop| match frame.top {
+            Some(top) => backdrop.items_start().pt(px(top)).px(px(24.0)),
+            None => backdrop.items_center().px(px(20.0)),
+        })
+        .bg(theme::black(frame.scrim))
+        .occlude()
+        .when(!exiting, |backdrop| {
+            backdrop.on_mouse_down(MouseButton::Left, move |_, window, cx| on_close(window, cx))
+        })
+        .child(dialog_motion::panel_motion(card, dialog, exiting, cx));
+    deferred(dialog_motion::overlay_motion(backdrop, dialog, exiting))
+        .with_priority(2)
+        .into_any_element()
 }
 
 /// The title, the muted description and the round close button.

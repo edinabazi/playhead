@@ -5,6 +5,7 @@ use gpui_kit::{
     div, prelude::*, px, App, ClickEvent, FontWeight, IntoElement, ParentElement, RenderOnce,
     SharedString, Styled, Window,
 };
+use playhead_model::motion::buttons::IconMotion;
 use playhead_model::records::LibraryTrack;
 
 use crate::theme;
@@ -185,7 +186,7 @@ pub fn player_button(
     tooltip: &'static str,
 ) -> IconButton {
     IconButton::new(id, icon)
-        .plain()
+        .halo(IconMotion::Default)
         .size(36.0)
         .icon_size(19.0)
         .active(active)

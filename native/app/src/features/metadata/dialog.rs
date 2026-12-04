@@ -18,7 +18,7 @@ use playhead_model::records::LibraryTrack;
 
 use super::sections::section;
 use crate::theme;
-use crate::widgets::{Button, ButtonVariant};
+use crate::widgets::{dialog_motion, Button, ButtonVariant};
 
 /// Writes the changes for a track and returns an error to show, if any.
 pub type SaveMetadata =
@@ -324,8 +324,10 @@ impl MetadataDialog {
         tables
     }
 
+    /// Enters like any dialog; like Electron's, it has no exit of its own.
     fn discard_confirmation(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        deferred(
+        let dialog = cx.entity_id();
+        deferred(dialog_motion::overlay_motion(
             div()
                 .id("discard-backdrop")
                 .absolute()
@@ -345,7 +347,7 @@ impl MetadataDialog {
                         cx.notify();
                     }),
                 )
-                .child(
+                .child(dialog_motion::panel_motion(
                     div()
                         .w(px(390.0))
                         .rounded(px(28.0))
@@ -399,8 +401,13 @@ impl MetadataDialog {
                                         .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
                                 ),
                         ),
-                ),
-        )
+                    dialog,
+                    false,
+                    cx,
+                )),
+            dialog,
+            false,
+        ))
         .with_priority(3)
     }
 }
@@ -505,26 +512,30 @@ impl Render for MetadataDialog {
             .child(header)
             .child(body);
         let confirm = self.confirm_discard.then(|| self.discard_confirmation(cx));
-        deferred(
-            div()
-                .id("metadata-backdrop")
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .px(px(20.0))
-                .bg(theme::black(0.4))
-                .occlude()
-                .on_mouse_down(
+        let (dialog, exiting) = (
+            cx.entity_id(),
+            dialog_motion::is_exiting(cx.entity_id(), cx),
+        );
+        let backdrop = div()
+            .id("metadata-backdrop")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .px(px(20.0))
+            .bg(theme::black(0.4))
+            .occlude()
+            .when(!exiting, |backdrop| {
+                backdrop.on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| this.request_close(cx)),
                 )
-                .child(panel)
-                .children(confirm),
-        )
-        .with_priority(2)
+            })
+            .child(dialog_motion::panel_motion(panel, dialog, exiting, cx))
+            .children(confirm);
+        deferred(dialog_motion::overlay_motion(backdrop, dialog, exiting)).with_priority(2)
     }
 }

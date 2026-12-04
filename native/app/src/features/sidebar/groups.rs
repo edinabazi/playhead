@@ -1,5 +1,7 @@
 //! The bodies of the sidebar groups: Library (or Folders), Playlists and Tags.
 
+use std::collections::HashMap;
+
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, IntoElement, ParentElement, Window};
 use playhead_model::actions::{add_to_collection, CollectionKind};
 use playhead_model::records::{SelectedSource, SourceType};
@@ -11,6 +13,7 @@ use super::item::{sidebar_empty, DropHandler, SidebarItem};
 use super::menus;
 use super::view::{Sidebar, SidebarEvent};
 use crate::stores::LibraryStore;
+use crate::widgets::disclosure::Disclosure;
 use crate::widgets::Icon;
 
 pub struct GroupContext {
@@ -18,6 +21,7 @@ pub struct GroupContext {
     pub library: Entity<LibraryStore>,
     /// The group whose header is being dragged.
     pub dragged: Option<SidebarGroupId>,
+    pub disclosures: HashMap<SidebarGroupId, Disclosure>,
 }
 
 pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -48,7 +52,9 @@ impl GroupContext {
     }
 
     fn group(&self, id: SidebarGroupId, group: SidebarGroup) -> SidebarGroup {
-        group.reorderable(id, self.sidebar.clone(), self.dragged == Some(id))
+        group
+            .reorderable(id, self.sidebar.clone(), self.dragged == Some(id))
+            .disclosure(self.disclosures.get(&id).cloned().unwrap_or_default())
     }
 
     fn toggle(&self, group: SidebarGroupId) -> ClickHandler {

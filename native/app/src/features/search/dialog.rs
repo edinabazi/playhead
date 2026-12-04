@@ -329,6 +329,6 @@ impl Render for SearchDialog {
             background: theme::search_background(),
             padding: 8.0,
         };
-        modal::modal(frame, panel, close)
+        modal::modal(frame, panel, close, cx.entity_id(), cx)
     }
 }

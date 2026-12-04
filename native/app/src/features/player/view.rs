@@ -3,12 +3,13 @@
 //! sends every action back to them.
 
 use gpui_kit::{
-    deferred, div, prelude::*, px, AnimationExt, AnyElement, Context, Entity, FontWeight,
-    IntoElement, ParentElement, Render, Styled, Window,
+    deferred, div, prelude::*, px, AnimationExt, AnyElement, Context, ElementId, Entity,
+    FontWeight, IntoElement, ParentElement, Render, Styled, Window,
 };
 use playhead_model::actions::toggle_favorite;
 use std::time::{Duration, Instant};
 
+use playhead_model::motion::Transition;
 use playhead_model::{failure, format, levels};
 
 use super::error::PlaybackError;
@@ -33,6 +34,9 @@ pub struct Player {
     levels: Entity<LevelsMeter>,
     markers: Entity<MarkerLayer>,
     sound: Option<Entity<SoundPanel>>,
+    /// The Sound panel playing its exit, with the close it belongs to.
+    sound_exit: Option<(Entity<SoundPanel>, u64)>,
+    sound_closes: u64,
     loop_drag: DragState,
     /// When the Sound panel last closed from a click outside it; the same click on the Sound
     /// button must not open it again.
@@ -58,13 +62,44 @@ impl Player {
             levels,
             markers,
             sound: None,
+            sound_exit: None,
+            sound_closes: 0,
             loop_drag: DragState::default(),
             sound_closed_at: None,
         }
     }
 
+    /// `SoundPanel.tsx`'s spring, for every property including opacity.
+    fn sound_spring() -> Transition {
+        Transition::physics(520.0, 36.0, 0.6)
+    }
+
+    /// Closes the panel, which stays drawn while it rises 4 px and fades out.
+    fn close_sound(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = self.sound.take() else {
+            return;
+        };
+        self.sound_closes += 1;
+        let close = self.sound_closes;
+        self.sound_exit = Some((panel, close));
+        let length = Duration::from_secs_f64(Self::sound_spring().length(0.0));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(length).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.sound_exit.as_ref().is_some_and(|(_, at)| *at == close) {
+                    this.sound_exit = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub fn toggle_sound(&mut self, cx: &mut Context<Self>) {
-        if self.sound.take().is_none() {
+        if self.sound.is_some() {
+            self.close_sound(cx);
+        } else {
             if self
                 .sound_closed_at
                 .is_some_and(|at| at.elapsed() < REOPEN_GUARD)
@@ -74,9 +109,8 @@ impl Player {
             let panel =
                 cx.new(|cx| SoundPanel::new(self.library.clone(), self.playback.clone(), cx));
             cx.subscribe(&panel, |this, _, SoundEvent::Close, cx| {
-                this.sound = None;
+                this.close_sound(cx);
                 this.sound_closed_at = Some(Instant::now());
-                cx.notify();
             })
             .detach();
             self.sound = Some(panel);
@@ -245,27 +279,39 @@ impl Render for Player {
             } else {
                 0.0
             };
-        let sound = self.sound.clone().map(|panel| {
-            // Deferred so it paints above the track list below the player.
-            deferred(
-                div()
-                    .absolute()
-                    .top(px(sound_top))
-                    .right(px(16.0 + 3.0 * 44.0))
-                    .child(panel)
-                    // `SoundPanel.tsx`: drops 6 px into place on a spring as it fades in.
-                    .with_animation(
-                        "sound-panel-in",
-                        motion::spring(520.0, 36.0, 0.6),
-                        move |wrapper, progress| {
-                            wrapper
-                                .top(px(sound_top - 6.0 * (1.0 - progress)))
-                                .opacity(progress.clamp(0.0, 1.0))
-                        },
-                    ),
+        let springs = || {
+            vec![
+                motion::movement(Self::sound_spring(), cx),
+                motion::animation(Self::sound_spring()),
+            ]
+        };
+        let entering = self.sound.clone().map(|panel| {
+            // `SoundPanel.tsx`: drops 6 px into place as it fades in.
+            sound_layer(panel, sound_top).with_animations(
+                "sound-panel-in",
+                springs(),
+                move |wrapper, index, p| match index {
+                    0 => wrapper.top(px(sound_top - 6.0 * (1.0 - p))),
+                    _ => wrapper.opacity(p.clamp(0.0, 1.0)),
+                },
             )
-            .with_priority(1)
         });
+        let leaving = self.sound_exit.clone().map(|(panel, close)| {
+            // Exits to `{ opacity: 0, y: -4 }` on the same spring.
+            sound_layer(panel, sound_top).with_animations(
+                ElementId::NamedInteger("sound-panel-out".into(), close),
+                springs(),
+                move |wrapper, index, p| match index {
+                    0 => wrapper.top(px(sound_top - 4.0 * p)),
+                    _ => wrapper.opacity(1.0 - p.clamp(0.0, 1.0)),
+                },
+            )
+        });
+        // Deferred so they paint above the track list below the player.
+        let sound = leaving
+            .into_iter()
+            .chain(entering)
+            .map(|layer| deferred(layer).with_priority(1));
         frame::drag_region(div())
             .relative()
             .flex()
@@ -280,4 +326,12 @@ impl Render for Player {
             .child(self.transport(cx))
             .children(sound)
     }
+}
+
+fn sound_layer(panel: Entity<SoundPanel>, top: f32) -> gpui_kit::Div {
+    div()
+        .absolute()
+        .top(px(top))
+        .right(px(16.0 + 3.0 * 44.0))
+        .child(panel)
 }

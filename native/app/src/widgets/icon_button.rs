@@ -6,6 +6,8 @@ use gpui_kit::{
     SharedString, Styled, Window,
 };
 
+use playhead_model::motion::buttons::IconMotion;
+
 use super::icon::{icon, Icon};
 use crate::theme;
 use crate::window::no_drag;
@@ -14,16 +16,17 @@ type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 #[derive(IntoElement)]
 pub struct IconButton {
-    id: ElementId,
-    icon: Icon,
-    size: f32,
-    icon_size: f32,
-    active: bool,
-    color: Option<Hsla>,
-    tooltip: Option<SharedString>,
+    pub(super) id: ElementId,
+    pub(super) icon: Icon,
+    pub(super) size: f32,
+    pub(super) icon_size: f32,
+    pub(super) active: bool,
+    pub(super) color: Option<Hsla>,
+    pub(super) tooltip: Option<SharedString>,
     plain: bool,
-    disabled: bool,
-    on_click: Option<ClickHandler>,
+    halo: Option<IconMotion>,
+    pub(super) disabled: bool,
+    pub(super) on_click: Option<ClickHandler>,
 }
 
 #[allow(dead_code)]
@@ -38,6 +41,7 @@ impl IconButton {
             color: None,
             tooltip: None,
             plain: false,
+            halo: None,
             disabled: false,
             on_click: None,
         }
@@ -70,6 +74,12 @@ impl IconButton {
         self
     }
 
+    /// The player's springy button with a halo (`player/IconButton.tsx`).
+    pub fn halo(mut self, motion: IconMotion) -> Self {
+        self.halo = Some(motion);
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -90,7 +100,10 @@ impl IconButton {
 }
 
 impl RenderOnce for IconButton {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if let Some(motion) = self.halo {
+            return super::halo_button::render(self, motion, window, cx);
+        }
         let (color, background, hover_background) = if self.active {
             (
                 theme::primary(),
@@ -141,6 +154,6 @@ impl RenderOnce for IconButton {
                 handler(event, window, cx);
             });
         }
-        button
+        button.into_any_element()
     }
 }

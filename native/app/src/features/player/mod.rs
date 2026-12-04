@@ -7,6 +7,7 @@ mod loop_region;
 mod marker_bubble;
 mod markers;
 mod now_playing;
+mod play_button;
 mod sound;
 mod transport;
 mod view;

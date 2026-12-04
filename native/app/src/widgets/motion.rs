@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use gpui_kit::Animation;
-use playhead_model::motion::{CubicBezier, Transition};
+use playhead_model::motion::Transition;
 
 /// Seconds since the app started: the clock every `Animated` value runs on.
 pub fn now() -> f64 {
@@ -21,15 +21,27 @@ pub fn animation(transition: Transition) -> Animation {
         .with_easing(move |t| transition.progress(f64::from(t) * length, 0.0) as f32)
 }
 
-/// `{ type: "spring", stiffness, damping, mass }`.
-pub fn spring(stiffness: f64, damping: f64, mass: f64) -> Animation {
-    animation(Transition::physics(stiffness, damping, mass))
+/// The app's Reduce motion setting. Framer's `MotionConfig reducedMotion="always"` makes
+/// positions, sizes and transforms instant while opacity and colour still animate.
+#[derive(Default)]
+struct ReduceMotion(bool);
+
+impl gpui_kit::Global for ReduceMotion {}
+
+pub fn set_reduced(reduced: bool, cx: &mut gpui_kit::App) {
+    cx.set_global(ReduceMotion(reduced));
 }
 
-/// `{ duration, ease: [0.22, 1, 0.36, 1] }`, the renderer's fade.
-pub fn fade(millis: u64) -> Animation {
-    animation(Transition::tween(
-        millis as f64 / 1000.0,
-        CubicBezier(0.22, 1.0, 0.36, 1.0),
-    ))
+pub fn reduced(cx: &gpui_kit::App) -> bool {
+    cx.try_global::<ReduceMotion>()
+        .is_some_and(|reduce| reduce.0)
+}
+
+/// A movement's animation: instant when Reduce motion is on.
+pub fn movement(transition: Transition, cx: &gpui_kit::App) -> Animation {
+    if reduced(cx) {
+        Animation::new(Duration::from_millis(1))
+    } else {
+        animation(transition)
+    }
 }

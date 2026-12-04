@@ -15,12 +15,15 @@ use playhead_model::actions::{
 use super::PlayheadApp;
 use crate::features::dialogs::{ConfirmDialog, NameDialog};
 use crate::stores::{LibraryStore, PlaybackStore};
+use crate::widgets::dialog_motion;
 
 /// A dialog on the stack and what it needs to close.
 pub(super) struct OpenDialog {
     id: EntityId,
     focus: FocusHandle,
     pub(super) view: AnyView,
+    /// Dismissed and playing its exit; drawn but no longer focused.
+    closing: bool,
     _subscription: Subscription,
 }
 
@@ -34,12 +37,32 @@ impl PlayheadApp {
         cx: &mut Context<Self>,
     ) {
         let id = dialog.entity_id();
-        let subscription = cx.subscribe_in(&dialog, window, move |this, _, _, window, cx| {
-            this.dialogs.retain(|open| open.id != id);
-            match this.dialogs.last() {
+        let subscription = cx.subscribe_in(&dialog, window, move |this, dialog, _, window, cx| {
+            let Some(open) = this.dialogs.iter_mut().find(|open| open.id == id) else {
+                return;
+            };
+            if open.closing {
+                return;
+            }
+            // `AnimatePresence`: the dialog stays until its exit has played.
+            open.closing = true;
+            dialog_motion::set_exiting(id, true, cx);
+            dialog.update(cx, |_, cx| cx.notify());
+            match this.dialogs.iter().rev().find(|open| !open.closing) {
                 Some(below) => window.focus(&below.focus, cx),
                 None => window.focus(&this.focus, cx),
             }
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(dialog_motion::exit_length())
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.dialogs.retain(|open| open.id != id);
+                    dialog_motion::set_exiting(id, false, cx);
+                    cx.notify();
+                });
+            })
+            .detach();
             cx.notify();
         });
         log::info!("dialog opened");
@@ -47,6 +70,7 @@ impl PlayheadApp {
             id,
             focus: dialog.focus_handle(cx),
             view: AnyView::from(dialog),
+            closing: false,
             _subscription: subscription,
         });
         cx.notify();

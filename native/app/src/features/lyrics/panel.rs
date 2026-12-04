@@ -3,10 +3,13 @@
 //! `.lrc` file on it uses that file.
 
 use gpui_kit::{
-    div, point, prelude::*, px, AnyElement, Context, Entity, ExternalPaths, FontWeight,
-    IntoElement, Render, ScrollHandle, Styled, Subscription, Window,
+    div, point, prelude::*, px, Animation, AnimationExt, AnyElement, Context, ElementId, Entity,
+    ExternalPaths, FontWeight, IntoElement, Render, ScrollHandle, Styled, Subscription, Window,
 };
+use std::time::Duration;
+
 use playhead_model::lyrics::{self, Lyrics};
+use playhead_model::motion::Transition;
 
 use super::header::header;
 use super::lines::lines;
@@ -14,7 +17,7 @@ use crate::stores::{LyricsStore, PlaybackStore};
 use crate::theme;
 use crate::widgets::button::ButtonSize;
 use crate::widgets::icon::{icon, Icon};
-use crate::widgets::{Button, ButtonVariant};
+use crate::widgets::{motion, Button, ButtonVariant};
 
 pub struct LyricsPanel {
     pub(super) lyrics: Entity<LyricsStore>,
@@ -220,6 +223,13 @@ impl Render for LyricsPanel {
             .result()
             .and_then(|result| result.lyrics.clone());
         let drop_target = self.lyrics.clone();
+        // `LyricsPanel.tsx` fades in over 0.18 s, again for every track (it is keyed by track).
+        let track = self.playback.read(cx).status().track_id.clone();
+        let fade = if motion::reduced(cx) {
+            Animation::new(Duration::from_millis(1))
+        } else {
+            motion::animation(Transition::duration(0.18))
+        };
         div()
             .id("lyrics-panel")
             .relative()
@@ -244,5 +254,10 @@ impl Render for LyricsPanel {
                 Some(lyrics) => lines(self, lyrics, cx),
                 None => self.empty_state(cx),
             })
+            .with_animation(
+                ElementId::Name(format!("lyrics-fade-{}", track.unwrap_or_default()).into()),
+                fade,
+                |panel, p| panel.opacity(p),
+            )
     }
 }

@@ -383,11 +383,11 @@ Rules that hold everywhere in 12.43:
 
 Dialogs (`dialog-motion.tsx`, `App.tsx` presences)
 
-- [ ] 1 overlay: opacity 0 → 1 → 0, 0.16 s (0.22, 1, 0.36, 1).
-- [ ] 2 panel: from {opacity 0, y 18, scale 0.975, blur 10} to {1, 0, 1, 0}, exit {0, y 10,
+- [x] 1 overlay: opacity 0 → 1 → 0, 0.16 s (0.22, 1, 0.36, 1).
+- [~] 2 panel: from {opacity 0, y 18, scale 0.975, blur 10} to {1, 0, 1, 0}, exit {0, y 10,
   scale 0.985, blur 8}; y/scale spring 520/38/0.78, opacity 0.14 s, blur 0.2 s. Enters only.
-- [ ] 3 nested confirms (Settings Advanced, Metadata discard): same enter, no exit of their own.
-- [ ] 4 every dialog keyed in its own presence; several can enter and exit at once.
+- [x] 3 nested confirms (Settings Advanced, Metadata discard): same enter, no exit of their own.
+- [x] 4 every dialog keyed in its own presence; several can enter and exit at once.
 
 Menus (`dropdown.tsx`, `menu-item.tsx`, menus)
 
@@ -422,15 +422,15 @@ Tooltip and slider (`tooltip.tsx`, `slider.tsx`)
 
 Player (`Player.tsx`, `IconButton.tsx`, `media-icons.tsx`, panels)
 
-- [ ] 23 Sound panel: {opacity 0, y −6, scale 0.98} → {1, 0, 1}, exit {0, −4, 0.98}, spring
+- [~] 23 Sound panel: {opacity 0, y −6, scale 0.98} → {1, 0, 1}, exit {0, −4, 0.98}, spring
   520/36/0.6. Enters only.
 - [ ] 24 levels strip: height 0 ↔ auto, opacity, margin-bottom −10 ↔ 0, spring 420/40/0.7; no
   animation on first paint.
 - n/a 28 comment composer, 47 comment bubble: SoundCloud (M6).
-- [ ] 29 icon button body: hover {y −0.5, scale 1.01}, tap {scale 0.99}, spring 520/30/0.62.
-- [ ] 30 icon button halo: rest/active/hover/tap opacity, scale, gradient and glow on the same
+- [~] 29 icon button body: hover {y −0.5, scale 1.01}, tap {scale 0.99}, spring 520/30/0.62.
+- [~] 30 icon button halo: rest/active/hover/tap opacity, scale, gradient and glow on the same
   spring.
-- [ ] 31 icon button icon: hover scale 1.05, tap 0.95 (previous/next 0.86 with x ∓3,
+- [x] 31 icon button icon: hover scale 1.05, tap 0.95 (previous/next 0.86 with x ∓3,
   shuffle/repeat 0.84), previous/next hover x ∓1 → ∓2; spring 680/24/0.5.
 - [ ] 32 artwork swap: crossfade, {opacity 0, scale 0.92, y 6, blur 8} in, {0, 0.96, −4, 8} out;
   scale/y spring 520/36/0.72, opacity 0.16 s, blur 0.22 s; none on first paint.
@@ -440,11 +440,12 @@ Player (`Player.tsx`, `IconButton.tsx`, `media-icons.tsx`, panels)
 - [ ] 35 artist line: same, after 0.07 s.
 - [ ] 36 waveform reveal: wipes in from the left in 0.55 s (0.22, 1, 0.36, 1); opacity 0.08 s
   in, 0.18 s out.
-- [ ] 37 play button: hover {scale 1.07, y −2, shadow}, tap {scale 0.9, y 0}, spring
+- [x] 37 play button: hover {scale 1.07, y −2, shadow}, tap {scale 0.9, y 0}, spring
   620/28/0.58.
-- [ ] 38 play button sheen: opacity 0.14 ↔ 0.32 with playing, 0.16 s.
-- [ ] 39 play icon: scale 0.96 while playing, 1.09 on hover; spring 680/24/0.5.
-- [ ] 40 play/pause morph: two 4-point paths, 0.18 s (0.22, 1, 0.36, 1).
+- [x] 38 play button sheen: opacity 0.14 ↔ 0.32 with playing, 0.16 s. It is white on the white
+  button, so nothing shows; there is nothing to draw.
+- [x] 39 play icon: scale 0.96 while playing, 1.09 on hover; spring 680/24/0.5.
+- [x] 40 play/pause morph: two 4-point paths, 0.18 s (0.22, 1, 0.36, 1).
 - [ ] 48 waveform placeholder: opacity 0.16 s in and out (wait mode).
 - [x] A1 playing bars (`model::bars`).
 - [ ] A2 waveform loading pulse: scaleY/opacity keyframes over 1.72 s (0.45, 0, 0.25, 1),
@@ -453,7 +454,7 @@ Player (`Player.tsx`, `IconButton.tsx`, `media-icons.tsx`, panels)
 Lyrics, queue, library
 
 - [ ] 25 empty library: {opacity 0, y 8} → {1, 0}, 0.18 s easeOut, on mount.
-- [ ] 27 lyrics panel: opacity 0 → 1 in 0.18 s, again on every track change.
+- [x] 27 lyrics panel: opacity 0 → 1 in 0.18 s, again on every track change.
 - [ ] 41 queue empty: {opacity 0, y 8, blur 6} → {1, 0, 0}; y spring 520/38/0.76, opacity
   0.16 s, blur 0.18 s.
 - [ ] 42 queue content: opacity 0.3 s; sections start at +0.03 s and +0.075 s.
@@ -465,17 +466,17 @@ Lyrics, queue, library
 
 Sidebar and track list
 
-- [ ] 49 group disclosure: height 0 ↔ auto, 0.18 s (0.22, 1, 0.36, 1); rows stay until closed.
+- [x] 49 group disclosure: height 0 ↔ auto, 0.18 s (0.22, 1, 0.36, 1); rows stay until closed.
 - [ ] 50 heart burst ring: {opacity 0.58, scale 0.45} → {0, 2.05}, 0.58 s (0.18, 0.9, 0.26, 1),
   only when a track becomes loved.
 - [ ] 51 heart pop: scale [1, 0.88, 1.2, 0.98, 1.04, 1] over 0.62 s when loved, [1, 0.9, 1]
   over 0.24 s when not; same ease per segment.
 - [ ] 52 heart sparks: six dots fly out to fixed offsets, opacity [0, 0.95, 0], scale
   [0.45, 1.08, 0.2], 0.6 s, same ease.
-- [ ] 53 rows fade: opacity 0 → 1 in 0.14 s on mount and on every sort change.
-- [ ] 55 index/bars swap: crossfade, {opacity 0, x −3, blur 3} in, {0, x 3, 3} out; x spring
+- [x] 53 rows fade: opacity 0 → 1 in 0.14 s on mount and on every sort change.
+- [~] 55 index/bars swap: crossfade, {opacity 0, x −3, blur 3} in, {0, x 3, 3} out; x spring
   520/36/0.72, opacity 0.14 s, blur 0.16 s.
-- [ ] 56 track number in the active row: opacity 0.14 s in and out.
+- [x] 56 track number in the active row: opacity 0.14 s in and out.
 
 ## Parity list
 
@@ -502,7 +503,8 @@ screen and what differs.
   the native list shrinks the resized columns toward their minimum widths instead. Resizing has
   no keyboard control (Electron's arrow keys, Home and Escape on the handle).
 - Track list: no loading skeleton rows; pages load synchronously from SQLite.
-- Track list: the index/bars swap has no fade or blur; the bars appear in place of the number.
+- Track list: the index/bars swap crossfades and slides on Electron's spring, without the 3 px
+  blur.
 - Track list: on Linux the row menu says "Show in File Manager" where Electron says "Show in
   Finder".
 - Menus: Playhead's own menu (`widgets/menu/`) replaces every gpui-component menu and select.
@@ -526,9 +528,13 @@ screen and what differs.
 - Player: the marker rename field is gpui-component's input at its smallest (20 px), held
   inside the bubble by a negative margin; Electron's field is a few pixels shorter.
 - Player: the Sound panel has no backdrop blur (GPUI has none for elements), so the list shows
-  faintly through its 96 % background; it opens with Electron's spring but closes at once.
+  faintly through its 96 % background; it opens and closes on Electron's spring without the
+  0.98 scale.
 - Player: the level meter glow is a soft halo quad, not a canvas shadow blur.
-- Player: the meters, waveform reveal and play button have no enter/exit animations.
+- Player: the meters and waveform reveal have no enter/exit animations yet.
+- Player: the icon buttons' halo is a blurred disc clipped to the circle, standing in for the
+  radial gradient; the body's 1 % scale is left out (its −0.5 px lift is kept). The play button
+  is redrawn at its scaled size around its centre, and its play/pause icon is two polygons.
 - Player: SoundCloud comments on the waveform and the comment composer wait for M6.
 - Lyrics: the lines use a fixed 26 px instead of `clamp(20px, 2.7vw, 30px)`, scroll to the
   playing line without the smooth animation, and arrow keys and Escape do not drive the panel yet.
@@ -541,7 +547,8 @@ screen and what differs.
   real music folder the scratch library points at.
 - Dialogs: no backdrop blur, so the glass panels use a higher alpha (98 %) than Electron's.
 - Dialogs: they open with Electron's scrim fade and the panel's spring rise and fade, without
-  the slight scale and blur (GPUI elements have neither), and close at once with no exit motion.
+  the slight scale and blur (GPUI elements have neither), and close with Electron's exit (the
+  panel sinks 10 px and fades while the scrim fades).
 - Menu: run unbuilt (`cargo run`), macOS titles the app menu "playhead-app"; a bundle shows
   "Playhead". Electron's Reload, Developer Tools and zoom items are left out.
 - Menu: Check for Updates shows a "not in this build yet" toast until the updater (M6).

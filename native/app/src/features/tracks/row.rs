@@ -6,10 +6,11 @@ use std::rc::Rc;
 use std::cell::Cell;
 
 use gpui_kit::{
-    div, prelude::*, px, App, Bounds, ClickEvent, Entity, FontWeight, IntoElement, MouseButton,
-    Pixels, RenderOnce, SharedString, Styled, Window,
+    div, prelude::*, px, AnimationExt, AnyElement, App, Bounds, ClickEvent, ElementId, Entity,
+    FontWeight, IntoElement, MouseButton, Pixels, RenderOnce, SharedString, Styled, Window,
 };
 use playhead_model::list::DropEdge;
+use playhead_model::motion::Transition;
 use playhead_model::records::LibraryTrack;
 use playhead_model::track_list::TrackColumn;
 
@@ -24,6 +25,7 @@ use crate::widgets::drag_pill::DragPill;
 use crate::widgets::drop_line::drop_line;
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::menu::{self, Align, MenuMotion, Placement};
+use crate::widgets::motion;
 use crate::widgets::now_playing::NowPlayingBars;
 
 #[derive(IntoElement)]
@@ -37,6 +39,8 @@ pub struct TrackRow {
     pub musical_key: Option<String>,
     pub active: bool,
     pub playing: bool,
+    /// The list's last play/pause flip, which this row animates if it is the active one.
+    pub play_swap: Option<(u64, f64)>,
     /// Where the playing bars are in their motion, or `None` to rest.
     pub bars_time: Option<f64>,
     pub selected: bool,
@@ -57,8 +61,9 @@ impl TrackRow {
         }
     }
 
-    fn index_cell(&self) -> impl IntoElement {
+    fn index_cell(&self, cx: &App) -> impl IntoElement {
         let cell = div()
+            .relative()
             .flex()
             .flex_none()
             .w(px(INDEX_WIDTH))
@@ -69,10 +74,37 @@ impl TrackRow {
             .text_size(px(12.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme::text_secondary());
-        if self.active && self.playing {
-            cell.child(NowPlayingBars::new(self.bars_time))
-        } else {
-            cell.child((self.index + 1).to_string())
+        let number = (self.index + 1).to_string();
+        if !self.active {
+            return cell.child(number).into_any_element();
+        }
+        let content = |bars: bool| -> AnyElement {
+            if bars {
+                NowPlayingBars::new(self.bars_time).into_any_element()
+            } else {
+                number.clone().into_any_element()
+            }
+        };
+        // `TrackListRow.tsx`: inside the active row the number and the bars crossfade when
+        // play/pause flips; the bars slide 3 px in from the left and out to the right.
+        match self.play_swap {
+            Some((swap, at)) if motion::now() - at < SWAP_LENGTH => cell
+                .child(swap_layer(
+                    content(!self.playing),
+                    !self.playing,
+                    swap,
+                    false,
+                    cx,
+                ))
+                .child(swap_layer(
+                    content(self.playing),
+                    self.playing,
+                    swap,
+                    true,
+                    cx,
+                ))
+                .into_any_element(),
+            _ => cell.child(content(self.playing)).into_any_element(),
         }
     }
 
@@ -161,7 +193,7 @@ impl TrackRow {
 }
 
 impl RenderOnce for TrackRow {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let track_id = self.track.id.clone();
         let index = self.index;
         let list = self.list.clone();
@@ -189,7 +221,7 @@ impl RenderOnce for TrackRow {
             .when(!self.selected, |row| {
                 row.hover(|style| style.bg(theme::white(0.045)))
             })
-            .child(self.index_cell())
+            .child(self.index_cell(cx))
             .children(cells.iter().map(|(column, width)| {
                 if *column == TrackColumn::Title {
                     self.title_cell(*width).into_any_element()
@@ -287,4 +319,45 @@ fn menu_trigger(list: Entity<TrackList>, state: RowMenuState) -> impl IntoElemen
                     );
                 }),
         )
+}
+
+/// Long enough for the slower of the swap's parts to finish.
+const SWAP_LENGTH: f64 = 0.6;
+
+fn swap_layer(content: AnyElement, bars: bool, swap: u64, entering: bool, cx: &App) -> AnyElement {
+    let layer = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(content);
+    let id = |name: &'static str| ElementId::NamedInteger(name.into(), swap);
+    let fade = motion::animation(Transition::duration(0.14));
+    match (bars, entering) {
+        (true, _) => {
+            let slide = motion::movement(Transition::physics(520.0, 36.0, 0.72), cx);
+            layer
+                .with_animations(
+                    id(if entering { "bars-in" } else { "bars-out" }),
+                    vec![slide, fade],
+                    move |layer, index, p| match (index, entering) {
+                        (0, true) => layer.left(px(-3.0 * (1.0 - p))),
+                        (0, false) => layer.left(px(3.0 * p)),
+                        (_, true) => layer.opacity(p),
+                        (_, false) => layer.opacity(1.0 - p),
+                    },
+                )
+                .into_any_element()
+        }
+        (false, _) => layer
+            .with_animation(
+                id(if entering { "number-in" } else { "number-out" }),
+                fade,
+                move |layer, p| layer.opacity(if entering { p } else { 1.0 - p }),
+            )
+            .into_any_element(),
+    }
 }

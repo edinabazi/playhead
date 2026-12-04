@@ -88,6 +88,6 @@ impl Render for ConfirmDialog {
                 close.clone(),
             ))
             .child(modal::footer(buttons));
-        modal::modal(Frame::dialog(WIDTH), panel, close)
+        modal::modal(Frame::dialog(WIDTH), panel, close, cx.entity_id(), cx)
     }
 }

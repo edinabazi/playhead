@@ -17,7 +17,7 @@ use crate::stores::{AnalysisQueue, LibraryStore};
 use crate::theme;
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::modal::CloseHandler;
-use crate::widgets::IconButton;
+use crate::widgets::{dialog_motion, IconButton};
 
 const WIDTH: f32 = 820.0;
 const SIDEBAR_WIDTH: f32 = 210.0;
@@ -302,20 +302,24 @@ impl Render for SettingsDialog {
                             .child(self.pane(window, cx)),
                     ),
             );
-        deferred(
-            div()
-                .id("settings-backdrop")
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .px(px(20.0))
-                .when(!previewing, |backdrop| backdrop.bg(theme::black(0.4)))
-                .occlude()
-                .on_mouse_down(
+        let (dialog, exiting) = (
+            cx.entity_id(),
+            dialog_motion::is_exiting(cx.entity_id(), cx),
+        );
+        let backdrop = div()
+            .id("settings-backdrop")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .px(px(20.0))
+            .when(!previewing, |backdrop| backdrop.bg(theme::black(0.4)))
+            .occlude()
+            .when(!exiting, |backdrop| {
+                backdrop.on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| {
                         if !this.has_unsaved_changes(cx) {
@@ -323,8 +327,8 @@ impl Render for SettingsDialog {
                         }
                     }),
                 )
-                .child(panel),
-        )
-        .with_priority(2)
+            })
+            .child(dialog_motion::panel_motion(panel, dialog, exiting, cx));
+        deferred(dialog_motion::overlay_motion(backdrop, dialog, exiting)).with_priority(2)
     }
 }

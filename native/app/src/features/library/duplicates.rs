@@ -159,6 +159,6 @@ impl Render for DuplicatesDialog {
                     .gap(px(12.0))
                     .children(groups),
             );
-        modal::modal(Frame::dialog(640.0), panel, close)
+        modal::modal(Frame::dialog(640.0), panel, close, cx.entity_id(), cx)
     }
 }

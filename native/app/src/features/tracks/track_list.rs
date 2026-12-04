@@ -4,13 +4,14 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, px, uniform_list, Context, Entity, EventEmitter, IntoElement, ParentElement, Render,
-    Styled, Subscription, UniformListScrollHandle, Window,
+    div, px, uniform_list, AnimationExt, Context, ElementId, Entity, EventEmitter, IntoElement,
+    ParentElement, Render, Styled, Subscription, UniformListScrollHandle, Window,
 };
 use playhead_model::actions::{
     add_to_collection, create_collection, remove_from_collection, toggle_favorite, CollectionKind,
 };
 use playhead_model::list::DropEdge;
+use playhead_model::motion::Transition;
 use playhead_model::records::{SelectedSource, SourceType};
 use playhead_model::source;
 use playhead_model::track_list::{self, TrackColumn};
@@ -20,6 +21,7 @@ use super::header::{HeaderAction, TrackListHeader};
 use super::layout::ColumnLayout;
 use super::row::TrackRow;
 use crate::stores::{LibraryStore, TrackListStore};
+use crate::widgets::motion;
 use crate::widgets::now_playing::{bars_time, BarsTicker};
 
 #[derive(Clone, Debug)]
@@ -63,6 +65,8 @@ pub struct TrackList {
     scroll: UniformListScrollHandle,
     active_track_id: Option<String>,
     playing: bool,
+    /// The active row's last play/pause flip (a count and when), for its number/bars swap.
+    play_swap: Option<(u64, f64)>,
     /// The title cell's width while another column's edge is dragged.
     title_width: Option<f32>,
     /// The row dragged tracks would land next to, while a playlist is reordered.
@@ -86,6 +90,7 @@ impl TrackList {
             scroll: UniformListScrollHandle::new(),
             active_track_id: None,
             playing: false,
+            play_swap: None,
             title_width: None,
             drop_target: None,
             bars: BarsTicker::default(),
@@ -109,6 +114,12 @@ impl TrackList {
         cx: &mut Context<Self>,
     ) {
         if self.active_track_id != active_track_id || self.playing != playing {
+            // Only a flip within the active row animates; a newly active row just appears.
+            self.play_swap = (self.active_track_id == active_track_id && active_track_id.is_some())
+                .then(|| {
+                    let count = self.play_swap.map_or(0, |(count, _)| count) + 1;
+                    (count, motion::now())
+                });
             self.active_track_id = active_track_id;
             self.playing = playing;
             cx.notify();
@@ -300,6 +311,8 @@ impl Render for TrackList {
             .track_list
             .clone();
         let layout = Rc::new(ColumnLayout::new(&settings));
+        // `TrackList.tsx` keys its rows by sort, so they fade in over 0.14 s on every sort.
+        let rows_key = ElementId::Name(format!("track-rows-{:?}", settings.sort).into());
         let count = self.store.read(cx).len();
         let header = TrackListHeader {
             layout: layout.clone(),
@@ -342,6 +355,7 @@ impl Render for TrackList {
                                 reorderable,
                                 drop_edge,
                                 active: this.active_track_id.as_deref() == Some(track.id.as_str()),
+                                play_swap: this.play_swap,
                                 playing: this.playing,
                                 bars_time,
                                 selected,
@@ -360,6 +374,11 @@ impl Render for TrackList {
             .flex_1()
             .mt(px(4.0))
             .pr(px(8.0))
+            .with_animation(
+                rows_key,
+                motion::animation(Transition::duration(0.14)),
+                |rows, p| rows.opacity(p),
+            )
             .into_any_element()
         };
         div()

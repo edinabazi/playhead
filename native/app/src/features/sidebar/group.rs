@@ -8,6 +8,7 @@ use playhead_model::settings::SidebarGroupId;
 
 use super::view::Sidebar;
 use crate::theme;
+use crate::widgets::disclosure::Disclosure;
 use crate::widgets::drag_pill::DragPill;
 use crate::widgets::icon::{icon, Icon};
 
@@ -47,6 +48,7 @@ pub struct SidebarGroup {
     children: Vec<AnyElement>,
     reorder: Option<(SidebarGroupId, Entity<Sidebar>)>,
     dragging: bool,
+    disclosure: Disclosure,
 }
 
 impl SidebarGroup {
@@ -65,6 +67,7 @@ impl SidebarGroup {
             children: Vec::new(),
             reorder: None,
             dragging: false,
+            disclosure: Disclosure::default(),
         }
     }
 
@@ -77,6 +80,11 @@ impl SidebarGroup {
     ) -> Self {
         self.reorder = Some((id, sidebar));
         self.dragging = dragging;
+        self
+    }
+
+    pub fn disclosure(mut self, disclosure: Disclosure) -> Self {
+        self.disclosure = disclosure;
         self
     }
 
@@ -94,8 +102,9 @@ impl ParentElement for SidebarGroup {
 }
 
 impl RenderOnce for SidebarGroup {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let group = SharedString::from(format!("sidebar-group-{}", self.id));
+        let group_id = SharedString::from(format!("sidebar-disclosure-{}", self.id));
         let on_toggle = self.on_toggle;
         let actions = self.actions.into_iter().map(|action| {
             let GroupAction {
@@ -186,15 +195,18 @@ impl RenderOnce for SidebarGroup {
                     ),
             )
             // `SidebarDisclosure`'s body: `flex flex-col gap-1 pt-1`.
-            .when(!self.collapsed, |section| {
-                section.child(
+            .children(
+                self.disclosure.render(
+                    group_id,
+                    !self.collapsed,
                     div()
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
                         .pt(px(4.0))
                         .children(self.children),
-                )
-            })
+                    cx,
+                ),
+            )
     }
 }
