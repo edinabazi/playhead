@@ -275,7 +275,10 @@ impl Render for PlayheadApp {
             .size_full()
             .flex()
             .gap(px(theme::SHELL_GAP))
-            .p(px(theme::SHELL_PADDING))
+            // No bottom padding: the track list runs to the window's bottom edge. The sidebar
+            // panel keeps its inset below with its own margin.
+            .pt(px(theme::SHELL_PADDING))
+            .px(px(theme::SHELL_PADDING))
             .font_family(theme::sans_family())
             .text_color(theme::foreground())
             .text_size(px(theme::TEXT_BASE))
@@ -290,7 +293,7 @@ impl Render for PlayheadApp {
                     .flex_col()
                     .flex_none()
                     .w(px(theme::SIDEBAR_WIDTH))
-                    .h_full()
+                    .mb(px(theme::SHELL_PADDING))
                     .overflow_hidden()
                     .rounded(px(theme::PANEL_RADIUS))
                     .bg(theme::sidebar_background())
