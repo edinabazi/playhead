@@ -238,3 +238,23 @@ fn search_finds_tracks_and_ranks_title_matches_first() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn shuffle_keys_from_columns_match_the_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.sqlite");
+    let fixture = seed(&path);
+    let store = Store::open(&path).unwrap();
+    let mut ids: Vec<String> = fixture["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap().to_string())
+        .collect();
+    let tracks = store.tracks_by_ids(&ids).unwrap();
+    let expected = playhead_model::queue::shuffle_keys(&tracks);
+    ids.push("missing".into());
+    let keys = store.shuffle_keys(&ids).unwrap();
+    assert!(!keys.is_empty());
+    assert_eq!(keys, expected);
+}

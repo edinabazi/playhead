@@ -6,9 +6,16 @@ use crate::list::{move_before_or_after, DropEdge};
 use crate::records::LibraryTrack;
 use crate::settings::{PlaybackQueue, QueueItem, QueueSource};
 
+/// A queue entry with a fresh v4 UUID, like Electron's `crypto.randomUUID()`. The bytes come
+/// from the thread's seeded generator rather than the OS, so a 100k-track queue builds in
+/// milliseconds; the ids only need to be unique, not unpredictable.
 pub fn new_item(track_id: &str) -> QueueItem {
+    let bytes = fastrand::u128(..).to_le_bytes();
     QueueItem {
-        id: format!("queue-{}", uuid::Uuid::new_v4()),
+        id: format!(
+            "queue-{}",
+            uuid::Builder::from_random_bytes(bytes).into_uuid()
+        ),
         track_id: track_id.to_string(),
     }
 }
@@ -20,11 +27,15 @@ pub fn shuffle_keys<'a>(tracks: impl IntoIterator<Item = &'a LibraryTrack>) -> S
     tracks
         .into_iter()
         .map(|track| {
-            let artist = track.artist.trim().to_lowercase();
-            let album = track.album.as_deref().unwrap_or("").trim().to_lowercase();
-            (track.id.clone(), (artist, album))
+            let key = shuffle_key(&track.artist, track.album.as_deref().unwrap_or(""));
+            (track.id.clone(), key)
         })
         .collect()
+}
+
+/// The artist and album a shuffle compares, trimmed and lower-cased.
+pub fn shuffle_key(artist: &str, album: &str) -> (String, String) {
+    (artist.trim().to_lowercase(), album.trim().to_lowercase())
 }
 
 fn recent_penalty(candidate: &QueueItem, recent: &[QueueItem], keys: &ShuffleKeys) -> usize {
@@ -64,13 +75,16 @@ pub fn smart_shuffle(
     fastrand::shuffle(&mut remaining);
     let mut next: Vec<QueueItem> = active.into_iter().collect();
     let window = ((items.len() as f64).sqrt().ceil() as usize).clamp(2, 4);
+    // Candidates are taken from the end of the shuffled list, so removing one moves at most 64
+    // items rather than the whole list (a 100k-track queue would otherwise take seconds).
     while !remaining.is_empty() {
         let recent = &next[next.len().saturating_sub(window)..];
-        let mut best = (0, usize::MAX);
-        for (index, candidate) in remaining.iter().take(64).enumerate() {
+        let last = remaining.len() - 1;
+        let mut best = (last, usize::MAX);
+        for (offset, candidate) in remaining.iter().rev().take(64).enumerate() {
             let score = recent_penalty(candidate, recent, keys);
             if score < best.1 {
-                best = (index, score);
+                best = (last - offset, score);
             }
             if score == 0 {
                 break;
@@ -290,7 +304,6 @@ mod tests {
 
     #[test]
     fn shuffle_spreads_same_artist() {
-        fastrand::seed(7);
         let tracks: Vec<LibraryTrack> = (0..12)
             .map(|i| LibraryTrack {
                 id: format!("t{i}"),
@@ -300,6 +313,7 @@ mod tests {
             .collect();
         let keys = shuffle_keys(&tracks);
         let items: Vec<QueueItem> = tracks.iter().map(|t| new_item(&t.id)).collect();
+        fastrand::seed(7);
         let adjacent: usize = (0..20)
             .map(|_| {
                 let shuffled = smart_shuffle(&items, None, &keys);

@@ -90,10 +90,13 @@ impl PlayheadApp {
                 subscriptions.push(cx.observe(&library, |_, _, cx| cx.notify()));
                 let scan = cx.new(|_| ScanStore::new(library.clone()));
                 subscriptions.push(cx.subscribe(&scan, Self::on_scan));
-                // Quitting stops a running scan instead of waiting for it.
+                // Quitting stops a running scan instead of waiting for it, and writes session
+                // changes that are still waiting.
                 let scan_on_quit = scan.clone();
+                let library_on_quit = library.clone();
                 subscriptions.push(cx.on_app_quit(move |_, cx| {
                     scan_on_quit.read(cx).cancel();
+                    library_on_quit.update(cx, |library, cx| library.flush(cx));
                     async {}
                 }));
                 let now_playing = NowPlaying::start(playback.clone(), cx);

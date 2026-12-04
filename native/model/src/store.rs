@@ -99,6 +99,16 @@ impl Store {
         parse_tracks(&self.db.get_tracks_by_ids(ids)?)
     }
 
+    /// Artist and album of each track, for spreading them apart when shuffling.
+    pub fn shuffle_keys(&self, ids: &[String]) -> Result<crate::queue::ShuffleKeys> {
+        Ok(self
+            .db
+            .get_artist_album_by_ids(ids)?
+            .into_iter()
+            .map(|(id, artist, album)| (id, crate::queue::shuffle_key(&artist, &album)))
+            .collect())
+    }
+
     pub fn track(&self, id: &str) -> Result<Option<LibraryTrack>> {
         Ok(self.tracks_by_ids(&[id.to_string()])?.into_iter().next())
     }

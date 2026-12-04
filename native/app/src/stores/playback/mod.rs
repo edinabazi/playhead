@@ -166,13 +166,7 @@ impl PlaybackStore {
         let shell = library.shell();
         let shuffle = shell.settings.session.shuffle_enabled;
         let keys = if shuffle {
-            queue::shuffle_keys(
-                library
-                    .store()
-                    .tracks_by_ids(&list)
-                    .unwrap_or_default()
-                    .iter(),
-            )
+            library.store().shuffle_keys(&list).unwrap_or_default()
         } else {
             Default::default()
         };

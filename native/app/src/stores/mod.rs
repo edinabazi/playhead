@@ -12,3 +12,5 @@ pub mod toasts;
 pub use toasts::ToastStore;
 pub mod scan;
 pub use scan::{ScanEvent, ScanKind, ScanStore};
+pub mod search_db;
+pub use search_db::SearchDb;

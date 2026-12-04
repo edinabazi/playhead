@@ -1,8 +1,9 @@
 //! The open library: the SQLite store, the in-memory shell and the sidebar's counts.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
-use gpui_kit::{Context, EventEmitter};
+use gpui_kit::{Context, EventEmitter, Task};
 use playhead_core::library::LibrarySummary;
 use playhead_model::actions::{self, Change, Toast, Tone};
 use playhead_model::paths::DataPaths;
@@ -12,6 +13,12 @@ use playhead_model::settings::LibraryMode;
 use playhead_model::shell::{LibraryShell, ShellKey};
 use playhead_model::source;
 use playhead_model::store::{FolderTreeNode, Store};
+
+use super::SearchDb;
+
+/// Session-only changes (the queue, track positions, panel state) are written this long after
+/// the last one, so a burst of them saves once. With a 100k-track queue each save is megabytes.
+const SESSION_SAVE_DELAY: Duration = Duration::from_millis(400);
 
 pub enum LibraryEvent {
     Toast(Toast),
@@ -29,6 +36,10 @@ pub struct LibraryStore {
     paths: DataPaths,
     /// A folder scan is running ("Scanning..." in the sidebar).
     scanning: bool,
+    search_db: SearchDb,
+    /// Settings changed in memory and not yet written.
+    session_dirty: bool,
+    session_save: Option<Task<()>>,
 }
 
 impl EventEmitter<LibraryEvent> for LibraryStore {}
@@ -47,8 +58,11 @@ impl LibraryStore {
             shell,
             summary,
             folder_trees,
+            search_db: SearchDb::new(paths.library_db()),
             paths,
             scanning: false,
+            session_dirty: false,
+            session_save: None,
         })
     }
 
@@ -58,6 +72,11 @@ impl LibraryStore {
 
     pub fn paths(&self) -> &DataPaths {
         &self.paths
+    }
+
+    /// The search connection; cloning it is cheap.
+    pub fn search_db(&self) -> &SearchDb {
+        &self.search_db
     }
 
     pub fn store(&self) -> &Store {
@@ -87,8 +106,16 @@ impl LibraryStore {
     }
 
     fn commit(&mut self, change: Change, cx: &mut Context<Self>) {
-        if let Err(error) = self.store.save(&self.shell, &change.keys) {
-            self.toast_error(format!("Could not save the library: {error}"), cx);
+        if change.keys == [ShellKey::Settings] {
+            self.defer_session_save(cx);
+        } else {
+            let mut keys = change.keys.clone();
+            if std::mem::take(&mut self.session_dirty) && !keys.contains(&ShellKey::Settings) {
+                keys.push(ShellKey::Settings);
+            }
+            if let Err(error) = self.store.save(&self.shell, &keys) {
+                self.toast_error(format!("Could not save the library: {error}"), cx);
+            }
         }
         if change
             .keys
@@ -201,6 +228,30 @@ impl LibraryStore {
     pub fn update_session(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut LibraryShell)) {
         edit(&mut self.shell);
         self.commit(Change::keys(&[ShellKey::Settings]), cx);
+    }
+
+    fn defer_session_save(&mut self, cx: &mut Context<Self>) {
+        self.session_dirty = true;
+        if self.session_save.is_some() {
+            return;
+        }
+        self.session_save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SESSION_SAVE_DELAY).await;
+            let _ = this.update(cx, |this, cx| {
+                this.session_save = None;
+                this.flush(cx);
+            });
+        }));
+    }
+
+    /// Writes session changes that are still waiting; called on quit.
+    pub fn flush(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.session_dirty) {
+            return;
+        }
+        if let Err(error) = self.store.save(&self.shell, &[ShellKey::Settings]) {
+            self.toast_error(format!("Could not save the library: {error}"), cx);
+        }
     }
 
     pub fn refresh_counts(&mut self) {

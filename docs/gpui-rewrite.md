@@ -263,6 +263,22 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   Electron's matching rules and toast wording; a rekordbox export of a 42-track playlist
   re-imported into the same 42 tracks. `playhead://` links reach the app and are logged.
 
+- **M6 not started.** SoundCloud, Last.fm, Discord, telemetry and the updater need accounts,
+  network access and release keys; left for a session with those to hand.
+- **M7 in progress (4 Dec 2026).** A 100k-track scratch library (the 268 scratch tracks plus
+  99,732 synthetic rows in one folder, made by a script outside the repo) runs in the release
+  build: the window appears in about 1.1 s (0.85 s with 268 tracks); scrolling past row 13,000
+  is smooth with memory flat; sorting by Title redraws within 0.4 s; search returns ranked
+  results while typing. Fixed on the way: search now runs on its own SQLite connection on a
+  background thread, newest query wins (a one-letter search cost about 150 ms of the UI thread);
+  queue ids no longer call the OS random source per item (100k items took 90 ms, now 7 ms);
+  the smart shuffle takes candidates from the end of the list (it was quadratic); shuffle keys
+  come from the artist/album columns instead of parsing every track's JSON (310 ms to 58 ms);
+  session-only saves (queue, positions) are coalesced 400 ms apart and flushed on quit, since a
+  100k queue makes each save megabytes. Double-click to play in the 100k folder now blocks
+  about 125 ms (250 ms with shuffle), most of it the first id query. The screen by screen visual
+  pass was done per milestone; what remains is in the parity list.
+
 ## Parity list
 
 Differences from Electron that are known and not yet fixed go here, one line each, with the
@@ -326,3 +342,10 @@ screen and what differs.
   "Unsupported playlist file format." on import.
 - Import: like Electron, importing a playlist whose name exists creates a second one with the
   same name.
+- Performance: at 100k tracks the heap is about 270 MB larger than with 268 tracks (515 MB vs
+  245 MB footprint, release); not profiled yet. Likely the parsed session queue and the
+  folders' track id lists.
+- Performance: double-clicking a row in a 100k list loads every id in list order on the UI
+  thread (about 120 ms, once per list); it could move to a background thread.
+- Playback: the position is saved every few seconds while playing but not on quit, so up to a
+  few seconds of position can be lost when quitting mid-track.

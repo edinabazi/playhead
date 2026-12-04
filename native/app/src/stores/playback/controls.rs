@@ -39,13 +39,12 @@ impl PlaybackStore {
             .iter()
             .map(|item| item.track_id.clone())
             .collect();
-        let keys = queue::shuffle_keys(
-            library
-                .store()
-                .tracks_by_ids(&ids)
-                .unwrap_or_default()
-                .iter(),
-        );
+        // Turning shuffle off needs no keys.
+        let keys = if shuffle {
+            library.store().shuffle_keys(&ids).unwrap_or_default()
+        } else {
+            Default::default()
+        };
         self.library.update(cx, |library, cx| {
             library.update_session(cx, |shell| {
                 shell.settings.session.shuffle_enabled = shuffle;

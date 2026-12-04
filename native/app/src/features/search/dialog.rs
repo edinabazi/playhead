@@ -5,10 +5,10 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
     div, prelude::*, px, AnyElement, Context, DismissEvent, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, IntoElement, KeyDownEvent, ParentElement, Render, ScrollHandle, Styled,
-    Subscription, Window,
+    Subscription, Task, Window,
 };
 use playhead_model::records::LibraryTrack;
-use playhead_model::search::{self, SearchMode, SearchResult};
+use playhead_model::search::{self, SearchMode, SearchRequest, SearchResult};
 use playhead_model::settings::LibraryMode;
 
 use super::result_row;
@@ -43,6 +43,8 @@ pub struct SearchDialog {
     active: usize,
     scroll: ScrollHandle,
     on_pick: Accept<SearchPick>,
+    /// The search in flight; a newer one replaces it, so only the latest results land.
+    pending: Option<Task<()>>,
     _input_events: Subscription,
 }
 
@@ -85,6 +87,7 @@ impl SearchDialog {
             active: 0,
             scroll: ScrollHandle::new(),
             on_pick,
+            pending: None,
             _input_events: events,
         };
         dialog.refresh(cx);
@@ -94,14 +97,23 @@ impl SearchDialog {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().to_string();
         let library = self.library.read(cx);
-        self.results = search::run(library.store(), library.shell(), self.mode, &text)
-            .unwrap_or_else(|error| {
-                log::warn!("search failed: {error}");
-                Vec::new()
+        let request = SearchRequest::new(library.shell(), self.mode, &text);
+        let db = library.search_db().clone();
+        self.pending = Some(cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move { db.search(&request) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.results = found.unwrap_or_else(|error| {
+                    log::warn!("search failed: {error}");
+                    Vec::new()
+                });
+                this.active = 0;
+                this.scroll.scroll_to_item(0);
+                cx.notify();
             });
-        self.active = 0;
-        self.scroll.scroll_to_item(0);
-        cx.notify();
+        }));
     }
 
     fn cycle_mode(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {

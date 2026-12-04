@@ -6,7 +6,7 @@ mod query;
 use crate::records::{LibraryTrack, SelectedSource, SourceType};
 use crate::settings::LibraryMode;
 
-pub use query::{run, SearchResult};
+pub use query::{execute, run, SearchRequest, SearchResult};
 
 /// How many results the dialog shows.
 pub const RESULT_LIMIT: usize = 24;

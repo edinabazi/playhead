@@ -719,6 +719,31 @@ impl LibraryDb {
         Ok(ids.iter().filter_map(|id| by_id.get(id).cloned()).collect())
     }
 
+    /// `(id, artist, album)` for each id that exists, read from the indexed columns rather than
+    /// the stored JSON, for shuffling large queues.
+    pub fn get_artist_album_by_ids(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<(String, String, String)>> {
+        let mut found = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(500) {
+            let placeholders: Vec<String> = (1..=chunk.len()).map(|i| format!("?{i}")).collect();
+            let sql = format!(
+                "SELECT id, artist, album FROM tracks WHERE id IN ({})",
+                placeholders.join(",")
+            );
+            let mut stmt = self.connection.prepare(&sql)?;
+            let rows = stmt.query_map(
+                params_from_iter(chunk.iter().map(|s| SqlValue::Text(s.clone()))),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            for row in rows {
+                found.push(row?);
+            }
+        }
+        Ok(found)
+    }
+
     /// Lists artists grouped directly by SQLite, sorted alphabetically, with optional search + paging.
     pub fn list_artists(
         &self,

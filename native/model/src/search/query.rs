@@ -43,21 +43,42 @@ fn track_query(shell: &LibraryShell, mode: SearchMode, search: Option<String>) -
     }
 }
 
+/// Everything a search needs from the library shell, so it can run on another thread with its
+/// own connection while the shell stays on the main thread.
+#[derive(Clone, Debug)]
+pub struct SearchRequest {
+    text: String,
+    tracks: TrackQuery,
+    collections: bool,
+}
+
+impl SearchRequest {
+    pub fn new(shell: &LibraryShell, mode: SearchMode, text: &str) -> Self {
+        let trimmed = text.trim();
+        let search = (!trimmed.is_empty()).then(|| trimmed.to_string());
+        Self {
+            text: trimmed.to_string(),
+            tracks: track_query(shell, mode, search),
+            collections: !trimmed.is_empty()
+                && shell.settings.library.mode == LibraryMode::Library
+                && mode == SearchMode::All,
+        }
+    }
+}
+
 pub fn run(
     store: &Store,
     shell: &LibraryShell,
     mode: SearchMode,
     text: &str,
 ) -> Result<Vec<SearchResult>> {
-    let trimmed = text.trim();
-    let search = (!trimmed.is_empty()).then(|| trimmed.to_string());
-    let tracks = store
-        .query_tracks(&track_query(shell, mode, search))?
-        .tracks;
-    let collections = !trimmed.is_empty()
-        && shell.settings.library.mode == LibraryMode::Library
-        && mode == SearchMode::All;
-    if !collections {
+    execute(store, &SearchRequest::new(shell, mode, text))
+}
+
+pub fn execute(store: &Store, request: &SearchRequest) -> Result<Vec<SearchResult>> {
+    let trimmed = request.text.as_str();
+    let tracks = store.query_tracks(&request.tracks)?.tracks;
+    if !request.collections {
         return Ok(tracks
             .into_iter()
             .map(|track| SearchResult::Track(Box::new(track)))
