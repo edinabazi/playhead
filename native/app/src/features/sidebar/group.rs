@@ -16,6 +16,9 @@ use crate::widgets::tooltip::{tooltip_fixed, Side};
 
 /// A section being dragged dims to this.
 const DRAGGING_OPACITY: f32 = 0.55;
+/// The caret's box centres on the caption's line box, which sits it above the letters; this
+/// drops it onto them.
+const CARET_DROP: f32 = 1.5;
 
 /// A group header being dragged to reorder the sidebar.
 #[derive(Clone, Copy, Debug)]
@@ -200,6 +203,8 @@ impl RenderOnce for SidebarGroup {
                                     12.0,
                                     theme::muted(),
                                 )
+                                .relative()
+                                .top(px(CARET_DROP))
                                 .group_hover(title_group, |s| s.text_color(theme::ink())),
                             )
                             .on_click(move |event, window, cx| on_toggle(event, window, cx)),
