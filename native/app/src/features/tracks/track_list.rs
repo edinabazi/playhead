@@ -16,10 +16,10 @@ use playhead_model::records::{SelectedSource, SourceType};
 use playhead_model::source;
 use playhead_model::track_list::{self, TrackColumn};
 
+use super::empty;
 use super::header::{HeaderAction, TrackListHeader};
 use super::layout::ColumnLayout;
 use super::row::TrackRow;
-use super::{empty, heading};
 use crate::stores::{LibraryStore, TrackListStore};
 use crate::theme;
 use crate::widgets::motion;
@@ -382,13 +382,11 @@ impl Render for TrackList {
             )
             .into_any_element()
         };
-        let heading = heading::page_heading(self.library.read(cx).shell(), count);
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
-            .children(heading)
             .child(header)
             .child(body)
     }

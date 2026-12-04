@@ -3,7 +3,6 @@
 mod drag;
 mod empty;
 mod header;
-mod heading;
 mod layout;
 mod reorder;
 mod resize;
