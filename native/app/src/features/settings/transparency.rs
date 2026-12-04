@@ -190,13 +190,12 @@ pub fn slider(
                     ),
             )
     });
-    // The track hangs `TOP` below the slider's 36 px box, as in the renderer.
+    // The bubble rides in the `TOP` px above the track, inside the slider's box.
     div()
         .id("transparency-slider")
         .relative()
         .mt(px(16.0))
         .h(px(TOP + HEIGHT))
-        .mb(px(-TOP))
         .on_hover({
             let state = state.clone();
             move |hovered, _, cx| {

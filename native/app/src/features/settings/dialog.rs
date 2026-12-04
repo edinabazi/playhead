@@ -225,7 +225,7 @@ impl SettingsDialog {
             )
             .child(
                 IconButton::new("settings-close", Icon::X)
-                    .tooltip("Close")
+                    .title("Close")
                     .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
             )
     }

@@ -519,8 +519,9 @@ screen and what differs.
   Electron's `<select>` shows.
 - Tooltips: the dark pill is anchored to its trigger and slides and fades in on Electron's
   spring after 200 ms, but without the 0.96 scale, and it disappears at once instead of
-  fading out (GPUI drops a tooltip as soon as the pointer leaves). The play button and the
-  loop region keep GPUI's tooltip at the pointer, as Electron uses a plain `title` there.
+  fading out (GPUI drops a tooltip as soon as the pointer leaves). Controls Electron gives only
+  a `title` (transport buttons, dialog close buttons, folder remove, the loop region) keep a
+  plain tooltip at the pointer instead of the native one.
 - Player: right-clicking the track title in the player does not open the row menu yet.
 - Fonts: the bundled Inter Medium and SemiBold files name their families "Inter Medium" and
   "Inter SemiBold", so on Windows and Linux the "Inter" family may only find Regular; not

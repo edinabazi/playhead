@@ -24,6 +24,7 @@ pub struct IconButton {
     pub(super) active: bool,
     pub(super) color: Option<Hsla>,
     pub(super) tooltip: Option<SharedString>,
+    title: Option<SharedString>,
     plain: bool,
     halo: Option<IconMotion>,
     pub(super) disabled: bool,
@@ -41,6 +42,7 @@ impl IconButton {
             active: false,
             color: None,
             tooltip: None,
+            title: None,
             plain: false,
             halo: None,
             disabled: false,
@@ -86,8 +88,15 @@ impl IconButton {
         self
     }
 
+    /// The dark pill (`tooltip.tsx`), for buttons the renderer wraps in `<Tooltip>`.
     pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
         self.tooltip = Some(text.into());
+        self
+    }
+
+    /// A plain tooltip at the pointer, for buttons the renderer gives only a `title`.
+    pub fn title(mut self, text: impl Into<SharedString>) -> Self {
+        self.title = Some(text.into());
         self
     }
 
@@ -147,6 +156,10 @@ impl RenderOnce for IconButton {
         if let Some(tooltip) = self.tooltip {
             // The sidebar header's buttons: above, 7 px off.
             button = tooltip::tooltip(button, tooltip, Side::Top, 7.0);
+        } else if let Some(title) = self.title {
+            button = button.tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+            });
         }
         if let Some(handler) = self.on_click.filter(|_| !self.disabled) {
             button = button.on_click(move |event, window, cx| {

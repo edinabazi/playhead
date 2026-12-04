@@ -98,7 +98,7 @@ impl DuplicatesDialog {
                 )
                 .size(24.0)
                 .icon_size(12.0)
-                .tooltip(format!("Show in {}", file_manager_name()))
+                .title(format!("Show in {}", file_manager_name()))
                 .on_click(move |_, _, cx| cx.reveal_path(std::path::Path::new(&path))),
             )
     }

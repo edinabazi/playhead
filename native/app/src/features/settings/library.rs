@@ -187,7 +187,7 @@ fn watched_folders(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> A
                     .child(
                         IconButton::new(SharedString::from(format!("remove-{id}")), Icon::X)
                             .icon_size(15.0)
-                            .tooltip(format!("Remove {}", folder.name))
+                            .title(format!("Remove {}", folder.name))
                             .on_click(move |_, window, cx| remove(id.clone(), window, cx)),
                     )
                     .into_any_element()
