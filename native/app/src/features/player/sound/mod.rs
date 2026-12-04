@@ -284,6 +284,14 @@ impl SoundPanel {
 impl Render for SoundPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = self.draft.clone().unwrap_or_else(|| self.saved(cx));
+        let equalizer = self
+            .library
+            .read(cx)
+            .shell()
+            .settings
+            .appearance
+            .tools
+            .equalizer;
         let width = PANEL_WIDTH
             .min(f32::from(window.viewport_size().width) - 340.0)
             .max(320.0);
@@ -324,7 +332,10 @@ impl Render for SoundPanel {
                     cx.emit(SoundEvent::Close);
                 }
             }))
-            .child(self.equalizer_section(&settings, cx))
+            // Settings can take the equalizer away; boost and speed stay.
+            .when(equalizer, |panel| {
+                panel.child(self.equalizer_section(&settings, cx))
+            })
             .child(self.boost_section(cx))
             .child(self.speed_section(cx))
     }

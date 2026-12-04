@@ -3,7 +3,7 @@
 
 use gpui_kit::{div, prelude::*, AnyElement, Context, IntoElement, ParentElement, Styled, Window};
 use playhead_model::actions::Change;
-use playhead_model::settings::{footer_status, SEEK_STEPS, VOLUME_STEPS};
+use playhead_model::settings::{footer_status, PlayerTools, SEEK_STEPS, VOLUME_STEPS};
 use playhead_model::shell::ShellKey;
 
 use super::controls::{card, footer, option_card, pane_body, switch_card, title_block};
@@ -140,6 +140,30 @@ pub fn appearance(
             },
         )))
         .into_any_element(),
+        tool_card(
+            this,
+            "tool-lyrics",
+            "Lyrics",
+            "Show the Lyrics button in the player.",
+            |tools| &mut tools.lyrics,
+            cx,
+        ),
+        tool_card(
+            this,
+            "tool-equalizer",
+            "Equalizer",
+            "Offer the equalizer in the Sound panel. Off, it stops shaping the sound.",
+            |tools| &mut tools.equalizer,
+            cx,
+        ),
+        tool_card(
+            this,
+            "tool-levels",
+            "Level meters",
+            "Show the Levels button in the player.",
+            |tools| &mut tools.level_meters,
+            cx,
+        ),
         // No "Window corners" card: corners are the OS's own on every platform (see "Native over
         // hacks" in docs/gpui-rewrite.md), so the stored radius is kept only for Electron.
     ];
@@ -169,6 +193,27 @@ pub fn appearance(
             ))
         })
         .into_any_element()
+}
+
+/// A switch for one of the player's tools (`PlayerTools`), saved with the pane.
+fn tool_card(
+    this: &SettingsDialog,
+    id: &'static str,
+    title: &'static str,
+    description: &'static str,
+    field: fn(&mut PlayerTools) -> &mut bool,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
+    let mut tools = this.draft.appearance.tools;
+    let on = *field(&mut tools);
+    let entity = cx.entity();
+    switch_card(id, title, description, on, move |checked: &bool, _, cx| {
+        let checked = *checked;
+        entity.update(cx, |this, cx| {
+            this.edit(cx, |draft| *field(&mut draft.appearance.tools) = checked)
+        });
+    })
+    .into_any_element()
 }
 
 /// Connection status and the switches that already exist in settings. Signing in to Last.fm

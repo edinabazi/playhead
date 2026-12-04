@@ -3,10 +3,12 @@
 //! sends every action back to them.
 
 use gpui_kit::{
-    deferred, div, prelude::*, px, AnyElement, Context, ElementId, Entity, FontWeight, IntoElement,
-    ParentElement, Render, Styled, Window,
+    canvas, deferred, div, prelude::*, px, AnyElement, Bounds, Context, ElementId, Entity,
+    FontWeight, IntoElement, ParentElement, Pixels, Render, Styled, Window,
 };
 use playhead_model::actions::toggle_favorite;
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use playhead_model::motion::Transition;
@@ -18,6 +20,7 @@ use super::levels_motion::LevelsMotion;
 use super::loop_region::DragState;
 use super::markers::MarkerLayer;
 use super::now_playing::{NowPlaying, NowPlayingActions};
+use super::sleep_button::SleepButton;
 use super::sound::{SoundEvent, SoundPanel};
 use super::transport::Transport;
 use super::waveform::WaveformStrip;
@@ -43,6 +46,9 @@ pub struct Player {
     /// button must not open it again.
     sound_closed_at: Option<Instant>,
     levels_motion: LevelsMotion,
+    /// The Sound button and this section, measured while they prepaint, to hang the panel.
+    sound_anchor: Rc<Cell<Bounds<Pixels>>>,
+    section: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl Player {
@@ -57,7 +63,7 @@ impl Player {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         let levels = cx.new(|cx| LevelsMeter::new(playback.clone(), cx));
         let markers = cx.new(|_| MarkerLayer::new(library.clone(), playback.clone()));
-        let levels_open = library.read(cx).shell().settings.session.level_meters.open;
+        let levels_open = library.read(cx).shell().settings.level_meters_shown();
         Self {
             library,
             playback,
@@ -70,6 +76,8 @@ impl Player {
             loop_drag: DragState::default(),
             sound_closed_at: None,
             levels_motion: LevelsMotion::new(levels_open),
+            sound_anchor: Rc::default(),
+            section: Rc::default(),
         }
     }
 
@@ -135,9 +143,8 @@ impl Player {
             .filter(|tag| tag.track_ids.contains(&id))
             .map(|tag| tag.name.clone())
             .collect();
-        let equalizer = &shell.settings.playback.equalizer;
         let sound_active = self.sound.is_some()
-            || equalizer.enabled
+            || shell.settings.sound().equalizer.enabled
             || (shell.settings.playback.playback_rate - 1.0).abs() > f64::EPSILON;
         let (library, playback, this) = (self.library.clone(), self.playback.clone(), cx.entity());
         let lyrics = self.lyrics.clone();
@@ -147,7 +154,13 @@ impl Player {
             track,
             tags,
             sound_active,
-            levels_open: shell.settings.session.level_meters.open,
+            levels_open: shell.settings.level_meters_shown(),
+            tools: shell.settings.appearance.tools,
+            sleep: SleepButton {
+                sleep: self.playback.read(cx).sleep_timer(),
+                playback: self.playback.clone(),
+            },
+            sound_anchor: self.sound_anchor.clone(),
             lyrics_open: self.lyrics.read(cx).is_open(),
             actions: NowPlayingActions {
                 sound: Box::new(move |_, _, cx| {
@@ -249,7 +262,6 @@ impl Player {
             loading: status.loading,
             shuffle: session.shuffle_enabled,
             repeat: session.repeat_mode,
-            sleep: playback.sleep_timer(),
             limiter: playback.limiter_active(),
             boost: shell.settings.playback.volume_boost_enabled,
             volume: playback.volume(),
@@ -261,14 +273,7 @@ impl Player {
 
 impl Render for Player {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let levels_open = self
-            .library
-            .read(cx)
-            .shell()
-            .settings
-            .session
-            .level_meters
-            .open;
+        let levels_open = self.library.read(cx).shell().settings.level_meters_shown();
         let strip = self.levels_motion.frame(levels_open, cx);
         if strip.animating {
             window.request_animation_frame();
@@ -279,15 +284,11 @@ impl Render for Player {
         } else {
             self.levels.update(cx, |levels, _| levels.reset());
         }
-        // The panel hangs 8 px under the Sound button (`top-full mt-2`). The button is centred on
-        // the 64 px cover at the top of this layer, so its bottom is at 51.
-        let sound_top = 51.0
-            + 8.0
-            + if strip.shown {
-                strip.height + 10.0 + strip.margin
-            } else {
-                0.0
-            };
+        // The panel hangs 8 px under the Sound button, right edges lined up, measured in this
+        // section on the last frame.
+        let (button, section) = (self.sound_anchor.get(), self.section.get());
+        let sound_top = f32::from(button.bottom() - section.top()) + theme::SPACE_3;
+        let sound_right = f32::from(section.right() - button.right());
         let springs = || {
             vec![
                 Track::movement(Self::sound_spring()),
@@ -297,7 +298,7 @@ impl Render for Player {
         let entering = self.sound.clone().map(|panel| {
             // `SoundPanel.tsx`: drops 6 px into place as it fades in.
             motion::together(
-                sound_layer(panel, sound_top),
+                sound_layer(panel, sound_top, sound_right),
                 "sound-panel-in",
                 springs(),
                 cx,
@@ -310,7 +311,7 @@ impl Render for Player {
         let leaving = self.sound_exit.clone().map(|(panel, close)| {
             // Exits to `{ opacity: 0, y: -4 }` on the same spring.
             motion::together(
-                sound_layer(panel, sound_top),
+                sound_layer(panel, sound_top, sound_right),
                 ElementId::NamedInteger("sound-panel-out".into(), close),
                 springs(),
                 cx,
@@ -325,12 +326,18 @@ impl Render for Player {
             .into_iter()
             .chain(entering)
             .map(|layer| deferred(layer).with_priority(1));
+        let section = self.section.clone();
         frame::drag_region(div())
             .relative()
             .flex()
             .flex_col()
             .flex_none()
             .gap(px(10.0))
+            .child(
+                canvas(move |bounds, _, _| section.set(bounds), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
             .when(strip.shown, |section| {
                 section.child(
                     div()
@@ -349,12 +356,6 @@ impl Render for Player {
     }
 }
 
-fn sound_layer(panel: Entity<SoundPanel>, top: f32) -> gpui_kit::Div {
-    div()
-        .absolute()
-        .top(px(top))
-        // Its right edge meets the Sound button's: past Levels and Lyrics (36 px, gap 8) and
-        // the 28 px heart, with the heart 1 px in from the column's edge.
-        .right(px(125.0))
-        .child(panel)
+fn sound_layer(panel: Entity<SoundPanel>, top: f32, right: f32) -> gpui_kit::Div {
+    div().absolute().top(px(top)).right(px(right)).child(panel)
 }

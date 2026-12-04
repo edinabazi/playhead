@@ -54,7 +54,7 @@ impl PlaybackStore {
     /// Sets the normalisation gain from a ReplayGain tag or a loudness measured earlier. Returns
     /// whether the track still has to be measured.
     fn apply_known_gain(&mut self, track: &LibraryTrack, cx: &mut Context<Self>) -> bool {
-        let settings = self.shell(cx).settings.playback.clone();
+        let settings = self.shell(cx).settings.sound();
         self.normalization_settings = (settings.normalize_volume, settings.volume_boost_enabled);
         if !settings.normalize_volume {
             self.player.set_normalization_gain(1.0, &settings);

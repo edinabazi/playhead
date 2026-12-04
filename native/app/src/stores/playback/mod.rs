@@ -58,6 +58,8 @@ pub struct PlaybackStore {
     loudness: HashMap<String, f64>,
     /// Normalize volume and volume boost as last applied; a change re-applies the gain.
     normalization_settings: (bool, bool),
+    /// Whether Settings offers the equalizer, to notice it being turned on or off.
+    equalizer_tool: bool,
     _loudness_task: Option<Task<()>>,
     _settings: Subscription,
     _poll: Task<()>,
@@ -69,7 +71,8 @@ impl PlaybackStore {
     pub fn new(library: Entity<LibraryStore>, cx: &mut Context<Self>) -> Self {
         let runtime = RuntimeState::load(&library.read(cx).paths().native_runtime());
         let mut player = Player::new();
-        let settings = library.read(cx).shell().settings.playback.clone();
+        let settings = library.read(cx).shell().settings.sound();
+        let equalizer_tool = library.read(cx).shell().settings.appearance.tools.equalizer;
         player.set_volume(runtime.volume, &settings);
         player.set_muted(runtime.muted, &settings);
         player.set_rate(settings.playback_rate, settings.preserve_pitch);
@@ -79,7 +82,10 @@ impl PlaybackStore {
                 break;
             }
         });
-        let settings_observer = cx.observe(&library, |this, _, cx| this.normalization_changed(cx));
+        let settings_observer = cx.observe(&library, |this, _, cx| {
+            this.normalization_changed(cx);
+            this.tools_changed(cx);
+        });
         let mut this = Self {
             library,
             player,
@@ -95,6 +101,7 @@ impl PlaybackStore {
             _waveform_task: None,
             loudness: HashMap::new(),
             normalization_settings: (settings.normalize_volume, settings.volume_boost_enabled),
+            equalizer_tool,
             _loudness_task: None,
             _settings: settings_observer,
             _poll: poll,

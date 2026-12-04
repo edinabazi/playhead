@@ -110,6 +110,7 @@ impl SettingsDraft {
             || draft.reduce_motion != saved.reduce_motion
             || draft.theme != saved.theme
             || draft.layout != saved.layout
+            || draft.tools != saved.tools
     }
 
     pub fn telemetry_changed(&self, saved: &AppSettings) -> bool {

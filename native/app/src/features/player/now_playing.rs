@@ -1,12 +1,21 @@
-//! The player's top row: cover, title and artist, then the Sound, Levels, Lyrics and heart
-//! buttons (`Player.tsx`).
+//! The player's top row: cover, title and artist, then the Sound, Levels, Lyrics, sleep timer
+//! and heart buttons. Levels and Lyrics show only while Settings offers them.
 
-use gpui_kit::{div, px, App, ClickEvent, IntoElement, ParentElement, RenderOnce, Styled, Window};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::{
+    div, prelude::*, px, App, Bounds, ClickEvent, IntoElement, ParentElement, Pixels, RenderOnce,
+    Styled, Window,
+};
 use playhead_model::motion::buttons::IconMotion;
 use playhead_model::records::LibraryTrack;
+use playhead_model::settings::PlayerTools;
 
+use super::sleep_button::SleepButton;
 use super::swap::{self, Shown};
 use super::track_info;
+use crate::theme;
 use crate::widgets::heart::FavoriteHeart;
 use crate::widgets::tooltip::Side;
 use crate::widgets::{Icon, IconButton};
@@ -30,6 +39,10 @@ pub struct NowPlaying {
     pub sound_active: bool,
     pub levels_open: bool,
     pub lyrics_open: bool,
+    pub tools: PlayerTools,
+    pub sleep: SleepButton,
+    /// Where the Sound button is, for the panel that hangs from it.
+    pub sound_anchor: Rc<Cell<Bounds<Pixels>>>,
     pub actions: NowPlayingActions,
 }
 
@@ -47,11 +60,18 @@ impl RenderOnce for NowPlaying {
             lyrics,
             favorite,
         } = self.actions;
+        let anchor = self.sound_anchor;
+        let sound_tooltip = match (self.tools.equalizer, self.sound_active) {
+            (true, true) => "Hide equalizer",
+            (true, false) => "Show equalizer",
+            (false, true) => "Hide sound",
+            (false, false) => "Show sound",
+        };
         div()
             .flex()
-            .h(px(64.0))
+            .h(px(theme::ART_PLAYER))
             .items_center()
-            .gap(px(12.0))
+            .gap(px(theme::SPACE_5))
             // Electron leaves only the gaps around these two groups draggable.
             .child(
                 no_drag(div())
@@ -59,7 +79,7 @@ impl RenderOnce for NowPlaying {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap(px(theme::SPACE_5))
                     .child(track_info::cover(&frame))
                     .child(track_info::title(&frame)),
             )
@@ -68,47 +88,56 @@ impl RenderOnce for NowPlaying {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(theme::SPACE_2))
                     .child(
-                        player_button(
-                            "sound",
-                            Icon::SlidersHorizontal,
-                            self.sound_active,
-                            if self.sound_active {
-                                "Hide equalizer"
-                            } else {
-                                "Show equalizer"
-                            },
-                        )
-                        .on_click(sound),
+                        div()
+                            .on_children_prepainted(move |children, _, _| {
+                                if let Some(button) = children.first() {
+                                    anchor.set(*button);
+                                }
+                            })
+                            .child(
+                                player_button(
+                                    "sound",
+                                    Icon::SlidersHorizontal,
+                                    self.sound_active,
+                                    sound_tooltip,
+                                )
+                                .on_click(sound),
+                            ),
                     )
-                    .child(
-                        player_button(
-                            "levels",
-                            Icon::Gauge,
-                            self.levels_open,
-                            if self.levels_open {
-                                "Hide levels"
-                            } else {
-                                "Show levels"
-                            },
+                    .when(self.tools.level_meters, |row| {
+                        row.child(
+                            player_button(
+                                "levels",
+                                Icon::Gauge,
+                                self.levels_open,
+                                if self.levels_open {
+                                    "Hide levels"
+                                } else {
+                                    "Show levels"
+                                },
+                            )
+                            .on_click(levels),
                         )
-                        .on_click(levels),
-                    )
-                    .child(
-                        player_button(
-                            "lyrics",
-                            Icon::Captions,
-                            self.lyrics_open,
-                            if self.lyrics_open {
-                                "Hide lyrics"
-                            } else {
-                                "Show lyrics"
-                            },
+                    })
+                    .when(self.tools.lyrics, |row| {
+                        row.child(
+                            player_button(
+                                "lyrics",
+                                Icon::Captions,
+                                self.lyrics_open,
+                                if self.lyrics_open {
+                                    "Hide lyrics"
+                                } else {
+                                    "Show lyrics"
+                                },
+                            )
+                            .disabled(!has_track)
+                            .on_click(lyrics),
                         )
-                        .disabled(!has_track)
-                        .on_click(lyrics),
-                    )
+                    })
+                    .child(self.sleep)
                     .child(
                         FavoriteHeart::new("player-favorite", self.favorite)
                             .tooltip_side(Side::Bottom)

@@ -63,7 +63,7 @@ impl PlaybackStore {
     }
 
     pub fn set_volume(&mut self, volume: f64, cx: &mut Context<Self>) {
-        let settings = self.shell(cx).settings.playback.clone();
+        let settings = self.shell(cx).settings.sound();
         self.player.set_volume(volume, &settings);
         if self.player.is_muted() && volume > 0.0 {
             self.player.set_muted(false, &settings);
@@ -73,7 +73,7 @@ impl PlaybackStore {
     }
 
     pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
-        let settings = self.shell(cx).settings.playback.clone();
+        let settings = self.shell(cx).settings.sound();
         let muted = !self.player.is_muted();
         self.player.set_muted(muted, &settings);
         self.save_runtime(cx);
@@ -103,14 +103,25 @@ impl PlaybackStore {
 
     /// Applies an equalizer while a slider is dragged, without saving it.
     pub fn preview_equalizer(&mut self, equalizer: EqualizerSettings, cx: &mut Context<Self>) {
-        let mut settings = self.shell(cx).settings.playback.clone();
+        let shell_settings = &self.shell(cx).settings;
+        let mut settings = shell_settings.playback.clone();
         settings.equalizer = equalizer;
+        let settings = shell_settings.appearance.tools.sound(&settings);
         self.player.apply_dsp(&settings);
+    }
+
+    /// Re-applies the equalizer when Settings turns it on or off.
+    pub(super) fn tools_changed(&mut self, cx: &mut Context<Self>) {
+        let equalizer = self.shell(cx).settings.appearance.tools.equalizer;
+        if equalizer != self.equalizer_tool {
+            self.equalizer_tool = equalizer;
+            self.apply_settings(cx);
+        }
     }
 
     /// Re-sends rate, volume and equalizer after the playback settings changed.
     pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
-        let settings = self.shell(cx).settings.playback.clone();
+        let settings = self.shell(cx).settings.sound();
         self.player.apply_dsp(&settings);
         self.player
             .set_rate(settings.playback_rate, settings.preserve_pitch);

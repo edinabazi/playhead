@@ -46,6 +46,12 @@ impl LyricsStore {
                     this.close(cx);
                 }
             }),
+            // Turning Lyrics off in Settings closes the panel.
+            cx.observe(&library, |this, library, cx| {
+                if this.open && !library.read(cx).shell().settings.appearance.tools.lyrics {
+                    this.close(cx);
+                }
+            }),
             cx.observe(&playback, |this, playback, cx| {
                 let id = playback.read(cx).track().map(|track| track.id.clone());
                 if this.open && this.track.as_ref().map(|track| &track.id) != id.as_ref() {
@@ -105,10 +111,19 @@ impl LyricsStore {
         })
     }
 
+    /// Opens or closes the panel. Nothing opens while Lyrics is off in Settings.
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
         if self.open {
             self.close(cx);
-        } else {
+        } else if self
+            .library
+            .read(cx)
+            .shell()
+            .settings
+            .appearance
+            .tools
+            .lyrics
+        {
             self.open = true;
             self.reload_track(cx);
         }

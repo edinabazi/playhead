@@ -1,17 +1,12 @@
 //! The player's bottom row: the track info line, shuffle / previous / play / next / repeat, the
-//! sleep timer, the limiter badge and the volume scrubber.
-
-use std::cell::Cell;
-use std::rc::Rc;
-use std::time::Instant;
+//! limiter badge and the volume scrubber.
 
 use gpui_kit::{
-    div, prelude::*, px, App, Bounds, Entity, FontWeight, IntoElement, ParentElement, Pixels,
-    RenderOnce, Styled, Window,
+    div, prelude::*, px, App, Entity, FontWeight, IntoElement, ParentElement, RenderOnce, Styled,
+    Window,
 };
 use playhead_model::motion::buttons::IconMotion;
 use playhead_model::settings::RepeatMode;
-use playhead_model::sleep::{self, SleepTimer};
 
 use super::now_playing::player_button;
 use super::play_button::play_button;
@@ -19,8 +14,6 @@ use super::volume::VolumeScrubber;
 use crate::stores::PlaybackStore;
 use crate::theme;
 use crate::widgets::icon::Icon;
-use crate::widgets::menu::{self, Align, MenuItem, MenuMotion, MenuSpec, Placement};
-use crate::widgets::IconButton;
 use crate::window::no_drag;
 
 #[derive(IntoElement)]
@@ -31,7 +24,6 @@ pub struct Transport {
     pub loading: bool,
     pub shuffle: bool,
     pub repeat: RepeatMode,
-    pub sleep: Option<SleepTimer>,
     pub limiter: bool,
     pub boost: bool,
     pub volume: f64,
@@ -141,103 +133,6 @@ impl Transport {
                     }),
             )
     }
-
-    /// `SleepTimerButton`: the moon, the minutes left beside it, and its menu (`w-52`, right
-    /// edges lined up, 8 px under the button and its label).
-    fn sleep_button(&self, cx: &App) -> impl IntoElement {
-        let now = Instant::now();
-        let remaining = self.sleep.and_then(|timer| timer.remaining_minutes(now));
-        let open = menu::is_open(SLEEP_MENU, cx);
-        let trigger = Rc::new(Cell::new(Bounds::<Pixels>::default()));
-        let probe = trigger.clone();
-        let (playback, current) = (self.playback.clone(), self.sleep);
-        let button = IconButton::new("sleep-timer", Icon::Moon)
-            .halo(IconMotion::Default)
-            .size(36.0)
-            .icon_size(18.0)
-            .active(self.sleep.is_some())
-            .on_click(move |_, window, cx| {
-                let playback = playback.clone();
-                let placement = Placement::Below {
-                    trigger: trigger.get(),
-                    align: Align::Right,
-                    gap: 8.0,
-                };
-                menu::toggle(
-                    SLEEP_MENU,
-                    placement,
-                    MenuMotion::Sleep,
-                    move |_| sleep_menu(&playback, current),
-                    window,
-                    cx,
-                );
-            });
-        // The tooltip sits below the button, where the open menu is.
-        let button = if open {
-            button
-        } else {
-            button.tooltip(sleep::label(self.sleep, now))
-        };
-        div()
-            .on_children_prepainted(move |children, _, _| {
-                if let Some(first) = children.first() {
-                    probe.set(*first);
-                }
-            })
-            .flex_none()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(button)
-                    .children(remaining.map(|minutes| {
-                        div()
-                            .ml(px(-4.0))
-                            .text_size(px(theme::TEXT_XS))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme::primary())
-                            .child(format!("{minutes}m"))
-                    })),
-            )
-    }
-}
-
-const SLEEP_MENU: &str = "sleep-timer";
-
-/// An item that sets the timer, counting minutes from when it is chosen.
-fn set_timer(
-    playback: &Entity<PlaybackStore>,
-    icon: Icon,
-    label: String,
-    timer: impl Fn() -> Option<SleepTimer> + 'static,
-) -> MenuItem {
-    let playback = playback.clone();
-    MenuItem::new(icon, label).on_select(move |_, cx| {
-        playback.update(cx, |playback, cx| playback.set_sleep_timer(timer(), cx))
-    })
-}
-
-fn sleep_menu(playback: &Entity<PlaybackStore>, current: Option<SleepTimer>) -> MenuSpec {
-    let mut menu = MenuSpec::new(208.0).items(sleep::MINUTE_OPTIONS.iter().map(|&minutes| {
-        set_timer(
-            playback,
-            Icon::Clock,
-            format!("{minutes} minutes"),
-            move || Some(SleepTimer::minutes(minutes, Instant::now())),
-        )
-    }));
-    menu = menu.item(
-        set_timer(playback, Icon::SkipForward, "End of track".into(), || {
-            Some(SleepTimer::EndOfTrack)
-        })
-        .checked(current == Some(SleepTimer::EndOfTrack)),
-    );
-    if current.is_some() {
-        menu = menu
-            .separator()
-            .item(set_timer(playback, Icon::X, "Turn off".into(), || None));
-    }
-    menu
 }
 
 impl RenderOnce for Transport {
@@ -290,7 +185,6 @@ impl RenderOnce for Transport {
                     .justify_end()
                     .items_center()
                     .gap(px(8.0))
-                    .child(self.sleep_button(cx))
                     .children(limiter)
                     .child(VolumeScrubber {
                         volume: self.volume,

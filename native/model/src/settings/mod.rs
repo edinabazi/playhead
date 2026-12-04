@@ -5,6 +5,7 @@ mod app;
 mod draft;
 mod look;
 mod session;
+mod tools;
 
 pub use advanced::{AdvancedAction, Confirmation};
 pub use app::{
@@ -16,6 +17,7 @@ pub use draft::{
     SEEK_STEPS, TRANSPARENCY_RANGE, VOLUME_STEPS,
 };
 pub use look::{Appearance, PlayerLayout, ThemePreference};
+pub use tools::PlayerTools;
 pub use session::{
     LevelMeterSettings, PlaybackQueue, QueueItem, QueueSource, RepeatMode, SessionSettings,
     SidebarGroupId, SortDirection, TrackListSettings, TrackListSort,

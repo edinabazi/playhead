@@ -176,8 +176,28 @@ pub struct AppearanceSettings {
         skip_serializing_if = "super::look::is_default"
     )]
     pub layout: super::PlayerLayout,
+    /// Which of Lyrics, the equalizer and the level meters the player offers. Native only.
+    #[serde(
+        rename = "playerTools",
+        deserialize_with = "super::look::or_default",
+        skip_serializing_if = "super::look::is_default"
+    )]
+    pub tools: super::PlayerTools,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+impl AppSettings {
+    /// The playback settings the audio follows, with the player's tools applied (an equalizer
+    /// turned off in Settings is bypassed).
+    pub fn sound(&self) -> PlaybackSettings {
+        self.appearance.tools.sound(&self.playback)
+    }
+
+    /// Whether the level meters show: opened from the player, and offered in Settings.
+    pub fn level_meters_shown(&self) -> bool {
+        self.appearance.tools.level_meters && self.session.level_meters.open
+    }
 }
 
 impl Default for AppearanceSettings {
@@ -188,6 +208,7 @@ impl Default for AppearanceSettings {
             window_corner_radius: 49.0,
             theme: super::ThemePreference::default(),
             layout: super::PlayerLayout::default(),
+            tools: super::PlayerTools::default(),
             extra: Extra::new(),
         }
     }
