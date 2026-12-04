@@ -3,8 +3,8 @@
 //! sends every action back to them.
 
 use gpui_kit::{
-    deferred, div, prelude::*, px, AnimationExt, AnyElement, Context, ElementId, Entity,
-    FontWeight, IntoElement, ParentElement, Render, Styled, Window,
+    deferred, div, prelude::*, px, AnyElement, Context, ElementId, Entity, FontWeight, IntoElement,
+    ParentElement, Render, Styled, Window,
 };
 use playhead_model::actions::toggle_favorite;
 use std::time::{Duration, Instant};
@@ -23,7 +23,7 @@ use super::transport::Transport;
 use super::waveform::WaveformStrip;
 use crate::stores::{LibraryStore, LyricsStore, PlaybackStore};
 use crate::theme;
-use crate::widgets::motion;
+use crate::widgets::motion::{self, Track};
 use crate::window as frame;
 
 const REOPEN_GUARD: Duration = Duration::from_millis(300);
@@ -290,15 +290,17 @@ impl Render for Player {
             };
         let springs = || {
             vec![
-                motion::movement(Self::sound_spring(), cx),
-                motion::animation(Self::sound_spring()),
+                Track::movement(Self::sound_spring()),
+                Track::fade(Self::sound_spring()),
             ]
         };
         let entering = self.sound.clone().map(|panel| {
             // `SoundPanel.tsx`: drops 6 px into place as it fades in.
-            sound_layer(panel, sound_top).with_animations(
+            motion::together(
+                sound_layer(panel, sound_top),
                 "sound-panel-in",
                 springs(),
+                cx,
                 move |wrapper, index, p| match index {
                     0 => wrapper.top(px(sound_top - 6.0 * (1.0 - p))),
                     _ => wrapper.opacity(p.clamp(0.0, 1.0)),
@@ -307,9 +309,11 @@ impl Render for Player {
         });
         let leaving = self.sound_exit.clone().map(|(panel, close)| {
             // Exits to `{ opacity: 0, y: -4 }` on the same spring.
-            sound_layer(panel, sound_top).with_animations(
+            motion::together(
+                sound_layer(panel, sound_top),
                 ElementId::NamedInteger("sound-panel-out".into(), close),
                 springs(),
+                cx,
                 move |wrapper, index, p| match index {
                     0 => wrapper.top(px(sound_top - 4.0 * p)),
                     _ => wrapper.opacity(1.0 - p.clamp(0.0, 1.0)),

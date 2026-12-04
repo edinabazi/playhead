@@ -26,7 +26,7 @@ use crate::widgets::drop_line::drop_line;
 use crate::widgets::heart::FavoriteHeart;
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::menu::{self, Align, MenuMotion, Placement};
-use crate::widgets::motion;
+use crate::widgets::motion::{self, Track};
 use crate::widgets::now_playing::NowPlayingBars;
 
 #[derive(IntoElement)]
@@ -322,19 +322,20 @@ fn swap_layer(content: AnyElement, bars: bool, swap: u64, entering: bool, cx: &A
     let fade = motion::animation(Transition::duration(0.14));
     match (bars, entering) {
         (true, _) => {
-            let slide = motion::movement(Transition::physics(520.0, 36.0, 0.72), cx);
-            layer
-                .with_animations(
-                    id(if entering { "bars-in" } else { "bars-out" }),
-                    vec![slide, fade],
-                    move |layer, index, p| match (index, entering) {
-                        (0, true) => layer.left(px(-3.0 * (1.0 - p))),
-                        (0, false) => layer.left(px(3.0 * p)),
-                        (_, true) => layer.opacity(p),
-                        (_, false) => layer.opacity(1.0 - p),
-                    },
-                )
-                .into_any_element()
+            let slide = Track::movement(Transition::physics(520.0, 36.0, 0.72));
+            motion::together(
+                layer,
+                id(if entering { "bars-in" } else { "bars-out" }),
+                vec![slide, Track::fade(Transition::duration(0.14))],
+                cx,
+                move |layer, index, p| match (index, entering) {
+                    (0, true) => layer.left(px(-3.0 * (1.0 - p))),
+                    (0, false) => layer.left(px(3.0 * p)),
+                    (_, true) => layer.opacity(p),
+                    (_, false) => layer.opacity(1.0 - p),
+                },
+            )
+            .into_any_element()
         }
         (false, _) => layer
             .with_animation(

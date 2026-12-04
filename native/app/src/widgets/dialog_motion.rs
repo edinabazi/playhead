@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use playhead_model::motion::{CubicBezier, Transition};
 
-use super::motion;
+use super::motion::{self, Track};
 
 /// `dialogOverlayMotion`: `{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }`.
 fn overlay() -> Transition {
@@ -83,28 +83,30 @@ pub fn panel_motion<E>(panel: E, dialog: EntityId, exiting: bool, cx: &App) -> A
 where
     E: IntoElement + Styled + 'static,
 {
-    let animations = vec![motion::movement(rise(), cx), motion::animation(fade())];
+    let tracks = vec![Track::movement(rise()), Track::fade(fade())];
     if exiting {
-        panel
-            .with_animations(
-                id("dialog-panel-out", dialog),
-                animations,
-                |el, index, p| match index {
-                    0 => el.top(px(10.0 * p)),
-                    _ => el.opacity(1.0 - p.clamp(0.0, 1.0)),
-                },
-            )
-            .into_any_element()
+        motion::together(
+            panel,
+            id("dialog-panel-out", dialog),
+            tracks,
+            cx,
+            |el, index, p| match index {
+                0 => el.top(px(10.0 * p)),
+                _ => el.opacity(1.0 - p.clamp(0.0, 1.0)),
+            },
+        )
+        .into_any_element()
     } else {
-        panel
-            .with_animations(
-                id("dialog-panel-in", dialog),
-                animations,
-                |el, index, p| match index {
-                    0 => el.top(px(18.0 * (1.0 - p))),
-                    _ => el.opacity(p.clamp(0.0, 1.0)),
-                },
-            )
-            .into_any_element()
+        motion::together(
+            panel,
+            id("dialog-panel-in", dialog),
+            tracks,
+            cx,
+            |el, index, p| match index {
+                0 => el.top(px(18.0 * (1.0 - p))),
+                _ => el.opacity(p.clamp(0.0, 1.0)),
+            },
+        )
+        .into_any_element()
     }
 }

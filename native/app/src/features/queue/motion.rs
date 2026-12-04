@@ -5,7 +5,7 @@
 use gpui_kit::{px, AnimationExt, AnyElement, App, ElementId, IntoElement, SharedString, Styled};
 use playhead_model::motion::{CubicBezier, Transition};
 
-use crate::widgets::motion;
+use crate::widgets::motion::{self, Track};
 
 /// `delayChildren` and `staggerChildren`: Now Playing at +0.03 s, Up Next at +0.075 s.
 pub const NOW_PLAYING_DELAY: f64 = 0.03;
@@ -43,16 +43,21 @@ fn rise<E>(
 where
     E: IntoElement + Styled + 'static,
 {
-    let animations = vec![
-        motion::movement_delayed(moves, delay, cx),
-        motion::delayed(Transition::duration(fade), delay),
+    let tracks = vec![
+        Track::movement(moves).delayed(delay),
+        Track::fade(Transition::duration(fade)).delayed(delay),
     ];
-    element
-        .with_animations(id, animations, move |element, index, p| match index {
+    motion::together(
+        element,
+        id,
+        tracks,
+        cx,
+        move |element, index, p| match index {
             0 => element.top(px(from * (1.0 - p))),
             _ => element.opacity(p.clamp(0.0, 1.0)),
-        })
-        .into_any_element()
+        },
+    )
+    .into_any_element()
 }
 
 /// "Drop tracks here to build a queue.": `{ opacity 0, y 8 }` → `{ 1, 0 }`.

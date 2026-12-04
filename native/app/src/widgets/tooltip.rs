@@ -10,13 +10,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::{
-    anchored, canvas, div, point, prelude::*, px, Anchor, AnimationExt, AnyView, App, Bounds,
-    BoxShadow, Context, ElementId, Entity, Hsla, IntoElement, ParentElement, Pixels, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window,
+    anchored, canvas, div, point, prelude::*, px, Anchor, AnyView, App, Bounds, BoxShadow, Context,
+    ElementId, Entity, Hsla, IntoElement, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement, Styled, Window,
 };
 use playhead_model::motion::Transition;
 
-use super::motion;
+use super::motion::{self, Track};
 use crate::theme;
 
 const DELAY: Duration = Duration::from_millis(200);
@@ -114,15 +114,17 @@ impl Render for TooltipView {
             .shadow(vec![BoxShadow::new(px(0.0), px(25.0), theme::black(0.25))
                 .blur_radius(px(50.0))
                 .spread_radius(px(-12.0))])
-            .child(text)
-            .with_animations(
-                "tooltip-in",
-                vec![motion::movement(spring, cx), motion::animation(spring)],
-                move |pill, index, p| match index {
-                    0 => pill.top(px(rise * (1.0 - p))),
-                    _ => pill.opacity(p.clamp(0.0, 1.0)),
-                },
-            );
+            .child(text);
+        let pill = motion::together(
+            pill,
+            "tooltip-in",
+            vec![Track::movement(spring), Track::fade(spring)],
+            cx,
+            move |pill, index, p| match index {
+                0 => pill.top(px(rise * (1.0 - p))),
+                _ => pill.opacity(p.clamp(0.0, 1.0)),
+            },
+        );
         anchored()
             .position(at)
             .anchor(anchor)
