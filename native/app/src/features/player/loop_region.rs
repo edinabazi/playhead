@@ -72,7 +72,6 @@ pub fn overlay(
                 .rounded_full()
                 .bg(theme::black(0.6))
                 .hover(|button| button.bg(theme::black(0.8)))
-                .cursor_pointer()
                 .child(icon(Icon::X, 10.0, theme::primary()))
                 .tooltip(move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)

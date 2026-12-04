@@ -87,7 +87,6 @@ pub fn detail_header(
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .cursor_pointer()
                     .hover(|s| s.bg(theme::white(0.10)))
                     .child(icon(Icon::ChevronLeft, 14.0, theme::text_secondary()))
                     .on_click(move |_, _, cx| {

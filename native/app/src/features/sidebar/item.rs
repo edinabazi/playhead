@@ -113,7 +113,6 @@ impl RenderOnce for SidebarItem {
             .font_weight(gpui_kit::FontWeight::MEDIUM)
             .line_height(px(theme::TEXT_BASE * 1.35))
             .text_color(color)
-            .cursor_pointer()
             .when(self.active, |row| row.bg(theme::surface_hover()))
             .when(!self.active, |row| {
                 row.hover(|style| {

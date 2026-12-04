@@ -89,7 +89,6 @@ pub fn option_card(
             .rounded_full()
             .text_size(px(12.0))
             .font_weight(FontWeight::MEDIUM)
-            .cursor_pointer()
             .when(active, |pill| {
                 pill.bg(theme::primary())
                     .text_color(theme::primary_foreground())
@@ -137,7 +136,6 @@ pub fn action_card(
         .items_center()
         .justify_between()
         .gap(px(16.0))
-        .cursor_pointer()
         .hover(|s| s.bg(theme::white(0.065)))
         .on_click(on_click)
         .child(
@@ -192,15 +190,14 @@ pub fn footer(status: String, changed: bool, on_reset: Click, on_save: Click) ->
                 pill.opacity(if primary { 0.45 } else { 0.4 })
             })
             .when(changed, |pill| {
-                pill.cursor_pointer()
-                    .hover(move |s| {
-                        if primary {
-                            s.bg(theme::primary_alpha(0.9))
-                        } else {
-                            s.bg(theme::white(0.1)).text_color(theme::foreground())
-                        }
-                    })
-                    .on_click(handler)
+                pill.hover(move |s| {
+                    if primary {
+                        s.bg(theme::primary_alpha(0.9))
+                    } else {
+                        s.bg(theme::white(0.1)).text_color(theme::foreground())
+                    }
+                })
+                .on_click(handler)
             })
             .child(label)
     };

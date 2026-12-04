@@ -149,7 +149,6 @@ impl TrackRow {
                     .size(px(28.0))
                     .items_center()
                     .justify_center()
-                    .cursor_pointer()
                     .child(icon(heart, 18.0, heart_color))
                     .on_click(Self::action(
                         &self.list,

@@ -49,7 +49,6 @@ impl RenderOnce for Switch {
             .h(px(28.0))
             .rounded_full()
             .border_1()
-            .cursor_pointer()
             .when(checked, |track| {
                 track.border_color(theme::primary()).bg(theme::primary())
             })

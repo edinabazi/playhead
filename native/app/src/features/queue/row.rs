@@ -211,7 +211,6 @@ impl QueuePanel {
                             .rounded_full()
                             .text_color(theme::text_secondary())
                             .hover(|style| style.bg(theme::white(0.14)))
-                            .cursor_pointer()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 cx.stop_propagation();

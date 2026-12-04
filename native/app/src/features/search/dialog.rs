@@ -200,7 +200,6 @@ impl SearchDialog {
             .max_w(px(220.0))
             .text_size(px(11.0))
             .font_weight(FontWeight::MEDIUM)
-            .cursor_pointer()
             .map(|chip| {
                 if scoped {
                     chip.border_color(theme::primary_alpha(0.4))
@@ -260,7 +259,6 @@ impl SearchDialog {
                     .rounded(px(18.0))
                     .px(px(12.0))
                     .py(px(8.0))
-                    .cursor_pointer()
                     .map(|row| {
                         if index == self.active {
                             row.bg(theme::surface_active())

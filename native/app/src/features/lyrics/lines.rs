@@ -39,7 +39,6 @@ fn synced_line(
         .gap(px(12.0))
         .py(px(12.0))
         .rounded(px(8.0))
-        .cursor_pointer()
         .text_color(color)
         .hover(|style| style.text_color(theme::foreground()))
         .on_click(cx.listener(move |this, _, _, cx| {

@@ -56,9 +56,7 @@ impl Transport {
             .rounded_full()
             .bg(gpui_kit::white())
             .when(!enabled, |button| button.opacity(0.5))
-            .when(enabled, |button| {
-                button.cursor_pointer().hover(|s| s.shadow_lg())
-            })
+            .when(enabled, |button| button.hover(|s| s.shadow_lg()))
             .child(
                 div()
                     .when(!self.playing, |icon| icon.ml(px(1.0)))

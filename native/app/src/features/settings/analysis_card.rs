@@ -38,8 +38,7 @@ pub fn analysis_card(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) ->
         .justify_between()
         .gap(px(16.0))
         .when(enabled, |card| {
-            card.cursor_pointer()
-                .hover(|s| s.bg(theme::white(0.065)))
+            card.hover(|s| s.bg(theme::white(0.065)))
                 .on_click(move |_, _, cx| {
                     analysis.update(cx, |analysis, cx| analysis.analyze_missing(cx))
                 })

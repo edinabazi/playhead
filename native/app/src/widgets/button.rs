@@ -149,7 +149,6 @@ impl RenderOnce for Button {
             return button.opacity(0.5);
         }
         button
-            .cursor_pointer()
             .hover(move |style| style.bg(hover).text_color(hover_color))
             .when_some(self.on_click, |button, handler| button.on_click(handler))
     }

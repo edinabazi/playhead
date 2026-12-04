@@ -86,7 +86,6 @@ impl TrackListHeader {
                     .items_center()
                     .gap(px(4.0))
                     .rounded(px(6.0))
-                    .cursor_pointer()
                     .when(column.numeric(), |button| button.justify_end())
                     .when(direction.is_some(), |button| {
                         button.text_color(theme::foreground())
@@ -141,7 +140,6 @@ impl RenderOnce for TrackListHeader {
                     .h(px(28.0))
                     .items_center()
                     .justify_center()
-                    .cursor_pointer()
                     .child(icon(Icon::Hash, 12.0, theme::text_secondary()))
                     .tooltip(|window, cx| {
                         gpui_kit::component::tooltip::Tooltip::new("Restore source order")

@@ -412,7 +412,6 @@ impl Render for SmartPlaylistDialog {
                             .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme::text_secondary())
-                            .cursor_pointer()
                             .hover(|s| s.text_color(theme::foreground()))
                             .on_click(cx.listener(|dialog, _, window, cx| {
                                 dialog.draft.add_rule();

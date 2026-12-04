@@ -222,7 +222,6 @@ impl MarkerLayer {
             .h(px(12.0))
             .rounded_b(px(3.0))
             .bg(theme::marker_color(marker.color))
-            .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 this.hover(&hover_id, Part::Flag, *hovered, cx)

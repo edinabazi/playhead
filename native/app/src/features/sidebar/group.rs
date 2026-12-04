@@ -107,7 +107,6 @@ impl RenderOnce for SidebarGroup {
                 .id(ElementId::Name(label.into()))
                 .text_color(theme::text_secondary())
                 .hover(|s| s.text_color(theme::foreground()))
-                .cursor_pointer()
                 .child(icon(name, 15.0, theme::text_secondary()))
                 .tooltip(move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
@@ -164,7 +163,6 @@ impl RenderOnce for SidebarGroup {
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .line_height(px(theme::TEXT_SM * 1.35))
                             .text_color(theme::text_tertiary())
-                            .cursor_pointer()
                             .child(self.title)
                             .child(icon(
                                 if self.collapsed {

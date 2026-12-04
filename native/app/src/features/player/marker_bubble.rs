@@ -40,7 +40,6 @@ impl Bubble {
             .items_center()
             .justify_center()
             .rounded_full()
-            .cursor_pointer()
             .hover(|style| style.bg(theme::white(0.10)))
     }
 
@@ -57,7 +56,6 @@ impl Bubble {
                     .id(SharedString::from(format!("swatch-{color:?}")))
                     .size(px(14.0))
                     .rounded_full()
-                    .cursor_pointer()
                     .bg(theme::marker_color(Some(color)))
                     .when(selected, |swatch| {
                         swatch.border_2().border_color(theme::white(0.8))

@@ -31,6 +31,9 @@ fn main() {
         if let Err(error) = theme::register(cx) {
             eprintln!("could not load bundled fonts: {error}");
         }
+        if let Err(error) = theme::install_component_theme(cx) {
+            eprintln!("could not load the Playhead theme: {error}");
+        }
         app::bind_keys(cx);
         platform::menu::install(cx);
         platform::about::set_dock_icon();

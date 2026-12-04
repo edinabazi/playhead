@@ -46,7 +46,6 @@ fn display_mode(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyE
             .items_center()
             .gap(px(8.0))
             .rounded(px(14.0))
-            .cursor_pointer()
             .text_color(color)
             .when(active, |option| option.bg(theme::primary()))
             .when(!active, |option| {
@@ -115,7 +114,6 @@ fn watched_folders(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> A
             .border_dashed()
             .border_color(theme::white(0.15))
             .bg(theme::white(0.03))
-            .cursor_pointer()
             .hover(|s| s.border_color(theme::primary_alpha(0.45)))
             .on_click(move |_, window, cx| add(window, cx))
             .child(icon(Icon::FolderPlus, 18.0, theme::foreground()))
@@ -222,7 +220,6 @@ fn watched_folders(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> A
                         .text_size(px(12.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme::text_secondary())
-                        .cursor_pointer()
                         .hover(|s| s.bg(theme::white(0.075)).text_color(theme::foreground()))
                         .on_click(move |_, window, cx| add(window, cx))
                         .child(icon(Icon::FolderPlus, 15.0, theme::text_secondary()))
@@ -257,7 +254,6 @@ fn file_formats(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyE
                 .border_1()
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
                 .when(checked, |chip| {
                     chip.border_color(theme::primary_alpha(0.45))
                         .bg(theme::primary_alpha(0.15))

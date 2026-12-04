@@ -134,7 +134,6 @@ impl SettingsDialog {
                 .rounded(px(16.0))
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
                 .when(active, |item| {
                     item.bg(theme::white(0.1)).text_color(theme::foreground())
                 })

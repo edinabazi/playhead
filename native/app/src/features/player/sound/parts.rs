@@ -19,7 +19,6 @@ pub fn pill(
         .border_1()
         .text_size(px(12.0))
         .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
         .when(active, |pill| {
             pill.border_color(theme::primary_alpha(0.45))
                 .bg(theme::primary_alpha(0.15))
@@ -50,7 +49,6 @@ pub fn segment(
         .rounded_full()
         .text_size(px(12.0))
         .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
         .when(active, |segment| {
             segment
                 .bg(theme::primary())

@@ -100,7 +100,6 @@ impl RenderOnce for WaveformStrip {
         let section = self.section.filter(|_| duration > 0.0);
         strip
             .id("waveform")
-            .cursor_pointer()
             .child(
                 canvas(
                     move |bounds, _, _| paint_bounds.set(bounds),
