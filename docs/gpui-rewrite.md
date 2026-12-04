@@ -344,7 +344,6 @@ screen and what differs.
 - Lyrics: the lines use a fixed 26 px instead of `clamp(20px, 2.7vw, 30px)`, scroll to the
   playing line without the smooth animation, and arrow keys and Escape do not drive the panel yet.
 - Updates: the update message dialog waits for the updater (M6).
-- Settings: audio analysis shows a "not in this build yet" toast.
 - Backups: import does not turn embedded artwork data into files, as Electron's
   `materializeStoredArtwork` does; backups Electron itself writes never embed artwork.
 - Settings: the Integrations pane only shows status cards and switches (M6).
