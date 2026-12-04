@@ -1,10 +1,11 @@
-//! The Settings dialog (`SettingsDialog.tsx`): the category list on the left, the active pane on
-//! the right. Edits go to a draft that each pane saves with its own Save button.
+//! The Settings dialog: the categories on `frame` at the left with one travelling pill, the
+//! active pane on `ground` at the right. Edits go to a draft that each pane saves with its one
+//! filled Save.
 
 use gpui_kit::{
-    deferred, div, prelude::*, px, AnyElement, App, Context, DismissEvent, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton, ParentElement,
-    Render, SharedString, Styled, Window,
+    deferred, div, prelude::*, px, AnyElement, App, BoxShadow, Context, DismissEvent, Entity,
+    EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement, Render, SharedString, Styled, Window,
 };
 use playhead_model::actions::Change;
 use playhead_model::settings::{AdvancedAction, AppSettings, SettingsCategory, SettingsDraft};
@@ -14,13 +15,18 @@ use playhead_model::source;
 use super::{advanced, library, panes, shortcuts};
 use crate::features::dialogs::Accept;
 use crate::stores::{AnalysisQueue, LibraryStore};
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::modal::CloseHandler;
-use crate::widgets::{dialog_motion, IconButton};
+use crate::widgets::pill::SelectionPill;
+use crate::widgets::{dialog_motion, motion, IconButton};
 
-const WIDTH: f32 = 820.0;
-const SIDEBAR_WIDTH: f32 = 210.0;
+const WIDTH: f32 = 880.0;
+const HEIGHT: f32 = 680.0;
+const SIDEBAR_WIDTH: f32 = 220.0;
+/// A new pane rises this far as it fades in, this late.
+const SWAP_RISE: f32 = 12.0;
+const SWAP_DELAY: f64 = 0.1;
 
 /// What the dialog asks the rest of the app to do.
 #[derive(Clone)]
@@ -41,6 +47,7 @@ pub struct SettingsDialog {
     pub(super) category: SettingsCategory,
     pub(super) hooks: SettingsHooks,
     pub(super) previewing: bool,
+    pill: SelectionPill,
     focus: FocusHandle,
 }
 
@@ -72,6 +79,7 @@ impl SettingsDialog {
             category: SettingsCategory::Library,
             hooks,
             previewing: false,
+            pill: SelectionPill::default(),
             focus,
         }
     }
@@ -121,73 +129,72 @@ impl SettingsDialog {
         cx.notify();
     }
 
-    fn nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn nav(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let probe = self.pill.probe();
         let items = SettingsCategory::ALL.map(|category| {
             let active = category == self.category;
+            let ink = if active { theme::ink() } else { theme::muted() };
             div()
                 .id(SharedString::from(category.label()))
-                .h(px(40.0))
-                .px(px(12.0))
+                .relative()
+                .h(px(theme::ROW_SIDEBAR))
+                .px(px(theme::SPACE_4))
                 .flex()
                 .items_center()
-                .gap(px(8.0))
-                .rounded(px(16.0))
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
+                .gap(px(theme::SPACE_5))
+                .rounded(px(theme::RADIUS_SM))
+                .text_style(if active {
+                    TextStyle::BodyMedium
+                } else {
+                    TextStyle::Body
+                })
+                .text_color(theme::ink())
                 .when(active, |item| {
-                    item.bg(theme::white(0.1)).text_color(theme::foreground())
+                    item.child(probe.row(category.label().into()))
                 })
-                .when(!active, |item| {
-                    item.text_color(theme::text_secondary())
-                        .hover(|s| s.bg(theme::white(0.065)).text_color(theme::foreground()))
-                })
-                .child(icon(
-                    category_icon(category),
-                    16.0,
-                    if active {
-                        theme::foreground()
-                    } else {
-                        theme::text_secondary()
-                    },
-                ))
+                .when(!active, |item| item.hover(|s| s.bg(theme::hover_tint())))
+                .child(icon(category_icon(category), 16.0, ink))
                 .child(category.label())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.category = category;
                     cx.notify();
                 }))
         });
+        let pill = self.pill.render(motion::now(), window);
         div()
             .w(px(SIDEBAR_WIDTH))
             .flex_none()
             .flex()
             .flex_col()
-            .bg(theme::white(0.035))
-            .p(px(12.0))
+            .bg(theme::frame())
+            .pt(px(theme::SPACE_6))
+            .px(px(theme::SPACE_3))
+            .pb(px(theme::SPACE_5))
             .when(self.previewing, |aside| aside.opacity(0.0))
             .child(
                 div()
-                    .pt(px(12.0))
-                    .px(px(14.0))
-                    .text_size(px(theme::TEXT_LG))
+                    .px(px(theme::SPACE_4))
+                    .pb(px(theme::SPACE_5))
+                    .text_style(TextStyle::Body)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Playhead Settings"),
+                    .text_color(theme::ink())
+                    .child("Settings"),
             )
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_col()
-                    .gap(px(4.0))
-                    .pt(px(28.0))
+                    .child(probe.container())
+                    .children(pill)
                     .children(items),
             )
             .child(
                 div()
                     .mt_auto()
-                    .px(px(14.0))
-                    .pb(px(4.0))
-                    .text_size(px(11.0))
-                    .line_height(px(16.0))
-                    .text_color(theme::text_secondary().opacity(0.65))
+                    .px(px(theme::SPACE_4))
+                    .text_style(TextStyle::Caption)
+                    .text_color(theme::muted())
                     .child(format!("Playhead {}", env!("CARGO_PKG_VERSION")))
                     .child("Designed and built by Edin."),
             )
@@ -195,31 +202,32 @@ impl SettingsDialog {
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .h(px(72.0))
-            .flex_none()
             .flex()
-            .items_center()
-            .justify_between()
-            .px(px(20.0))
+            .flex_none()
+            .items_start()
+            .gap(px(theme::SPACE_6))
+            .pt(px(theme::SPACE_7))
+            .pb(px(theme::SPACE_2))
+            .pl(px(theme::SPACE_8))
+            .pr(px(theme::SPACE_7))
             .when(self.previewing, |header| header.opacity(0.0))
             .child(
                 div()
                     .flex()
                     .flex_col()
+                    .flex_1()
+                    .min_w_0()
                     .child(
                         div()
-                            .text_size(px(15.0))
-                            .line_height(px(20.0))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_style(TextStyle::Title)
+                            .text_color(theme::ink())
                             .child(self.category.label()),
                     )
                     .child(
                         div()
-                            .mt(px(2.0))
-                            .text_size(px(12.0))
-                            .line_height(px(16.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme::text_secondary())
+                            .mt(px(theme::SPACE_2))
+                            .text_style(TextStyle::Footnote)
+                            .text_color(theme::muted())
                             .child(self.category.description()),
                     ),
             )
@@ -230,14 +238,40 @@ impl SettingsDialog {
             )
     }
 
+    /// The active pane, rising into place when the category changes (`smooth`, 100 ms late).
     fn pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let pane = self.pane_content(window, cx);
+        let tracks = vec![
+            motion::Track::fade(theme::curves::smooth()).delayed(SWAP_DELAY),
+            motion::Track::movement(theme::curves::smooth()).delayed(SWAP_DELAY),
+        ];
+        motion::together(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(pane),
+            SharedString::from(format!("settings-pane-{}", self.category.label())),
+            tracks,
+            cx,
+            |pane, index, p| match index {
+                0 => pane.opacity(p),
+                _ => pane.top(px(SWAP_RISE * (1.0 - p))),
+            },
+        )
+        .into_any_element()
+    }
+
+    fn pane_content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.category {
-            SettingsCategory::Library => library::pane(self, cx),
+            SettingsCategory::Library => library::pane_view(self, cx),
             SettingsCategory::Playback => panes::playback(self, cx),
             SettingsCategory::Appearance => panes::appearance(self, window, cx),
             SettingsCategory::Shortcuts => shortcuts::pane(self, cx),
             SettingsCategory::Integrations => panes::integrations(self, cx),
-            SettingsCategory::Advanced => advanced::pane(self, cx),
+            SettingsCategory::Advanced => advanced::pane_view(self, cx),
         }
     }
 }
@@ -255,7 +289,7 @@ fn category_icon(category: SettingsCategory) -> Icon {
 
 impl Render for SettingsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let height = f32::from(window.viewport_size().height) * 0.8;
+        let height = (f32::from(window.viewport_size().height) * 0.85).min(HEIGHT);
         let previewing = self.previewing;
         let panel = div()
             .id("settings-panel")
@@ -275,15 +309,20 @@ impl Render for SettingsDialog {
             .max_w(px(WIDTH))
             .h(px(height))
             .overflow_hidden()
-            .rounded(px(32.0))
+            .rounded(px(theme::RADIUS_LG))
             .when(!previewing, |panel| {
                 panel
                     .border_1()
-                    .border_color(theme::white(0.1))
-                    .bg(theme::dialog_background())
-                    .shadow_2xl()
+                    .border_color(theme::hairline())
+                    .bg(theme::ground())
+                    .shadow(vec![BoxShadow::new(
+                        px(0.0),
+                        px(theme::SHADOW_OVERLAY_Y),
+                        theme::shadow_overlay(),
+                    )
+                    .blur_radius(px(theme::SHADOW_OVERLAY_BLUR))])
             })
-            .child(self.nav(cx))
+            .child(self.nav(window, cx))
             .child(
                 div()
                     .flex()
@@ -291,16 +330,7 @@ impl Render for SettingsDialog {
                     .flex_1()
                     .min_w_0()
                     .child(self.header(cx))
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .px(px(20.0))
-                            .child(self.pane(window, cx)),
-                    ),
+                    .child(self.pane(window, cx)),
             );
         let (dialog, exiting) = (
             cx.entity_id(),
@@ -316,7 +346,7 @@ impl Render for SettingsDialog {
             .items_center()
             .justify_center()
             .px(px(20.0))
-            .when(!previewing, |backdrop| backdrop.bg(theme::black(0.4)))
+            .when(!previewing, |backdrop| backdrop.bg(theme::scrim()))
             .occlude()
             .when(!exiting, |backdrop| {
                 backdrop.on_mouse_down(

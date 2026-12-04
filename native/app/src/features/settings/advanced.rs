@@ -1,81 +1,69 @@
-//! The Advanced pane (`AdvancedSettingsPane.tsx`): maintenance actions, rescan on launch and
-//! anonymous usage.
+//! The Advanced pane: General (rescan on launch, anonymous usage) and Data (maintenance
+//! actions, the one that throws something away last and in the danger word).
 
-use gpui_kit::{div, prelude::*, AnyElement, App, Context, IntoElement, ParentElement, Window};
+use gpui_kit::{AnyElement, App, Context, IntoElement, SharedString, Window};
 use playhead_model::settings::{footer_status, AdvancedAction};
 
-use super::controls::{action_card, footer, pane_body, switch_card};
 use super::dialog::SettingsDialog;
-use crate::widgets::icon::Icon;
+use super::panes::pane;
+use super::rows::{body, button_row, footer, section, switch_row};
+use crate::widgets::ButtonVariant;
 
-fn action_icon(action: AdvancedAction) -> Icon {
-    match action {
-        AdvancedAction::OpenDataFolder | AdvancedAction::ExportLibraryBackup => Icon::FolderOpen,
-        AdvancedAction::ClearWaveformCache => Icon::AudioWaveform,
-        AdvancedAction::RebuildLibraryIndex => Icon::RotateCcw,
-        AdvancedAction::ResetAppState => Icon::Trash,
-        AdvancedAction::ImportLibraryBackup => Icon::FolderPlus,
-    }
-}
-
-pub fn pane(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
+pub fn pane_view(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
     let saved = this.saved(cx);
     let changed = this.draft.library_changed(saved) || this.draft.telemetry_changed(saved);
-    let mut cards: Vec<AnyElement> = AdvancedAction::ALL
+    let entity = cx.entity();
+    let rescan = switch_row(
+        "rescan-on-launch",
+        "Rescan on launch",
+        "Refresh watched folders each time Playhead opens.",
+        this.draft.library.rescan_on_launch,
+        move |checked: &bool, _: &mut Window, cx: &mut App| {
+            let checked = *checked;
+            entity.update(cx, |this, cx| {
+                this.edit(cx, |draft| draft.library.rescan_on_launch = checked)
+            });
+        },
+    );
+    let entity = cx.entity();
+    let telemetry = switch_row(
+        "telemetry",
+        "Share anonymous usage",
+        "App opens and feature use only. Never file paths, track names, artists, artwork or \
+         anything in your library.",
+        this.draft.telemetry.enabled,
+        move |checked: &bool, _: &mut Window, cx: &mut App| {
+            let checked = *checked;
+            entity.update(cx, |this, cx| {
+                this.edit(cx, |draft| draft.telemetry.enabled = checked)
+            });
+        },
+    );
+    let data = AdvancedAction::LISTED
         .into_iter()
         .map(|action| {
             let run = this.hooks.advanced.clone();
-            action_card(
-                gpui_kit::SharedString::from(action.title()),
-                Some(action_icon(action)),
+            button_row(
+                SharedString::from(action.title()),
                 action.title(),
                 action.description(),
+                action.verb(),
+                if action.is_destructive() {
+                    ButtonVariant::Danger
+                } else {
+                    ButtonVariant::Secondary
+                },
                 Box::new(move |_, window, cx| run(action, window, cx)),
             )
-            .into_any_element()
         })
         .collect();
-    let entity = cx.entity();
-    cards.push(
-        switch_card(
-            "rescan-on-launch",
-            "Rescan on launch",
-            "Refresh watched folders each time Playhead opens.",
-            this.draft.library.rescan_on_launch,
-            move |checked: &bool, _: &mut Window, cx: &mut App| {
-                let checked = *checked;
-                entity.update(cx, |this, cx| {
-                    this.edit(cx, |draft| draft.library.rescan_on_launch = checked)
-                });
-            },
-        )
-        .into_any_element(),
-    );
-    let entity = cx.entity();
-    cards.push(
-        switch_card(
-            "telemetry",
-            "Share anonymous usage",
-            "Send anonymous product events like app opens and feature use. Turn this off at any \
-             time. Playhead never sends file paths, track names, artists, albums, artwork, or \
-             library contents.",
-            this.draft.telemetry.enabled,
-            move |checked: &bool, _: &mut Window, cx: &mut App| {
-                let checked = *checked;
-                entity.update(cx, |this, cx| {
-                    this.edit(cx, |draft| draft.telemetry.enabled = checked)
-                });
-            },
-        )
-        .into_any_element(),
-    );
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h_0()
-        .child(pane_body("advanced-pane", cards, true))
-        .child(footer(
+    let sections = vec![
+        section("General", vec![rescan, telemetry]).into_any_element(),
+        section("Data", data).into_any_element(),
+    ];
+    pane(
+        body("advanced-pane", sections),
+        footer(
             footer_status("Advanced", changed),
             changed,
             Box::new(cx.listener(|this, _, _, cx| {
@@ -95,6 +83,6 @@ pub fn pane(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEleme
                     cx,
                 )
             })),
-        ))
-        .into_any_element()
+        ),
+    )
 }

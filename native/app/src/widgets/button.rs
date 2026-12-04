@@ -1,12 +1,12 @@
-//! Text buttons (`components/ui/button.tsx`): primary, secondary, tertiary, ghost and the red
-//! destructive confirm the dialogs use.
+//! Buttons with words, from the design system: one filled Primary per screen, a ringed
+//! Secondary for every other action, a plain Ghost for the quiet way out and a Danger word.
 
 use gpui_kit::{
     div, prelude::*, px, App, ClickEvent, ElementId, FontWeight, IntoElement, ParentElement,
     RenderOnce, SharedString, Styled, Window,
 };
 
-use crate::theme;
+use crate::theme::{self, TextStyle};
 use crate::widgets::icon::{icon, Icon};
 use crate::window::no_drag;
 
@@ -87,44 +87,29 @@ impl Button {
 
 impl RenderOnce for Button {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (height, padding, text) = match self.size {
-            ButtonSize::Small => (28.0, 12.0, 12.0),
-            ButtonSize::Medium => (32.0, 16.0, 13.0),
-            ButtonSize::Large => (36.0, 20.0, 14.0),
+        let height = match self.size {
+            ButtonSize::Small => 28.0,
+            ButtonSize::Medium => 32.0,
+            ButtonSize::Large => 36.0,
         };
-        let clear = theme::white(0.0);
-        let (background, hover, color, hover_color) = match self.variant {
-            ButtonVariant::Primary => (
-                theme::foreground(),
-                theme::white(0.9),
-                theme::black(1.0),
-                theme::black(1.0),
-            ),
-            ButtonVariant::Secondary => (
-                theme::white(0.1),
-                theme::white(0.08),
-                theme::foreground(),
-                theme::foreground(),
-            ),
-            ButtonVariant::Tertiary => (
-                clear,
-                theme::white(0.08),
-                theme::foreground(),
-                theme::foreground(),
-            ),
-            ButtonVariant::Ghost => (
-                clear,
-                theme::white(0.08),
-                theme::text_secondary(),
-                theme::foreground(),
-            ),
-            ButtonVariant::Danger => (
-                theme::danger(),
-                theme::danger_hover(),
-                theme::foreground(),
-                theme::foreground(),
-            ),
+        let padding = if self.variant == ButtonVariant::Primary {
+            theme::SPACE_7 - theme::SPACE_1
+        } else {
+            theme::SPACE_6 - theme::SPACE_2 / 2.0
         };
+        // The design system's four: one filled Primary, a ringed Secondary (Tertiary is the
+        // same), a plain muted Ghost and a Danger word, never a red fill.
+        let (color, hover_color) = match self.variant {
+            ButtonVariant::Primary => (theme::on_ink(), theme::on_ink()),
+            ButtonVariant::Secondary | ButtonVariant::Tertiary => (theme::ink(), theme::ink()),
+            ButtonVariant::Ghost => (theme::muted(), theme::ink()),
+            ButtonVariant::Danger => (theme::danger(), theme::danger()),
+        };
+        let ringed = matches!(
+            self.variant,
+            ButtonVariant::Secondary | ButtonVariant::Tertiary
+        );
+        let primary = self.variant == ButtonVariant::Primary;
         let button = no_drag(div().id(self.id))
             .flex()
             .flex_none()
@@ -132,24 +117,31 @@ impl RenderOnce for Button {
             .justify_center()
             .h(px(height))
             .px(px(padding))
-            // `rounded-lg`: the default "rounded" shape in `shape-context.tsx`.
-            .rounded(px(8.0))
-            .text_size(px(text))
+            .rounded(px(theme::RADIUS_FULL))
+            .text_size(px(TextStyle::Footnote.size()))
             .font_weight(FontWeight::MEDIUM)
-            .bg(background)
             .text_color(color)
-            .when(self.variant == ButtonVariant::Tertiary, |button| {
-                button.border_1().border_color(theme::border())
+            .when(primary, |button| button.bg(theme::ink()))
+            .when(ringed, |button| {
+                button.border_1().border_color(theme::hairline())
             })
             .when_some(self.leading, |button, name| {
-                button.gap(px(6.0)).child(icon(name, text + 2.0, color))
+                button
+                    .gap(px(theme::SPACE_3 - theme::SPACE_1))
+                    .child(icon(name, 12.0, color))
             })
             .child(self.label);
         if self.disabled {
-            return button.opacity(0.5);
+            return button.opacity(0.4);
         }
         button
-            .hover(move |style| style.bg(hover).text_color(hover_color))
+            .hover(move |style| {
+                if primary {
+                    style.opacity(0.9)
+                } else {
+                    style.bg(theme::hover_tint()).text_color(hover_color)
+                }
+            })
             .when_some(self.on_click, |button, handler| button.on_click(handler))
     }
 }

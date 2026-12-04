@@ -6,7 +6,6 @@ mod groups;
 mod header;
 mod item;
 mod menus;
-mod pill;
 mod view;
 
 pub use header::SidebarHeader;

@@ -6,7 +6,7 @@ use gpui_kit::{
     SharedString, Styled, Window,
 };
 
-use super::pill::PillProbe;
+use crate::widgets::pill::PillProbe;
 use crate::features::tracks::DraggedTracks;
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};

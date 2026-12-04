@@ -1,357 +1,152 @@
-//! The Library pane (`LibrarySettingsPane.tsx`): display mode, subfolders, watched folders,
-//! audio analysis, duplicates and file formats.
+//! The Library pane: Display (the mode), Files (formats, subfolders, duplicates, analysis) and
+//! Watched folders, each a heading over floating rows.
 
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, App, Context, FontWeight, IntoElement, ParentElement,
-    SharedString, Styled, Window,
+    div, px, AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled, Window,
 };
 use playhead_model::settings::{footer_status, LibraryMode, FILE_FORMATS};
 
-use super::analysis_card::analysis_card;
-use super::controls::{action_card, card, footer, pane_body, switch_card, title_block};
+use super::analysis::analysis_row;
 use super::dialog::SettingsDialog;
+use super::panes::pane;
+use super::rows::{body, button_row, footer, row, section, segmented_row, switch_row, text};
 use crate::theme;
-use crate::widgets::icon::{icon, Icon};
-use crate::widgets::IconButton;
+use crate::widgets::chip::Chip;
+use crate::widgets::icon::Icon;
+use crate::widgets::{Button, ButtonVariant};
 
-fn display_mode(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
-    let options = [
-        (
-            LibraryMode::Library,
-            "Library",
-            Icon::ListMusic,
-            "Combines folders into one library.",
-        ),
-        (
-            LibraryMode::Folder,
-            "Folder",
-            Icon::FolderOpen,
-            "Keeps your folders visible.",
-        ),
-    ];
-    let current = this.draft.library.mode;
-    let buttons = options.map(|(mode, label, glyph, description)| {
-        let active = mode == current;
-        let color = if active {
-            theme::primary_foreground()
-        } else {
-            theme::text_secondary()
-        };
-        div()
-            .id(SharedString::from(format!("mode-{label}")))
-            .flex_1()
-            .min_h(px(48.0))
-            .px(px(12.0))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .rounded(px(14.0))
-            .text_color(color)
-            .when(active, |option| option.bg(theme::primary()))
-            .when(!active, |option| {
-                option.hover(|s| s.bg(theme::white(0.06)).text_color(theme::foreground()))
-            })
-            .on_click(
-                cx.listener(move |this, _, _, cx| this.edit(cx, |draft| draft.library.mode = mode)),
-            )
-            .child(icon(glyph, 18.0, color))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .line_height(px(16.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .line_height(px(16.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .opacity(0.75)
-                            .child(description),
-                    ),
-            )
+const MODES: [(LibraryMode, &str); 2] = [
+    (LibraryMode::Library, "Library"),
+    (LibraryMode::Folder, "Folder"),
+];
+const MODE_WIDTH: f32 = 80.0;
+
+fn display(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
+    let current = MODES
+        .iter()
+        .position(|&(mode, _)| mode == this.draft.library.mode)
+        .unwrap_or(0);
+    let entity = cx.entity();
+    let mode = segmented_row(
+        "display-mode",
+        "Display mode",
+        "Choose how Playhead shows your music.",
+        MODES.map(|(_, label)| label),
+        current,
+        MODE_WIDTH,
+        move |index: usize, _: &mut Window, cx: &mut App| {
+            let mode = MODES[index].0;
+            entity.update(cx, |this, cx| {
+                this.edit(cx, |draft| draft.library.mode = mode)
+            });
+        },
+    );
+    section("Display", vec![mode]).into_any_element()
+}
+
+/// The file formats as chips under the row's text.
+fn formats(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
+    let enabled = &this.draft.library.enabled_audio_extensions;
+    let chips = FILE_FORMATS.iter().map(|&(extension, label)| {
+        let on = enabled.iter().any(|value| value == extension);
+        Chip::new(extension, label, on).on_click(cx.listener(move |this, _, _, cx| {
+            this.edit(cx, |draft| draft.toggle_extension(extension))
+        }))
     });
-    card()
-        .child(title_block(
-            "Display mode",
-            "Choose how Playhead displays your music library.",
-        ))
+    row(
+        text(
+            "File formats",
+            "Choose which audio files Playhead scans and shows.",
+        )
         .child(
             div()
-                .mt(px(16.0))
                 .flex()
-                .gap(px(4.0))
-                .rounded(px(16.0))
-                .border_1()
-                .border_color(theme::white(0.1))
-                .bg(theme::black(0.15))
-                .p(px(4.0))
-                .children(buttons),
-        )
-        .into_any_element()
+                .flex_wrap()
+                .gap(px(theme::SPACE_3 - theme::SPACE_1))
+                .mt(px(theme::SPACE_4))
+                .children(chips),
+        ),
+        None,
+    )
+    .into_any_element()
+}
+
+fn files(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
+    let mut rows = vec![formats(this, cx)];
+    if this.draft.library.mode == LibraryMode::Folder {
+        let entity = cx.entity();
+        rows.push(switch_row(
+            "show-subfolders",
+            "Show subfolders",
+            "Show a subfolder tree under each watched folder.",
+            this.draft.library.show_subfolders,
+            move |checked: &bool, _: &mut Window, cx: &mut App| {
+                let checked = *checked;
+                entity.update(cx, |this, cx| {
+                    this.edit(cx, |draft| draft.library.show_subfolders = checked)
+                });
+            },
+        ));
+    }
+    let duplicates = this.hooks.find_duplicates.clone();
+    rows.push(button_row(
+        "find-duplicates",
+        "Find duplicate tracks",
+        "List tracks with the same artist, title and length.",
+        "Find",
+        ButtonVariant::Secondary,
+        Box::new(move |_, window, cx| duplicates(window, cx)),
+    ));
+    rows.push(analysis_row(this, cx));
+    section("Files", rows).into_any_element()
 }
 
 fn watched_folders(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
     let folders = this.library.read(cx).shell().folders.clone();
     let add = this.hooks.add_folder.clone();
-    let rows: Vec<AnyElement> = if folders.is_empty() {
-        let add = add.clone();
-        vec![div()
-            .id("folders-empty")
-            .min_h(px(92.0))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .rounded(px(16.0))
-            .border_1()
-            .border_dashed()
-            .border_color(theme::white(0.15))
-            .bg(theme::white(0.03))
-            .hover(|s| s.border_color(theme::primary_alpha(0.45)))
-            .on_click(move |_, window, cx| add(window, cx))
-            .child(icon(Icon::FolderPlus, 18.0, theme::foreground()))
-            .child(
-                div()
-                    .mt(px(8.0))
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Drop folders here"),
-            )
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::text_secondary())
-                    .child("or click to choose from Finder"),
-            )
-            .into_any_element()]
-    } else {
-        folders
-            .into_iter()
-            .map(|folder| {
-                let remove = this.hooks.remove_folder.clone();
-                let id = folder.id.clone();
-                div()
-                    .min_h(px(48.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .rounded(px(16.0))
-                    .border_1()
-                    .border_color(theme::white(0.1))
-                    .bg(theme::white(0.03))
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .child(icon(Icon::FolderOpen, 18.0, theme::text_secondary()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(13.0))
-                                    .line_height(px(16.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(folder.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .mt(px(2.0))
-                                    .text_size(px(11.0))
-                                    .line_height(px(16.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme::text_secondary())
-                                    .child(folder.path.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .font_family(theme::mono_family())
-                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                            .text_size(px(11.0))
-                            .text_color(theme::text_secondary())
-                            .child(folder.track_ids.len().to_string()),
-                    )
-                    .child(
-                        IconButton::new(SharedString::from(format!("remove-{id}")), Icon::X)
-                            .icon_size(15.0)
-                            .title(format!("Remove {}", folder.name))
-                            .on_click(move |_, window, cx| remove(id.clone(), window, cx)),
-                    )
-                    .into_any_element()
-            })
-            .collect()
+    let count = match folders.len() {
+        0 => "No folders yet".to_string(),
+        1 => "1 folder".to_string(),
+        n => format!("{n} folders"),
     };
-    card()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(16.0))
-                .child(title_block(
-                    "Watched folders",
-                    "Playhead scans these folders and uses them in both modes.",
-                ))
-                .child(
-                    div()
-                        .id("add-folder")
-                        .h(px(32.0))
-                        .px(px(12.0))
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(6.0))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(theme::white(0.1))
-                        .bg(theme::white(0.045))
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme::text_secondary())
-                        .hover(|s| s.bg(theme::white(0.075)).text_color(theme::foreground()))
-                        .on_click(move |_, window, cx| add(window, cx))
-                        .child(icon(Icon::FolderPlus, 15.0, theme::text_secondary()))
-                        .child("Add Folder"),
-                ),
+    let add_button = Button::new("add-folder", "Add folder")
+        .variant(ButtonVariant::Secondary)
+        .leading(Icon::FolderPlus)
+        .on_click(move |_, window, cx| add(window, cx));
+    let mut rows = vec![row(
+        text(count, "Playhead scans these in both modes."),
+        Some(add_button.into_any_element()),
+    )
+    .into_any_element()];
+    rows.extend(folders.into_iter().map(|folder| {
+        let remove = this.hooks.remove_folder.clone();
+        let id = folder.id.clone();
+        let tracks = match folder.track_ids.len() {
+            1 => "1 track".to_string(),
+            n => format!("{n} tracks"),
+        };
+        button_row(
+            SharedString::from(format!("remove-{id}")),
+            folder.name.clone(),
+            format!("{} · {tracks}", folder.path),
+            "Remove",
+            ButtonVariant::Danger,
+            Box::new(move |_, window, cx| remove(id.clone(), window, cx)),
         )
-        .child(
-            div()
-                .mt(px(16.0))
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .children(rows),
-        )
-        .into_any_element()
+    }));
+    section("Watched folders", rows).into_any_element()
 }
 
-fn file_formats(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
-    let enabled = &this.draft.library.enabled_audio_extensions;
-    let chips: Vec<AnyElement> = FILE_FORMATS
-        .iter()
-        .map(|&(extension, label)| {
-            let checked = enabled.iter().any(|value| value == extension);
-            div()
-                .id(extension)
-                .h(px(36.0))
-                .px(px(12.0))
-                .flex()
-                .items_center()
-                .justify_between()
-                .rounded(px(14.0))
-                .border_1()
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .when(checked, |chip| {
-                    chip.border_color(theme::primary_alpha(0.45))
-                        .bg(theme::primary_alpha(0.15))
-                })
-                .when(!checked, |chip| {
-                    chip.border_color(theme::white(0.1))
-                        .bg(theme::white(0.035))
-                        .text_color(theme::text_secondary())
-                        .hover(|s| s.bg(theme::white(0.07)).text_color(theme::foreground()))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.edit(cx, |draft| draft.toggle_extension(extension))
-                }))
-                .child(label)
-                .child(
-                    div()
-                        .size(px(16.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(5.0))
-                        .border_1()
-                        .when(checked, |box_| {
-                            box_.border_color(theme::primary())
-                                .bg(theme::primary())
-                                .child(icon(Icon::Check, 12.0, theme::primary_foreground()))
-                        })
-                        .when(!checked, |box_| box_.border_color(theme::white(0.15))),
-                )
-                .into_any_element()
-        })
-        .collect();
-    let mut grid = div().mt(px(16.0)).flex().flex_col().gap(px(8.0));
-    let mut chips = chips.into_iter();
-    loop {
-        let row: Vec<AnyElement> = chips.by_ref().take(3).collect();
-        if row.is_empty() {
-            break;
-        }
-        grid = grid.child(
-            div()
-                .flex()
-                .gap(px(8.0))
-                .children(row.into_iter().map(|chip| div().flex_1().child(chip))),
-        );
-    }
-    card()
-        .child(title_block(
-            "File formats",
-            "Choose which audio files Playhead scans and shows in folders.",
-        ))
-        .child(grid)
-        .into_any_element()
-}
-
-pub fn pane(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
+pub fn pane_view(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
     let changed = this.draft.library_changed(this.saved(cx));
-    let mut cards = vec![display_mode(this, cx)];
-    if this.draft.library.mode == LibraryMode::Folder {
-        let entity = cx.entity();
-        cards.push(
-            switch_card(
-                "show-subfolders",
-                "Show subfolders",
-                "Show a collapsible subfolder tree under each watched folder.",
-                this.draft.library.show_subfolders,
-                move |checked: &bool, _: &mut Window, cx: &mut App| {
-                    let checked = *checked;
-                    entity.update(cx, |this, cx| {
-                        this.edit(cx, |draft| draft.library.show_subfolders = checked)
-                    });
-                },
-            )
-            .into_any_element(),
-        );
-    }
-    cards.push(watched_folders(this, cx));
-    cards.push(analysis_card(this, cx));
-    let duplicates = this.hooks.find_duplicates.clone();
-    cards.push(
-        action_card(
-            "find-duplicates",
-            None,
-            "Find duplicate tracks",
-            "List tracks that appear more than once with the same artist, title and length.",
-            Box::new(move |_, window, cx| duplicates(window, cx)),
-        )
-        .into_any_element(),
-    );
-    cards.push(file_formats(this, cx));
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h_0()
-        .child(pane_body("library-pane", cards, true))
-        .child(footer(
+    let sections = vec![
+        display(this, cx),
+        files(this, cx),
+        watched_folders(this, cx),
+    ];
+    pane(
+        body("library-pane", sections),
+        footer(
             footer_status("Library", changed),
             changed,
             Box::new(cx.listener(|this, _, _, cx| {
@@ -361,6 +156,6 @@ pub fn pane(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEleme
             Box::new(cx.listener(|this, _, window, cx| {
                 this.save(|draft, settings| draft.apply_library(settings), window, cx)
             })),
-        ))
-        .into_any_element()
+        ),
+    )
 }

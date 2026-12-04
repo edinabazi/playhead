@@ -14,7 +14,7 @@ use playhead_model::sidebar;
 
 use super::group::DraggedGroup;
 use super::groups::{self, GroupContext};
-use super::pill::SelectionPill;
+use crate::widgets::pill::SelectionPill;
 use super::SidebarHeader;
 use crate::features::queue::QueuePanel;
 use crate::stores::LibraryStore;

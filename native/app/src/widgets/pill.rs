@@ -1,6 +1,7 @@
-//! The selected row's wash. The selected `SidebarItem` measures itself while it prepaints; the
-//! sidebar reads that on its next render and draws one pill under the rows, which glides when
-//! the selection moves (`playhead_model::motion::Selection`).
+//! The selected row's wash, for a list with one travelling selection (the sidebar, the Settings
+//! categories). The selected row measures itself while it prepaints; the list reads that on its
+//! next render and draws one pill under the rows, which glides when the selection moves
+//! (`playhead_model::motion::Selection`).
 
 use std::cell::RefCell;
 use std::rc::Rc;

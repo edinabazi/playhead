@@ -13,8 +13,8 @@ pub use app::{
     LibrarySettings, PlaybackSettings, SoundCloudSettings, ToggleSettings, EQ_BAND_COUNT,
 };
 pub use draft::{
-    footer_status, shortcuts, SettingsCategory, SettingsDraft, ShortcutRow, FILE_FORMATS,
-    SEEK_STEPS, TRANSPARENCY_RANGE, VOLUME_STEPS,
+    footer_status, shortcut_sections, shortcuts, SettingsCategory, SettingsDraft, ShortcutRow,
+    FILE_FORMATS, SEEK_STEPS, TRANSPARENCY_RANGE, VOLUME_STEPS,
 };
 pub use look::{Appearance, ThemePreference};
 pub use session::{

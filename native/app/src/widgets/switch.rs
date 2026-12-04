@@ -1,13 +1,21 @@
-//! The on/off switch from `components/ui/switch.tsx`: a 48 × 28 pill, primary when on, with a
-//! white 20 px thumb.
+//! The design system's switch: 32 × 18. Off, a `line_strong` track and a `ground` knob; on, an
+//! `ink` track and an `on_ink` knob. The knob travels on `settle`.
 
 use gpui_kit::{
-    div, prelude::*, px, App, ElementId, IntoElement, ParentElement, RenderOnce, Styled, Window,
+    div, prelude::*, px, App, BoxShadow, ElementId, IntoElement, ParentElement, RenderOnce,
+    SharedString, Styled, Window,
 };
 
+use super::glide::glide;
+use super::motion;
 use crate::theme;
 
 type Handler = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
+
+const WIDTH: f32 = 32.0;
+const HEIGHT: f32 = 18.0;
+const KNOB: f32 = 14.0;
+const INSET: f32 = (HEIGHT - KNOB) / 2.0;
 
 #[derive(IntoElement)]
 pub struct Switch {
@@ -38,32 +46,41 @@ impl Switch {
 }
 
 impl RenderOnce for Switch {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let checked = self.checked;
         let on_change = self.on_change;
+        let knob_id = SharedString::from(format!("{:?}-knob", self.id));
+        let at = glide(
+            knob_id,
+            if checked { 1.0 } else { 0.0 },
+            theme::curves::settle(),
+            window,
+            cx,
+        );
+        let track = motion::mix(theme::line_strong(), theme::ink(), at);
+        let knob = motion::mix(theme::ground(), theme::on_ink(), at);
         div()
             .id(self.id)
             .relative()
             .flex_none()
-            .w(px(48.0))
-            .h(px(28.0))
-            .rounded_full()
-            .border_1()
-            .when(checked, |track| {
-                track.border_color(theme::primary()).bg(theme::primary())
-            })
-            .when(!checked, |track| {
-                track.border_color(theme::white(0.1)).bg(theme::white(0.1))
-            })
+            .w(px(WIDTH))
+            .h(px(HEIGHT))
+            .rounded(px(theme::RADIUS_FULL))
+            .bg(track)
             .child(
                 div()
                     .absolute()
-                    .top(px(3.0))
-                    .left(px(if checked { 22.0 } else { 4.0 }))
-                    .size(px(20.0))
-                    .rounded_full()
-                    .bg(gpui_kit::white())
-                    .shadow_md(),
+                    .top(px(INSET))
+                    .left(px(INSET + (WIDTH - HEIGHT) * at))
+                    .size(px(KNOB))
+                    .rounded(px(theme::RADIUS_FULL))
+                    .bg(knob)
+                    .shadow(vec![BoxShadow::new(
+                        px(0.0),
+                        px(1.0),
+                        theme::shadow_raised(),
+                    )
+                    .blur_radius(px(2.0))]),
             )
             .on_click(move |_, window, cx| {
                 if let Some(handler) = &on_change {

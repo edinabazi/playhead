@@ -27,6 +27,33 @@ impl AdvancedAction {
         Self::ImportLibraryBackup,
     ];
 
+    /// The order the Advanced pane lists them in: the one that removes something last.
+    pub const LISTED: [Self; 6] = [
+        Self::OpenDataFolder,
+        Self::ClearWaveformCache,
+        Self::RebuildLibraryIndex,
+        Self::ExportLibraryBackup,
+        Self::ImportLibraryBackup,
+        Self::ResetAppState,
+    ];
+
+    /// The word on its button.
+    pub fn verb(self) -> &'static str {
+        match self {
+            Self::OpenDataFolder => "Open",
+            Self::ClearWaveformCache => "Clear",
+            Self::RebuildLibraryIndex => "Rebuild",
+            Self::ResetAppState => "Reset",
+            Self::ExportLibraryBackup => "Export",
+            Self::ImportLibraryBackup => "Import",
+        }
+    }
+
+    /// Whether it throws something away, so its button is a danger word.
+    pub fn is_destructive(self) -> bool {
+        self == Self::ResetAppState
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Self::OpenDataFolder => "Open data folder",
@@ -40,16 +67,12 @@ impl AdvancedAction {
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::OpenDataFolder => "Open Playhead's app data folder.",
-            Self::ClearWaveformCache => "Remove generated waveform files so they can be rebuilt.",
-            Self::RebuildLibraryIndex => {
-                "Rescan every folder and remove tracks that no longer exist."
-            }
-            Self::ResetAppState => {
-                "Clear saved playback/session state without removing your library."
-            }
-            Self::ExportLibraryBackup => "Save a JSON backup of your library and settings.",
-            Self::ImportLibraryBackup => "Restore a previously exported Playhead backup.",
+            Self::OpenDataFolder => "Playhead's app data on this computer.",
+            Self::ClearWaveformCache => "Remove generated waveforms so they can be rebuilt.",
+            Self::RebuildLibraryIndex => "Rescan every folder and drop tracks that are gone.",
+            Self::ResetAppState => "Clear saved playback and session state. Your library stays.",
+            Self::ExportLibraryBackup => "Save your library and settings as JSON.",
+            Self::ImportLibraryBackup => "Restore an exported Playhead backup.",
         }
     }
 

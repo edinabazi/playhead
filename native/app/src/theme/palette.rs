@@ -35,7 +35,13 @@ pub struct Palette {
     /// is translucent): ink at a low alpha, which tints what is behind instead of covering it.
     pub wash_tint: Hsla,
     pub hover_tint: Hsla,
-    /// The floating player and menus over content, with a blur behind.
+    /// A segmented control's track and the pill on its chosen option (`frame` and `wash` in
+    /// dark; `wash` and `ground` in light, where the pill also casts `shadow_raised`).
+    pub segment_track: Hsla,
+    pub segment_thumb: Hsla,
+    /// `shadow-raised`: a knob or a chosen segment lifted off light surfaces. Clear in dark.
+    pub shadow_raised: Hsla,
+    /// Menus over content.
     pub glass: Hsla,
     /// Behind a dialog.
     pub scrim: Hsla,
@@ -71,6 +77,9 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
     hover: hex(0x262626),
     wash_tint: hexa(0xffff_ff17),
     hover_tint: hexa(0xffff_ff0d),
+    segment_track: hex(0x131313),
+    segment_thumb: hex(0x2d2d2d),
+    shadow_raised: hexa(0x0000_0000),
     glass: hexa(0x1c1c_1cb8),
     scrim: hexa(0x0000_0080),
     danger: hex(0xff6467),
@@ -97,6 +106,9 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     hover: hex(0xf6f6f6),
     wash_tint: hexa(0x0000_0012),
     hover_tint: hexa(0x0000_000a),
+    segment_track: hex(0xefefef),
+    segment_thumb: hex(0xffffff),
+    shadow_raised: hexa(0x0000_001f),
     glass: hexa(0xffff_ffb8),
     scrim: hexa(0x0000_0033),
     danger: hex(0xc62828),
@@ -168,6 +180,18 @@ pub fn wash_tint() -> Hsla {
 }
 pub fn hover_tint() -> Hsla {
     palette().hover_tint
+}
+pub fn segment_track() -> Hsla {
+    palette().segment_track
+}
+pub fn segment_thumb() -> Hsla {
+    palette().segment_thumb
+}
+pub fn shadow_overlay() -> Hsla {
+    palette().shadow_overlay
+}
+pub fn shadow_raised() -> Hsla {
+    palette().shadow_raised
 }
 pub fn glass() -> Hsla {
     palette().glass

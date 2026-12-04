@@ -16,6 +16,19 @@ pub enum ThemePreference {
     Dark,
 }
 
+impl ThemePreference {
+    /// In the order Settings offers them.
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Light, Self::Dark];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+}
+
 /// The theme the app draws in once a preference meets the system's appearance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Appearance {

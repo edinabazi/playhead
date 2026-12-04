@@ -25,7 +25,8 @@ pub use metrics::*;
 #[allow(unused_imports)]
 pub use palette::{
     alpha, appearance, danger, faint, frame, glass, ground, hairline, hover, hover_tint, ink,
-    line_strong, marker_color, muted, on_ink, scrim, set_appearance, wash, wash_tint,
+    line_strong, marker_color, muted, on_ink, scrim, segment_thumb, segment_track, set_appearance,
+    shadow_overlay, shadow_raised, wash, wash_tint,
 };
 #[allow(unused_imports)]
 pub use typography::{TextStyle, TypeStyled};

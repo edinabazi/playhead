@@ -402,6 +402,16 @@ and a commit.
   backdrop); without the blur it was not worth a second layout. The Layout setting went with it;
   a settings file that names one keeps it as an unknown key.
 - **DS5. Settings.** Every pane as headed sections of floating rows; one filled Save.
+  An 880 × 680 dialog: a `frame` nav with a travelling pill, a Title header, and panes that
+  rise in 12 px late as they swap. Rows are a body title over a footnote description (360 px
+  at most) with the control on the right, 56 px at least. New shared widgets: `Segmented`
+  (a thumb that glides between equal segments), `Chip` and `keycap`, `glide` (one keyed
+  `Animated` per value), the pill moved to `widgets/`, and a 32 × 18 `Switch` whose knob
+  glides on `settle`. `Button` took the design system's look everywhere: fully round, ink
+  Primary, hairline Secondary, muted Ghost, Danger as a red word. Appearance gained a Theme
+  control (Auto, Light, Dark); dragging Transparency hides all but the slider. Shortcuts
+  come from the model in Playing, Tracks and Waveform, with "or" between alternatives.
+  Panes that save at once (Shortcuts, Integrations) have no footer.
 - **DS6. Menus, tooltips and toasts.** Glass, radii and the travelling menu highlight.
 - **DS7. Dialogs and panels.** Search, metadata, smart playlists, queue, lyrics, Sound and EQ,
   duplicates, the library browser.

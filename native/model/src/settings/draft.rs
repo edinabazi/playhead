@@ -37,11 +37,11 @@ impl SettingsCategory {
     pub fn description(self) -> &'static str {
         match self {
             Self::Library => "Folder scanning and file visibility.",
-            Self::Playback => "Keyboard playback behavior.",
-            Self::Appearance => "Window transparency and motion.",
-            Self::Shortcuts => "Current keyboard controls.",
+            Self::Playback => "How the keyboard moves through a track.",
+            Self::Appearance => "Theme, transparency, motion and the player's tools.",
+            Self::Shortcuts => "The keyboard controls you have now.",
             Self::Integrations => "Connected music services.",
-            Self::Advanced => "Maintenance, backup, and diagnostics.",
+            Self::Advanced => "Maintenance, backups and diagnostics.",
         }
     }
 }
@@ -197,6 +197,7 @@ pub fn footer_status(pane: &str, changed: bool) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShortcutRow {
     pub action: &'static str,
+    /// Alternatives, each a combo of keys separated by spaces ("⌘ K", "Shift Drag").
     pub keys: Vec<String>,
     pub detail: Option<String>,
 }
@@ -265,7 +266,7 @@ pub fn shortcuts(playback: &PlaybackSettings, modifier: &str) -> Vec<ShortcutRow
         ),
         row(
             "Loop a section",
-            &["Shift", "Drag"],
+            &["Shift Drag"],
             Some("Drag across the waveform while holding Shift.".into()),
         ),
         ShortcutRow {
@@ -281,9 +282,66 @@ pub fn shortcuts(playback: &PlaybackSettings, modifier: &str) -> Vec<ShortcutRow
     ]
 }
 
+/// The Shortcuts pane's sections: `shortcuts` grouped under Playing, Tracks and Waveform.
+pub fn shortcut_sections(
+    playback: &PlaybackSettings,
+    modifier: &str,
+) -> Vec<(&'static str, Vec<ShortcutRow>)> {
+    const SECTIONS: [(&str, &[&str]); 3] = [
+        (
+            "Playing",
+            &[
+                "Play or pause",
+                "Seek backward",
+                "Seek forward",
+                "Volume up",
+                "Volume down",
+            ],
+        ),
+        (
+            "Tracks",
+            &[
+                "Search tracks",
+                "Jump to currently playing song",
+                "Select previous track",
+                "Select next track",
+                "Play selected track",
+                "Love selected track",
+            ],
+        ),
+        (
+            "Waveform",
+            &["Add marker", "Loop a section", "Open settings"],
+        ),
+    ];
+    let rows = shortcuts(playback, modifier);
+    SECTIONS
+        .iter()
+        .map(|(title, actions)| {
+            let picked = actions
+                .iter()
+                .filter_map(|action| rows.iter().find(|row| row.action == *action).cloned())
+                .collect();
+            (*title, picked)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_shortcut_lands_in_one_section() {
+        let playback = PlaybackSettings::default();
+        let all = shortcuts(&playback, "⌘");
+        let sections = shortcut_sections(&playback, "⌘");
+        let placed: Vec<_> = sections.iter().flat_map(|(_, rows)| rows).collect();
+        assert_eq!(placed.len(), all.len());
+        for row in &all {
+            assert_eq!(placed.iter().filter(|placed| ***placed == *row).count(), 1);
+        }
+    }
 
     #[test]
     fn a_fresh_draft_has_no_changes() {

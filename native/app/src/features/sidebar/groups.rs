@@ -11,7 +11,7 @@ use super::folders::folder_items;
 use super::group::{GroupAction, SidebarGroup};
 use super::item::{sidebar_empty, DropHandler, SidebarItem};
 use super::menus;
-use super::pill::PillProbe;
+use crate::widgets::pill::PillProbe;
 use super::view::{Sidebar, SidebarEvent};
 use crate::stores::LibraryStore;
 use crate::widgets::disclosure::Disclosure;
