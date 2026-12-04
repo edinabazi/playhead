@@ -65,7 +65,10 @@ mod tests {
     fn data_paths_match_electron_file_names() {
         let paths = DataPaths::new(PathBuf::from("/data"));
         assert_eq!(paths.library_db(), PathBuf::from("/data/library.sqlite"));
-        assert_eq!(paths.window_state(), PathBuf::from("/data/window-state.json"));
+        assert_eq!(
+            paths.window_state(),
+            PathBuf::from("/data/window-state.json")
+        );
         assert_eq!(paths.waveforms(), PathBuf::from("/data/waveforms"));
     }
 }

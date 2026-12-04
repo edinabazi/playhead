@@ -1,0 +1,316 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use playhead_core::scan::{FolderWalker, FoundFile, WalkError};
+use playhead_core::tags::{read_track_tags, TagReadError, TrackTags};
+use thiserror::Error;
+
+use super::METADATA_VERSION;
+use crate::ids::{artwork_src, clean_title, make_id};
+use crate::records::{LibraryArtwork, LibraryFolder, LibraryTrack};
+
+const WALK_BATCH: usize = 2_000;
+const READ_BATCH: usize = 128;
+/// Unreadable files of these types still got a format from the old scanner.
+const FORMAT_KEPT_ON_FAILURE: [&str; 5] = ["aac", "mp3", "ogg", "opus", "wav"];
+
+#[derive(Debug, Error)]
+pub enum ScanError {
+    #[error("Selected path is not a folder.")]
+    NotAFolder,
+    #[error("{0}")]
+    Walk(String),
+    #[error("The scan was cancelled.")]
+    Cancelled,
+    #[error("{message}")]
+    Read { code: String, message: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScanPhase {
+    Discovering,
+    Reading,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScanProgress {
+    pub phase: ScanPhase,
+    pub discovered: usize,
+    pub processed: usize,
+    pub directories: u64,
+}
+
+pub struct ScannedFolder {
+    pub folder: LibraryFolder,
+    pub tracks: Vec<LibraryTrack>,
+}
+
+fn is_unchanged(existing: &LibraryTrack, file: &FoundFile) -> bool {
+    existing.path == file.path
+        && existing.metadata_version == Some(METADATA_VERSION)
+        && existing.file_size == Some(file.size as f64)
+        && existing.file_modified_at.unwrap_or(0.0).trunc() == file.modified_ms.trunc()
+}
+
+fn extension(path: &str) -> String {
+    Path::new(path)
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn file_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn track_from_tags(
+    file: &FoundFile,
+    tags: Result<(TrackTags, Option<String>), TagReadError>,
+    folder_id: &str,
+    stored_artwork: Option<LibraryArtwork>,
+    existing: Option<&LibraryTrack>,
+) -> Result<LibraryTrack, ScanError> {
+    let mut track = LibraryTrack {
+        id: make_id(&file.path),
+        path: file.path.clone(),
+        file_name: file_name(&file.path),
+        file_size: Some(file.size as f64),
+        file_modified_at: Some(file.modified_ms),
+        metadata_version: Some(METADATA_VERSION),
+        folder_id: folder_id.to_string(),
+        ..Default::default()
+    };
+    let ext = extension(&file.path);
+    let (tags, cover) = match tags {
+        Ok(found) => found,
+        Err(error) => {
+            if let Some(existing) = existing {
+                return Ok(LibraryTrack {
+                    folder_id: folder_id.to_string(),
+                    ..existing.clone()
+                });
+            }
+            if let TagReadError::Io { code, message } = error {
+                return Err(ScanError::Read { code, message });
+            }
+            track.title = clean_title(&file.path);
+            track.artist = "Unknown Artist".into();
+            if FORMAT_KEPT_ON_FAILURE.contains(&ext.to_lowercase().as_str()) {
+                track.audio_format = Some(ext.to_uppercase());
+            }
+            return Ok(track);
+        }
+    };
+    let non_empty = |value: Option<String>| value.filter(|v| !v.is_empty());
+    track.title = non_empty(tags.title).unwrap_or_else(|| clean_title(&file.path));
+    track.artist = non_empty(tags.artist).unwrap_or_else(|| "Unknown Artist".into());
+    track.album = tags.album;
+    track.album_artist = tags.album_artist;
+    track.genre = tags.genre;
+    track.composer = tags.composer;
+    track.disc = tags.disc;
+    track.track_number = tags.track_number.filter(|n| *n > 0).map(f64::from);
+    track.disk_number = tags.disk_number.filter(|n| *n > 0).map(f64::from);
+    track.year = tags.year.map(|y| y as f64);
+    track.artwork = stored_artwork.or_else(|| {
+        cover.map(|path| LibraryArtwork {
+            mime_type: "image/png".into(),
+            src: Some(artwork_src(&path)),
+            ..Default::default()
+        })
+    });
+    track.duration = if tags.duration.is_finite() {
+        tags.duration
+    } else {
+        0.0
+    };
+    track.audio_format = Some(tags.container.unwrap_or_else(|| ext.to_uppercase()));
+    track.sample_rate = tags.sample_rate.map(f64::from);
+    track.bit_rate = tags.bit_rate;
+    track.bpm = tags.bpm.filter(|b| *b != 0.0);
+    track.bpm_source = track.bpm.map(|_| "metadata".into());
+    track.replay_gain_db = tags.replay_gain_track_db.filter(|db| db.is_finite());
+    Ok(track)
+}
+
+/// Existing artwork whose file is still on disk.
+fn available_artwork(existing: Option<&LibraryTrack>) -> Option<LibraryArtwork> {
+    let existing = existing?;
+    let file = existing.artwork_file()?;
+    Path::new(&file)
+        .exists()
+        .then(|| existing.artwork.clone())
+        .flatten()
+}
+
+fn read_batch(
+    files: &[&FoundFile],
+    include_picture: &[bool],
+    artwork_dir: &Path,
+) -> Vec<Result<(TrackTags, Option<String>), TagReadError>> {
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(2, 8);
+    let chunk = files.len().div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = files
+            .chunks(chunk)
+            .zip(include_picture.chunks(chunk))
+            .map(|(files, pictures)| {
+                scope.spawn(move || {
+                    files
+                        .iter()
+                        .zip(pictures)
+                        .map(|(file, picture)| {
+                            read_track_tags(Path::new(&file.path), *picture).map(|mut tags| {
+                                let cover = tags
+                                    .picture
+                                    .take()
+                                    .and_then(|bytes| {
+                                        playhead_core::artwork::store_cover(artwork_dir, &bytes)
+                                            .ok()
+                                    })
+                                    .map(|path| path.to_string_lossy().into_owned());
+                                (tags, cover)
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|_| vec![Err(TagReadError::Format("reader stopped".into()))])
+            })
+            .collect()
+    })
+}
+
+/// Walks `folder_path` and reads every changed audio file's tags. Unchanged tracks are reused.
+pub fn scan_folder(
+    folder_path: &str,
+    extensions: &[String],
+    existing: &HashMap<String, LibraryTrack>,
+    artwork_dir: &Path,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(ScanProgress),
+) -> Result<ScannedFolder, ScanError> {
+    if !Path::new(folder_path).is_dir() {
+        return Err(ScanError::NotAFolder);
+    }
+    let folder_id = make_id(folder_path);
+    let mut progress = ScanProgress {
+        phase: ScanPhase::Discovering,
+        discovered: 0,
+        processed: 0,
+        directories: 0,
+    };
+    on_progress(progress);
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(8);
+    let mut walker = FolderWalker::start(
+        Path::new(folder_path),
+        extensions.iter().map(|e| e.to_lowercase()),
+        threads,
+    );
+    let mut files: Vec<FoundFile> = Vec::new();
+    let mut last_report = Instant::now();
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            walker.stop();
+            return Err(ScanError::Cancelled);
+        }
+        let step = walker
+            .next(WALK_BATCH, Duration::from_millis(100))
+            .map_err(|error| match error {
+                WalkError::Cancelled => ScanError::Cancelled,
+                other => ScanError::Walk(other.to_string()),
+            })?;
+        files.extend(step.files);
+        progress.discovered = files.len();
+        progress.directories = step.directories;
+        if last_report.elapsed() > Duration::from_millis(200) {
+            last_report = Instant::now();
+            on_progress(progress);
+        }
+        if step.done {
+            break;
+        }
+    }
+    walker.stop();
+    files.sort_by(|a, b| {
+        a.path
+            .to_lowercase()
+            .cmp(&b.path.to_lowercase())
+            .then(a.path.cmp(&b.path))
+    });
+    progress.phase = ScanPhase::Reading;
+    on_progress(progress);
+
+    let mut tracks: Vec<Option<LibraryTrack>> = vec![None; files.len()];
+    let mut to_read = Vec::new();
+    for (index, file) in files.iter().enumerate() {
+        match existing.get(&make_id(&file.path)) {
+            Some(track) if is_unchanged(track, file) => {
+                tracks[index] = Some(LibraryTrack {
+                    folder_id: folder_id.clone(),
+                    ..track.clone()
+                });
+                progress.processed += 1;
+            }
+            _ => to_read.push(index),
+        }
+    }
+    on_progress(progress);
+    for batch in to_read.chunks(READ_BATCH) {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ScanError::Cancelled);
+        }
+        let batch_files: Vec<&FoundFile> = batch.iter().map(|&i| &files[i]).collect();
+        let stored: Vec<Option<LibraryArtwork>> = batch_files
+            .iter()
+            .map(|file| available_artwork(existing.get(&make_id(&file.path))))
+            .collect();
+        let pictures: Vec<bool> = stored.iter().map(Option::is_none).collect();
+        let results = read_batch(&batch_files, &pictures, artwork_dir);
+        for ((&index, result), stored) in batch.iter().zip(results).zip(stored) {
+            let file = &files[index];
+            tracks[index] = Some(track_from_tags(
+                file,
+                result,
+                &folder_id,
+                stored,
+                existing.get(&make_id(&file.path)),
+            )?);
+        }
+        progress.processed += batch.len();
+        on_progress(progress);
+    }
+    let tracks: Vec<LibraryTrack> = tracks.into_iter().flatten().collect();
+    let name = Path::new(folder_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(ScannedFolder {
+        folder: LibraryFolder {
+            id: folder_id,
+            name,
+            path: folder_path.to_string(),
+            track_ids: tracks.iter().map(|track| track.id.clone()).collect(),
+            metadata_version: Some(METADATA_VERSION),
+            extra: Default::default(),
+        },
+        tracks,
+    })
+}

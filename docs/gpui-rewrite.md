@@ -204,6 +204,14 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   tokens from `index.css`; system UI font on macOS, Inter and Geist Mono bundled (converted from
   the `@fontsource` WOFF files already in `node_modules`, OFL licences alongside); Lucide icons
   bundled under `native/app/assets/icons` with the stroke thinned to 1.7 to match the renderer.
+- **M1 done (4 Dec 2026).** `playhead-model` holds typed records and settings that keep unknown
+  keys and write numbers like `JSON.stringify`; the scratch library (268 tracks, every state key)
+  round-trips byte-for-byte in value. Ported: queue and smart shuffle, previous/next/on-end rules,
+  remembered positions, playlist/tag/favourite/marker/smart-playlist actions with Electron's toast
+  wording, equalizer presets, volume boost and loudness gain, folder scan and merge (fresh scans
+  of the scratch folders match the Electron-stored tracks), analysis results, and a `Player` over
+  the core engine. Set `PLAYHEAD_TEST_DATA_DIR` to a data-folder copy to run the real-data tests.
+  Watching folders and the analysis queue are wired in the app (M2/M3), since they need threads.
 
 ## Parity list
 
@@ -215,5 +223,9 @@ screen and what differs.
 - Window: panels use a fixed 16 px radius instead of following the custom window radius.
 - Window: the shell is the flat tint Electron uses in native-backdrop mode; the sheen, grain and
   noise layers of the non-native mode are not drawn.
+- Scan: files are ordered by lower-cased path, not `Intl.Collator`; accented names may sort
+  slightly differently inside a folder.
+- Volume: Electron keeps the volume in renderer storage; the GPUI app keeps its own in
+  `native-runtime.json`, so the two apps do not share the last volume.
 - Icons: GPUI tints SVGs as a mask, so stroke width is fixed per file (1.7) instead of the
   per-use 1.6 to 1.9 the renderer passes.

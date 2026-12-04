@@ -3,5 +3,24 @@
 //! Records here serialise to exactly the JSON the Electron app stores in `library.sqlite`, so both
 //! apps can open the same data folder.
 
+pub mod actions;
+pub mod analysis;
+pub mod audio;
+pub mod error;
+pub mod format;
+pub mod ids;
+pub mod list;
+pub mod navigation;
 pub mod paths;
+pub mod player;
+pub mod positions;
+pub mod queue;
+pub mod records;
+pub mod scan;
+pub mod settings;
+pub mod shell;
+pub mod store;
 pub mod window_state;
+
+pub use error::{ModelError, Result};
+pub use playhead_core::library::TrackQuery;

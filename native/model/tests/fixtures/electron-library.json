@@ -1,0 +1,230 @@
+{
+ "state": {
+  "settings": {
+   "library": {
+    "mode": "folder",
+    "enabledAudioExtensions": [
+     ".aac",
+     ".aif",
+     ".aiff",
+     ".flac",
+     ".m4a",
+     ".mp3",
+     ".ogg",
+     ".opus",
+     ".wav"
+    ],
+    "watchFolders": true,
+    "rescanOnLaunch": false,
+    "showSubfolders": false
+   },
+   "playback": {
+    "seekStepSeconds": 5,
+    "volumeStepPercent": 5,
+    "normalizeVolume": false,
+    "rememberTrackPositions": true,
+    "restoreLastSession": true,
+    "skipUnavailableTracks": true,
+    "volumeBoostEnabled": false,
+    "equalizer": {
+     "enabled": false,
+     "preset": "flat",
+     "strength": "medium",
+     "preampDb": 0,
+     "gainsDb": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "customGainsDb": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "customPreampDb": 0
+    },
+    "playbackRate": 1,
+    "preservePitch": true
+   },
+   "appearance": {
+    "appTransparency": 80,
+    "reduceMotion": false,
+    "windowCornerRadius": 49
+   },
+   "telemetry": {
+    "enabled": true
+   },
+   "lastfm": {
+    "scrobblingEnabled": true,
+    "loveSyncEnabled": false
+   },
+   "soundcloud": {
+    "enabled": true,
+    "visibleCollections": [
+     "playlists",
+     "liked-tracks",
+     "uploads",
+     "reposted-tracks"
+    ],
+    "likeSyncEnabled": false,
+    "stationEnabled": false,
+    "commentsEnabled": true,
+    "commentPopupsEnabled": true
+   },
+   "discord": {
+    "enabled": false
+   },
+   "session": {
+    "activeTrackId": "track-a",
+    "selectedTrackIds": [
+     "track-b"
+    ],
+    "trackPositions": {
+     "track-a": 47.51830326809154,
+     "track-b": 24
+    },
+    "shuffleEnabled": false,
+    "repeatMode": "off",
+    "sidebarGroupOrder": [
+     "library",
+     "playlists",
+     "tags",
+     "soundcloud"
+    ],
+    "expandedFolderPaths": [
+     "/Music/house"
+    ],
+    "levelMeters": {
+     "open": false
+    },
+    "trackList": {
+     "columns": [
+      "title",
+      "duration"
+     ],
+     "sort": null
+    },
+    "queue": {
+     "items": [
+      {
+       "id": "queue-0",
+       "trackId": "track-a"
+      },
+      {
+       "id": "queue-1",
+       "trackId": "track-b"
+      }
+     ],
+     "shuffledItems": [],
+     "activeItemId": "queue-0",
+     "source": {
+      "type": "playlist",
+      "id": "playlist-1",
+      "title": "Warmup"
+     },
+     "panelOpen": false
+    }
+   }
+  },
+  "folders": [
+   {
+    "id": "folder-1",
+    "name": "house",
+    "path": "/Music/house",
+    "trackIds": [
+     "track-a",
+     "track-b"
+    ],
+    "metadataVersion": 2
+   }
+  ],
+  "playlists": [
+   {
+    "id": "playlist-1",
+    "name": "Warmup",
+    "trackIds": [
+     "track-b",
+     "track-a"
+    ],
+    "createdAt": "2026-05-01T10:00:00.000Z",
+    "updatedAt": "2026-05-02T10:00:00.000Z"
+   }
+  ],
+  "tags": [],
+  "favoriteTrackIds": [
+   "track-a"
+  ],
+  "trackMarkers": {
+   "track-a": [
+    {
+     "id": "m1",
+     "time": 12,
+     "label": "Drop",
+     "color": "cyan"
+    }
+   ]
+  },
+  "smartPlaylists": null,
+  "trackKeys": null,
+  "selectedSource": {
+   "type": "folder",
+   "id": "folder-1"
+  }
+ },
+ "tracks": [
+  {
+   "id": "track-a",
+   "path": "/Music/house/a.wav",
+   "fileName": "a.wav",
+   "fileSize": 47665704,
+   "fileModifiedAt": 1780394607907.2358,
+   "title": "Track A",
+   "artist": "Unknown Artist",
+   "metadataVersion": 2,
+   "duration": 270.182,
+   "audioFormat": "WAVE",
+   "sampleRate": 44100,
+   "bitRate": 1411000,
+   "bpm": 83,
+   "bpmSource": "metadata",
+   "folderId": "folder-1"
+  },
+  {
+   "id": "track-b",
+   "path": "/Music/house/b.flac",
+   "fileName": "b.flac",
+   "fileSize": 1234,
+   "fileModifiedAt": 1780394607907.2358,
+   "title": "Track B",
+   "artist": "Artist B",
+   "album": "Album",
+   "albumArtist": "Various",
+   "year": 1999,
+   "trackNumber": 3,
+   "metadataVersion": 2,
+   "duration": 201.5,
+   "audioFormat": "FLAC",
+   "sampleRate": 44100,
+   "bitRate": 900000,
+   "artwork": {
+    "mimeType": "image/jpeg",
+    "src": "/art/abc.jpg"
+   },
+   "folderId": "folder-1"
+  }
+ ]
+}

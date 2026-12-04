@@ -1,0 +1,143 @@
+//! Typed access to `library.sqlite` through the core database.
+
+use std::path::Path;
+
+use playhead_core::library::{
+    AlbumPage, ArtistPage, LibraryDb, LibraryPatch, LibrarySummary, TrackQuery,
+};
+use serde::Deserialize;
+
+use crate::error::Result;
+use crate::records::LibraryTrack;
+use crate::shell::{LibraryShell, ShellKey};
+
+/// One page of tracks from a query.
+#[derive(Clone, Debug, Default)]
+pub struct TrackPage {
+    pub total: u64,
+    pub total_duration: f64,
+    pub tracks: Vec<LibraryTrack>,
+}
+
+/// A folder and its subfolders with track counts, for the sidebar tree.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderTreeNode {
+    pub path: String,
+    pub name: String,
+    #[serde(alias = "track_count")]
+    pub track_count: u64,
+    #[serde(default, alias = "direct_track_count")]
+    pub direct_track_count: u64,
+    #[serde(default)]
+    pub children: Vec<FolderTreeNode>,
+}
+
+pub struct Store {
+    db: LibraryDb,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        Ok(Self {
+            db: LibraryDb::open(path)?,
+        })
+    }
+
+    pub fn load_shell(&self) -> Result<LibraryShell> {
+        Ok(LibraryShell::parse(&self.db.load_shell_json()?)?)
+    }
+
+    /// Writes the given keys of `shell` in one transaction.
+    pub fn save(&mut self, shell: &LibraryShell, keys: &[ShellKey]) -> Result<()> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let mut state = Vec::with_capacity(keys.len());
+        for key in keys {
+            state.push((key.as_str().to_string(), shell.key_json(*key)?));
+        }
+        self.db.apply(&LibraryPatch {
+            state,
+            ..Default::default()
+        })?;
+        Ok(())
+    }
+
+    /// Writes changed tracks (analysis results, tag edits) and removes deleted ones.
+    pub fn save_tracks(&mut self, upserts: &[LibraryTrack], deletes: &[String]) -> Result<()> {
+        let mut rows = Vec::with_capacity(upserts.len());
+        for track in upserts {
+            rows.push((track.id.clone(), serde_json::to_string(track)?));
+        }
+        self.db.apply(&LibraryPatch {
+            upserts: rows,
+            deletes: deletes.to_vec(),
+            ..Default::default()
+        })?;
+        Ok(())
+    }
+
+    pub fn query_tracks(&self, query: &TrackQuery) -> Result<TrackPage> {
+        let page = self.db.query_tracks(query)?;
+        Ok(TrackPage {
+            total: page.total,
+            total_duration: page.total_duration,
+            tracks: parse_tracks(&page.tracks)?,
+        })
+    }
+
+    pub fn query_track_ids(&self, query: &TrackQuery) -> Result<Vec<String>> {
+        Ok(self.db.query_track_ids(query)?)
+    }
+
+    pub fn track_index(&self, query: &TrackQuery, track_id: &str) -> Result<Option<u64>> {
+        Ok(self.db.query_track_index(query, track_id)?)
+    }
+
+    pub fn tracks_by_ids(&self, ids: &[String]) -> Result<Vec<LibraryTrack>> {
+        parse_tracks(&self.db.get_tracks_by_ids(ids)?)
+    }
+
+    pub fn track(&self, id: &str) -> Result<Option<LibraryTrack>> {
+        Ok(self.tracks_by_ids(&[id.to_string()])?.into_iter().next())
+    }
+
+    pub fn artists(&self, search: Option<&str>, offset: u64, limit: u64) -> Result<ArtistPage> {
+        Ok(self.db.list_artists(search, offset, limit)?)
+    }
+
+    pub fn albums(&self, search: Option<&str>, offset: u64, limit: u64) -> Result<AlbumPage> {
+        Ok(self.db.list_albums(search, offset, limit)?)
+    }
+
+    pub fn summary(&self) -> Result<LibrarySummary> {
+        Ok(self.db.library_summary()?)
+    }
+
+    pub fn folder_trees(&self) -> Result<Vec<FolderTreeNode>> {
+        Ok(serde_json::from_str(&self.db.get_folder_trees_json()?)?)
+    }
+
+    pub fn count_smart_draft(&self, match_mode: &str, rules_json: &str) -> Result<u64> {
+        Ok(self
+            .db
+            .count_smart_playlist_draft(match_mode, rules_json, None)?)
+    }
+
+    pub fn duplicate_groups(&self) -> Result<Vec<Vec<LibraryTrack>>> {
+        self.db
+            .find_duplicate_groups()?
+            .iter()
+            .map(|group| parse_tracks(group))
+            .collect()
+    }
+}
+
+fn parse_tracks(rows: &[String]) -> Result<Vec<LibraryTrack>> {
+    let mut tracks = Vec::with_capacity(rows.len());
+    for row in rows {
+        tracks.push(serde_json::from_str(row)?);
+    }
+    Ok(tracks)
+}

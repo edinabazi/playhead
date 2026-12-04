@@ -69,7 +69,11 @@ impl WindowState {
         let width = self.width.round().min(area.width).max(MIN_WIDTH);
         let height = self.height.round().min(area.height).max(MIN_HEIGHT);
         let x = self.x.round().min(area.x + area.width - width).max(area.x);
-        let y = self.y.round().min(area.y + area.height - height).max(area.y);
+        let y = self
+            .y
+            .round()
+            .min(area.y + area.height - height)
+            .max(area.y);
         Self {
             x,
             y,
