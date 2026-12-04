@@ -93,6 +93,14 @@ impl TrackListStore {
         cx.notify();
     }
 
+    /// Up to `count` tracks from the top of the list, as far as they are loaded.
+    pub fn first_tracks(&self, count: usize) -> &[LibraryTrack] {
+        self.pages
+            .get(&0)
+            .map(|page| &page[..page.len().min(count)])
+            .unwrap_or(&[])
+    }
+
     pub fn len(&self) -> usize {
         self.total
     }

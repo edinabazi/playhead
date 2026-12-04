@@ -1,11 +1,11 @@
 //! What is playing: the engine, the queue it plays from, the waveform and errors. Mirrors the
 //! playback half of `App.tsx` (`selectTrack`, previous/next, on-end) on top of `playhead-model`.
 
-use std::sync::atomic::AtomicBool;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{Context, Entity, EventEmitter, Task};
+use gpui_kit::{Context, Entity, EventEmitter, Subscription, Task};
 use playhead_model::navigation::{self, NextTrack};
 use playhead_model::playback_loop::PlaybackLoop;
 use playhead_model::player::{Player, PlayerStatus};
@@ -14,11 +14,12 @@ use playhead_model::runtime::RuntimeState;
 use playhead_model::settings::QueueSource;
 use playhead_model::shell::LibraryShell;
 use playhead_model::sleep::SleepTimer;
-use playhead_model::waveform::{self, Waveform};
+use playhead_model::waveform::Waveform;
 use playhead_model::{positions, queue, source};
 
 use super::library::LibraryStore;
 
+mod analysis;
 mod controls;
 mod events;
 mod queue_edits;
@@ -51,6 +52,12 @@ pub struct PlaybackStore {
     section: Option<PlaybackLoop>,
     last_position_save: Instant,
     _waveform_task: Option<Task<()>>,
+    /// Measured loudness per track this session, for volume normalisation.
+    loudness: HashMap<String, f64>,
+    /// Normalize volume and volume boost as last applied; a change re-applies the gain.
+    normalization_settings: (bool, bool),
+    _loudness_task: Option<Task<()>>,
+    _settings: Subscription,
     _poll: Task<()>,
 }
 
@@ -70,6 +77,7 @@ impl PlaybackStore {
                 break;
             }
         });
+        let settings_observer = cx.observe(&library, |this, _, cx| this.normalization_changed(cx));
         let mut this = Self {
             library,
             player,
@@ -82,6 +90,10 @@ impl PlaybackStore {
             section: None,
             last_position_save: Instant::now(),
             _waveform_task: None,
+            loudness: HashMap::new(),
+            normalization_settings: (settings.normalize_volume, settings.volume_boost_enabled),
+            _loudness_task: None,
+            _settings: settings_observer,
             _poll: poll,
         };
         this.restore_session(cx);
@@ -226,29 +238,6 @@ impl PlaybackStore {
         self.track = Some(track);
         cx.emit(PlaybackEvent::TrackChanged(id));
         cx.notify();
-    }
-
-    fn load_waveform(&mut self, track: &LibraryTrack, cx: &mut Context<Self>) {
-        self.waveform = None;
-        if track.is_soundcloud() {
-            return;
-        }
-        let directory = self.library.read(cx).paths().waveforms();
-        let track = track.clone();
-        let id = track.id.clone();
-        let task = cx.background_executor().spawn(async move {
-            waveform::cached(&directory, &track)
-                .or_else(|| waveform::analyze(&directory, &track, &AtomicBool::new(false)))
-        });
-        self._waveform_task = Some(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.track.as_ref().is_some_and(|track| track.id == id) {
-                    this.waveform = result.map(Arc::new);
-                    cx.notify();
-                }
-            });
-        }));
     }
 
     /// ↑/↓ in a list: plays the neighbour of the playing (or selected) track from the start,

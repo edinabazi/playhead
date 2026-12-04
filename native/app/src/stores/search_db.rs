@@ -1,6 +1,6 @@
-//! A second connection to the library database, used only by search, so a search over a large
-//! library runs on a background thread and typing never waits on SQLite. Electron gets the same
-//! from running its queries in the main process, away from the renderer.
+//! A second connection to the library database for work off the UI thread: search, so typing
+//! never waits on SQLite over a large library, and the analysis batch's candidate scan. Electron
+//! gets the same from running its queries in the main process, away from the renderer.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -25,16 +25,22 @@ impl SearchDb {
 
     /// Runs a search, blocking: call it on a background thread.
     pub fn search(&self, request: &SearchRequest) -> playhead_model::Result<Vec<SearchResult>> {
+        self.read(|store| search::execute(store, request))
+    }
+
+    /// Runs `read` on this connection, opening it first if needed. Blocking.
+    pub fn read<T>(
+        &self,
+        read: impl FnOnce(&Store) -> playhead_model::Result<T>,
+    ) -> playhead_model::Result<T> {
         let mut slot = self
             .store
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if slot.is_none() {
-            *slot = Some(Store::open(&self.path)?);
-        }
-        match slot.as_ref() {
-            Some(store) => search::execute(store, request),
-            None => Ok(Vec::new()),
-        }
+        let store = match slot.take() {
+            Some(store) => slot.insert(store),
+            None => slot.insert(Store::open(&self.path)?),
+        };
+        read(store)
     }
 }

@@ -27,7 +27,8 @@ use crate::features::tracks::TrackList;
 use crate::platform::menu::CheckForUpdates;
 use crate::platform::now_playing::NowPlaying;
 use crate::stores::{
-    FolderWatcher, LibraryStore, PlaybackStore, ScanStore, ToastStore, TrackListStore,
+    AnalysisQueue, FolderWatcher, LibraryStore, PlaybackStore, ScanStore, ToastStore,
+    TrackListStore,
 };
 use crate::{theme, window as frame};
 
@@ -42,6 +43,7 @@ struct Views {
     toasts: Entity<ToastStore>,
     toast_view: Entity<Toasts>,
     scan: Entity<ScanStore>,
+    analysis: Entity<AnalysisQueue>,
     _watcher: Entity<FolderWatcher>,
     _now_playing: Option<Entity<NowPlaying>>,
 }
@@ -70,6 +72,8 @@ impl PlayheadApp {
             Ok(store) => {
                 let library = cx.new(|_| store);
                 let track_store = cx.new(|cx| TrackListStore::new(library.clone(), cx));
+                let analysis =
+                    cx.new(|cx| AnalysisQueue::new(library.clone(), track_store.clone(), cx));
                 let tracks = cx.new(|cx| TrackList::new(track_store, cx));
                 let browser = cx.new(|cx| LibraryBrowser::new(library.clone(), cx));
                 let playback = cx.new(|cx| PlaybackStore::new(library.clone(), cx));
@@ -99,9 +103,11 @@ impl PlayheadApp {
                 let scan_on_quit = scan.clone();
                 let library_on_quit = library.clone();
                 let playback_on_quit = playback.clone();
+                let analysis_on_quit = analysis.clone();
                 subscriptions.push(cx.on_app_quit(move |_, cx| {
                     scan_on_quit.read(cx).cancel();
                     playback_on_quit.update(cx, |playback, cx| playback.remember_position(cx));
+                    analysis_on_quit.update(cx, |analysis, cx| analysis.flush(cx));
                     library_on_quit.update(cx, |library, cx| library.flush(cx));
                     async {}
                 }));
@@ -116,6 +122,7 @@ impl PlayheadApp {
                     toasts,
                     toast_view,
                     scan,
+                    analysis,
                     _watcher: watcher,
                     _now_playing: now_playing,
                 })

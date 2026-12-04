@@ -5,9 +5,9 @@ use gpui_kit::{
     div, prelude::*, px, AnyElement, App, Context, FontWeight, IntoElement, ParentElement,
     SharedString, Styled, Window,
 };
-use playhead_model::actions::Tone;
 use playhead_model::settings::{footer_status, LibraryMode, FILE_FORMATS};
 
+use super::analysis_card::analysis_card;
 use super::controls::{action_card, card, footer, pane_body, switch_card, title_block};
 use super::dialog::SettingsDialog;
 use crate::theme;
@@ -335,27 +335,7 @@ pub fn pane(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEleme
         );
     }
     cards.push(watched_folders(this, cx));
-    let toast = this.hooks.toast.clone();
-    cards.push(
-        action_card(
-            "analyze-audio",
-            Some(Icon::AudioWaveform),
-            "Analyze missing audio data",
-            "Generate missing waveforms and BPM estimates. This can take a while with large \
-             libraries or slower computers.",
-            Box::new(move |_, window, cx| {
-                toast(
-                    (
-                        "Library-wide audio analysis is not in this build yet.".into(),
-                        Tone::Info,
-                    ),
-                    window,
-                    cx,
-                )
-            }),
-        )
-        .into_any_element(),
-    );
+    cards.push(analysis_card(this, cx));
     let duplicates = this.hooks.find_duplicates.clone();
     cards.push(
         action_card(

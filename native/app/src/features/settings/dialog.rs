@@ -6,14 +6,14 @@ use gpui_kit::{
     FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton, ParentElement,
     Render, SharedString, Styled, Window,
 };
-use playhead_model::actions::{Change, Tone};
+use playhead_model::actions::Change;
 use playhead_model::settings::{AdvancedAction, AppSettings, SettingsCategory, SettingsDraft};
 use playhead_model::shell::ShellKey;
 use playhead_model::source;
 
 use super::{advanced, library, panes, shortcuts};
 use crate::features::dialogs::Accept;
-use crate::stores::LibraryStore;
+use crate::stores::{AnalysisQueue, LibraryStore};
 use crate::theme;
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::modal::CloseHandler;
@@ -31,12 +31,12 @@ pub struct SettingsHooks {
     pub rescan: CloseHandler,
     pub remove_folder: Accept<String>,
     pub find_duplicates: CloseHandler,
-    pub toast: Accept<(String, Tone)>,
     pub advanced: Accept<AdvancedAction>,
 }
 
 pub struct SettingsDialog {
     pub(super) library: Entity<LibraryStore>,
+    pub(super) analysis: Entity<AnalysisQueue>,
     pub(super) draft: SettingsDraft,
     pub(super) category: SettingsCategory,
     pub(super) hooks: SettingsHooks,
@@ -55,16 +55,19 @@ impl Focusable for SettingsDialog {
 impl SettingsDialog {
     pub fn new(
         library: Entity<LibraryStore>,
+        analysis: Entity<AnalysisQueue>,
         hooks: SettingsHooks,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        cx.observe(&analysis, |_, _, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let draft = SettingsDraft::new(&library.read(cx).shell().settings);
         Self {
             library,
+            analysis,
             draft,
             category: SettingsCategory::Library,
             hooks,

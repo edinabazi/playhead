@@ -6,6 +6,7 @@ use std::time::Duration;
 use gpui_kit::{Context, EventEmitter, Task};
 use playhead_core::library::LibrarySummary;
 use playhead_model::actions::{self, Change, Toast, Tone};
+use playhead_model::analysis;
 use playhead_model::backup::ImportedBackup;
 use playhead_model::library_runtime;
 use playhead_model::paths::DataPaths;
@@ -233,6 +234,44 @@ impl LibraryStore {
         self.commit(Change::keys(&[ShellKey::Settings]), cx);
     }
 
+    /// Saves BPMs and keys found by background analysis, then reloads the lists once.
+    pub fn apply_analysis(
+        &mut self,
+        bpms: &[(String, u32)],
+        keys: Vec<(String, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut changed = false;
+        if !bpms.is_empty() {
+            let ids: Vec<String> = bpms.iter().map(|(id, _)| id.clone()).collect();
+            let mut tracks = self.store.tracks_by_ids(&ids).unwrap_or_default();
+            tracks.retain_mut(|track| {
+                bpms.iter()
+                    .rev()
+                    .find(|(id, _)| *id == track.id)
+                    .is_some_and(|(_, bpm)| analysis::apply_bpm(track, *bpm))
+            });
+            if !tracks.is_empty() {
+                match self.store.save_tracks(&tracks, &[]) {
+                    Ok(()) => changed = true,
+                    Err(error) => self.toast_error(format!("Could not save the BPM: {error}"), cx),
+                }
+            }
+        }
+        let mut keys_changed = false;
+        for (id, key) in keys {
+            keys_changed |= analysis::apply_key(&mut self.shell, &id, key).is_some();
+        }
+        if keys_changed {
+            self.save(&[ShellKey::TrackKeys], cx);
+            changed = true;
+        }
+        if changed {
+            cx.emit(LibraryEvent::TracksChanged);
+            cx.notify();
+        }
+    }
+
     /// Replaces the whole library with a backup, as Electron's import does.
     pub fn import_backup(
         &mut self,
@@ -302,9 +341,10 @@ impl LibraryStore {
     }
 
     pub fn toast_error(&self, text: String, cx: &mut Context<Self>) {
-        cx.emit(LibraryEvent::Toast(Toast::Message {
-            text,
-            tone: Tone::Error,
-        }));
+        self.toast(text, Tone::Error, cx);
+    }
+
+    pub fn toast(&self, text: String, tone: Tone, cx: &mut Context<Self>) {
+        cx.emit(LibraryEvent::Toast(Toast::Message { text, tone }));
     }
 }

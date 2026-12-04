@@ -1,11 +1,10 @@
 //! Waveform peaks for the player: read from the shared `.wf` cache, or decoded and cached the way
-//! Electron's waveform cache does. Blocking; the app runs it off the main thread.
+//! Electron's waveform cache does (decoding is in `analysis::run`). Blocking; the app runs it off
+//! the main thread.
 
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 
-use playhead_core::analysis::{self, AnalysisOptions};
-use playhead_core::cache::{self, WAVEFORM_MAX_BYTES};
+use playhead_core::cache;
 
 use crate::records::LibraryTrack;
 
@@ -59,30 +58,6 @@ pub fn cached(directory: &Path, track: &LibraryTrack) -> Option<Waveform> {
     let entry = cache::read_waveform(directory, &track.id, &track.path)?;
     let channel = entry.peaks.into_iter().next()?;
     Some(Waveform::from_channel(channel))
-}
-
-/// Decodes the file for its peaks and writes them to the shared cache.
-pub fn analyze(directory: &Path, track: &LibraryTrack, cancel: &AtomicBool) -> Option<Waveform> {
-    let options = AnalysisOptions {
-        peaks: true,
-        bpm: false,
-        key: false,
-        loudness: false,
-        fallback_duration: track.duration,
-    };
-    let result = analysis::analyze_file(Path::new(&track.path), options, cancel).ok()?;
-    let peaks: Vec<f64> = result.peaks?.into_iter().map(f64::from).collect();
-    if let Err(error) = cache::write_waveform(
-        directory,
-        &track.id,
-        &track.path,
-        result.duration,
-        std::slice::from_ref(&peaks),
-        WAVEFORM_MAX_BYTES,
-    ) {
-        log::warn!("could not cache the waveform of {}: {error}", track.path);
-    }
-    Some(Waveform::from_channel(peaks))
 }
 
 #[cfg(test)]

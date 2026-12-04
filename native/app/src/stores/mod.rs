@@ -16,3 +16,5 @@ pub mod search_db;
 pub use search_db::SearchDb;
 pub mod watcher;
 pub use watcher::FolderWatcher;
+pub mod analysis;
+pub use analysis::AnalysisQueue;

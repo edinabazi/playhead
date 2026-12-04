@@ -20,7 +20,7 @@ impl PlayheadApp {
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(views) = &self.views else { return };
         let library = views.library.clone();
-        let toasts = views.toasts.clone();
+        let analysis = views.analysis.clone();
         let app = cx.entity().downgrade();
         let hooks = SettingsHooks {
             preview_transparency: Rc::new({
@@ -62,16 +62,12 @@ impl PlayheadApp {
                         .ok();
                 }
             }),
-            toast: Rc::new({
-                let toasts = toasts.clone();
-                move |(text, tone), _, cx| toast(&toasts, text, tone, cx)
-            }),
             advanced: Rc::new(move |action, window, cx| {
                 app.update(cx, |this, cx| this.advanced_action(action, window, cx))
                     .ok();
             }),
         };
-        let dialog = cx.new(|cx| SettingsDialog::new(library, hooks, window, cx));
+        let dialog = cx.new(|cx| SettingsDialog::new(library, analysis, hooks, window, cx));
         self.show_dialog(dialog, window, cx);
     }
 

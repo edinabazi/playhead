@@ -284,6 +284,13 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   Settings › Library › Watch folders is on, and rescans a changed folder once any running scan
   ends (a file copied into a watched scratch folder appeared within about 4 s, and deleting it
   emptied the folder again).
+  Background analysis follows `App.tsx`: loading a track reads or decodes the waveform and, in
+  the same decode, a BPM the track still needs (saved with `bpmSource: "analysis"` and the shared
+  `.bpm.json` cache) and its loudness when Normalize volume is on; with the Key column shown,
+  keys are detected one track at a time for the first 200 rows and saved together; Settings ›
+  Library › Analyze missing audio data runs two tracks at a time with Electron's progress card and
+  toasts. In a scratch copy with 20 waveforms and 19 BPM files removed, the batch rebuilt them all
+  in about 20 s (debug build), and the Key column filled in as "4A · Fm" and so on.
 
 ## Parity list
 
@@ -312,8 +319,9 @@ screen and what differs.
   differ slightly, and submenus open where gpui-component places them.
 - Artwork: Electron's dev build showed broken images for cached covers in the reference
   screenshot; the GPUI app shows the covers.
-- Player: the background analysis queue (BPM, key, loudness) is not running yet; waveforms are
-  analysed on demand when a track loads.
+- Player: loudness measured for Normalize volume is kept for the session only; Electron keeps it
+  in renderer storage (2,000 tracks), which the GPUI app cannot read. Tagged ReplayGain is used
+  first in both.
 - Player: markers on the waveform cannot be renamed, recoloured or deleted from a hover popover
   yet; M adds them and they draw in their colour.
 - Player: the Sound panel has no backdrop blur (GPUI has none for elements), so the list shows
