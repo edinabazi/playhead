@@ -321,6 +321,14 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   the order follows the pointer while dragging, the dragged group is dimmed with a grip pill,
   and the order is saved when the drag ends; the headers no longer move the window. Dragging
   Tags above Folders and back to the bottom saved both orders to the session.
+  Rows of an unsorted playlist reorder by dragging (`model::actions::reorder_in_playlist`,
+  `features/tracks/reorder.rs`), with Electron's 2 px line on the half the pointer is over; the
+  open playlist or tag now reloads whenever it gains, loses or reorders tracks. Track rows also
+  drop into the queue panel: before or after the row under the pointer, or at the end below the
+  rows, with "Track added to queue."; drops on the playing item go nowhere, as in Electron. In
+  the scratch library, moving "Shada Shada" below row 4 saved positions 0–3 in that order, and
+  dropping it on the upper half of a queue row inserted it there. An empty toast stack no
+  longer adds a 16 px gap beside the main column.
 
 ## Parity list
 
@@ -342,7 +350,7 @@ screen and what differs.
   half it is over; Electron always inserts before, so a group dragged down could not reach the
   last place.
 - Sidebar: the SoundCloud group waits for M6.
-- Track list: rows drag onto sidebar playlists and tags (the selection when the row is part of it), but cannot be reordered inside a playlist yet, and the drop target has a tint but no inset ring.
+- Track list: rows drag onto sidebar playlists and tags (the selection when the row is part of it), and the drop target has a tint but no inset ring. Rows reorder inside a playlist only; Electron also reorders folder views by dragging, which the native folder list does not.
 - Track list: when resized columns are wider than the list, Electron scrolls the list sideways;
   the native list shrinks the resized columns toward their minimum widths instead. Resizing has
   no keyboard control (Electron's arrow keys, Home and Escape on the handle).
@@ -375,7 +383,6 @@ screen and what differs.
 - Dialogs: no backdrop blur, so the glass panels use a higher alpha (98 %) than Electron's.
 - Dialogs and panels: open and close without animation.
 - Menus: context menus use gpui-component's lighter styling.
-- Queue: tracks cannot be dragged from the list into the queue or onto playlists.
 - Menu: run unbuilt (`cargo run`), macOS titles the app menu "playhead-app"; a bundle shows
   "Playhead". Electron's Reload, Developer Tools and zoom items are left out.
 - Menu: Check for Updates shows a "not in this build yet" toast until the updater (M6).

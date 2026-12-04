@@ -11,7 +11,7 @@ mod smart_playlists;
 
 pub use collections::{
     add_to_collection, create_collection, delete_collection, remove_from_collection,
-    rename_collection, CollectionKind,
+    rename_collection, reorder_in_playlist, CollectionKind,
 };
 pub use favorites::{remove_tracks, toggle_favorite};
 pub use folders::remove_folder;

@@ -1,8 +1,10 @@
 //! The track list: header, rows, and the row menu.
 
 mod drag;
+mod empty;
 mod header;
 mod layout;
+mod reorder;
 mod resize;
 mod row;
 mod row_menu;

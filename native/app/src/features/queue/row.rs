@@ -2,8 +2,8 @@
 //! hover, and the drop line while another row is dragged over it.
 
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, ClickEvent, Context, DragMoveEvent, FontWeight, IntoElement,
-    MouseButton, ParentElement, SharedString, Styled,
+    div, prelude::*, px, AnyElement, Bounds, ClickEvent, Context, DragMoveEvent, FontWeight,
+    IntoElement, MouseButton, ParentElement, Pixels, Point, SharedString, Styled,
 };
 use playhead_model::list::DropEdge;
 use playhead_model::queue;
@@ -12,28 +12,53 @@ use playhead_model::settings::QueueItem;
 
 use super::drag::QueueDrag;
 use super::panel::QueuePanel;
+use crate::features::tracks::DraggedTracks;
+use crate::stores::playback::QueuePosition;
 use crate::theme;
 use crate::widgets::artwork::Artwork;
+use crate::widgets::drop_line::drop_line;
 use crate::widgets::now_playing::NowPlayingBars;
 use crate::widgets::{icon::icon, Icon};
 
 pub const ROW_HEIGHT: f32 = 56.0;
 
-fn drop_line(edge: DropEdge) -> impl IntoElement {
-    div()
-        .absolute()
-        .left(px(8.0))
-        .right(px(8.0))
-        .h(px(2.0))
-        .rounded_full()
-        .bg(theme::primary())
-        .map(|line| match edge {
-            DropEdge::Before => line.top(px(-1.0)),
-            DropEdge::After => line.bottom(px(-1.0)),
-        })
-}
-
 impl QueuePanel {
+    /// A queue row or tracks from the list are over `id`'s upper or lower half, or have left it.
+    fn drag_over(
+        &mut self,
+        id: &str,
+        bounds: Bounds<Pixels>,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if !bounds.contains(&pointer) {
+            if self.drop.as_ref().is_some_and(|(target, _)| target == id) {
+                self.drop = None;
+                cx.notify();
+            }
+            return;
+        }
+        let edge = queue::drop_edge(
+            f32::from(bounds.origin.y),
+            f32::from(bounds.size.height),
+            f32::from(pointer.y),
+        );
+        let wanted = Some((id.to_string(), edge));
+        if self.drop != wanted {
+            self.drop = wanted;
+            cx.notify();
+        }
+    }
+
+    /// Where a drop on `id` lands, as last drawn.
+    fn take_drop_edge(&mut self, id: &str) -> DropEdge {
+        self.dragging = None;
+        self.drop
+            .take()
+            .filter(|(target, _)| target == id)
+            .map_or(DropEdge::Before, |(_, edge)| edge)
+    }
+
     pub(super) fn row(
         &self,
         item: &QueueItem,
@@ -114,9 +139,15 @@ impl QueuePanel {
             .child(cover)
             .child(text);
         if now_playing {
-            return row.into_any_element();
+            // Drops on the playing item go nowhere, rather than to the end of the queue.
+            return row
+                .on_drop(|_: &QueueDrag, _, _| {})
+                .on_drop(|_: &DraggedTracks, _, _| {})
+                .into_any_element();
         }
-        let (remove_id, drag_id, move_id, drop_id) = (id.clone(), id.clone(), id.clone(), id);
+        let (remove_id, drag_id) = (id.clone(), id.clone());
+        let (move_id, tracks_move_id) = (id.clone(), id.clone());
+        let (drop_id, tracks_drop_id) = (id.clone(), id);
         let panel = cx.entity().downgrade();
         let drag = QueueDrag {
             item_id: drag_id.clone(),
@@ -135,35 +166,31 @@ impl QueuePanel {
             })
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<QueueDrag>, _, cx| {
-                    if !event.bounds.contains(&event.event.position) {
-                        return;
-                    }
-                    let edge = queue::drop_edge(
-                        f32::from(event.bounds.origin.y),
-                        f32::from(event.bounds.size.height),
-                        f32::from(event.event.position.y),
-                    );
-                    let wanted = Some((move_id.clone(), edge));
-                    if this.drop != wanted {
-                        this.drop = wanted;
-                        cx.notify();
-                    }
+                    this.drag_over(&move_id, event.bounds, event.event.position, cx)
+                }),
+            )
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<DraggedTracks>, _, cx| {
+                    this.drag_over(&tracks_move_id, event.bounds, event.event.position, cx)
                 }),
             )
             .on_drop(cx.listener(move |this, drag: &QueueDrag, _, cx| {
-                let edge = this
-                    .drop
-                    .take()
-                    .filter(|(target, _)| *target == drop_id)
-                    .map_or(DropEdge::Before, |(_, edge)| edge);
-                this.dragging = None;
+                let edge = this.take_drop_edge(&drop_id);
                 let (moving, target) = (vec![drag.item_id.clone()], drop_id.clone());
                 this.playback.update(cx, |playback, cx| {
                     playback.reorder_queue(&moving, &target, edge, cx)
                 });
                 cx.notify();
             }))
-            .children(drop.map(drop_line))
+            .on_drop(cx.listener(move |this, dragged: &DraggedTracks, _, cx| {
+                let edge = this.take_drop_edge(&tracks_drop_id);
+                let position = QueuePosition::At(tracks_drop_id.clone(), edge);
+                this.playback.update(cx, |playback, cx| {
+                    playback.add_to_queue(&dragged.ids, position, cx)
+                });
+                cx.notify();
+            }))
+            .children(drop.map(|edge| drop_line(edge, 8.0)))
             .child(
                 div()
                     .absolute()

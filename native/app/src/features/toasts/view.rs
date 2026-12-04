@@ -186,7 +186,8 @@ impl Render for Toasts {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let items: Vec<_> = self.store.read(cx).items().iter().map(toast).collect();
         if items.is_empty() {
-            return div().into_any_element();
+            // Out of the shell's flex row, so it adds no gap beside the main column.
+            return div().absolute().into_any_element();
         }
         deferred(
             div()

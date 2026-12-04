@@ -29,6 +29,8 @@ pub enum LibraryEvent {
     SourceChanged,
     /// Tracks were added, removed or edited; lists and counts reload.
     TracksChanged,
+    /// The selected playlist or tag gained, lost or reordered tracks; the track list reloads.
+    ListChanged,
 }
 
 pub struct LibraryStore {
@@ -134,11 +136,24 @@ impl LibraryStore {
         }
         if change.keys.contains(&ShellKey::Folders) {
             cx.emit(LibraryEvent::TracksChanged);
+        } else if self.selected_list_changed(&change.keys) {
+            cx.emit(LibraryEvent::ListChanged);
         }
         if let Some(toast) = change.toast {
             cx.emit(LibraryEvent::Toast(toast));
         }
         cx.notify();
+    }
+
+    fn selected_list_changed(&self, keys: &[ShellKey]) -> bool {
+        let Some(source) = &self.shell.selected_source else {
+            return false;
+        };
+        match source.kind {
+            SourceType::Playlist => keys.contains(&ShellKey::Playlists),
+            SourceType::Tag => keys.contains(&ShellKey::Tags),
+            _ => false,
+        }
     }
 
     /// Removes a folder and its tracks from Playhead (never the files). Returns the removed

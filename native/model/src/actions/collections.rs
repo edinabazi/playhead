@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use super::{now_iso, Change, Toast};
+use crate::list::{move_before_or_after, DropEdge};
 use crate::records::{LibraryPlaylist, SelectedSource, SourceType};
 use crate::settings::LibraryMode;
 use crate::shell::{LibraryShell, ShellKey};
@@ -253,6 +254,26 @@ pub fn remove_from_collection(
     Change::keys(&[kind.key()])
 }
 
+/// Moves tracks next to `target` inside a playlist (`reorderTrack`), keeping their order.
+pub fn reorder_in_playlist(
+    shell: &mut LibraryShell,
+    id: &str,
+    moving: &[String],
+    target: &str,
+    edge: DropEdge,
+) -> Change {
+    let Some(item) = shell.playlists.iter_mut().find(|item| item.id == id) else {
+        return Change::none();
+    };
+    let next = move_before_or_after(&item.track_ids, moving, &target.to_string(), edge);
+    if next == item.track_ids {
+        return Change::none();
+    }
+    item.track_ids = next;
+    item.updated_at = now_iso();
+    Change::keys(&[ShellKey::Playlists])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,5 +324,20 @@ mod tests {
         delete_collection(&mut shell, CollectionKind::Playlist, &id);
         assert!(shell.playlists.is_empty());
         assert!(shell.selected_source.is_none());
+    }
+
+    #[test]
+    fn reorders_inside_a_playlist() {
+        let mut shell = LibraryShell::default();
+        let ids: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+        create_collection(&mut shell, CollectionKind::Playlist, "P", &ids);
+        let id = shell.playlists[0].id.clone();
+        let moving = ["a".to_string(), "c".to_string()];
+        reorder_in_playlist(&mut shell, &id, &moving, "d", DropEdge::After);
+        assert_eq!(shell.playlists[0].track_ids, ["b", "d", "a", "c"]);
+        let change = reorder_in_playlist(&mut shell, &id, &moving, "a", DropEdge::Before);
+        assert!(change.is_empty());
+        reorder_in_playlist(&mut shell, &id, &["d".to_string()], "b", DropEdge::Before);
+        assert_eq!(shell.playlists[0].track_ids, ["d", "b", "a", "c"]);
     }
 }

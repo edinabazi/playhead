@@ -12,6 +12,9 @@ use playhead_model::queue;
 use playhead_model::records::LibraryTrack;
 use playhead_model::settings::QueueItem;
 
+use super::drag::QueueDrag;
+use crate::features::tracks::DraggedTracks;
+use crate::stores::playback::QueuePosition;
 use crate::stores::{LibraryStore, PlaybackStore};
 use crate::theme;
 
@@ -146,6 +149,7 @@ impl Render for QueuePanel {
             .into_iter()
             .filter(|item| self.tracks.contains_key(&item.track_id))
             .collect();
+        let last = valid.last().map(|item| item.id.clone());
         let body = match queue::now_and_next(&valid, active.as_deref()) {
             None => Self::dashed("Drop tracks here to build a queue.")
                 .h_full()
@@ -194,6 +198,22 @@ impl Render for QueuePanel {
             .min_h_0()
             .mt(px(theme::SIDEBAR_GROUP_GAP))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // Drops below the rows go to the end (`appendDroppedItems`).
+            .on_drop(cx.listener(|this, dragged: &DraggedTracks, _, cx| {
+                this.drop = None;
+                this.playback.update(cx, |playback, cx| {
+                    playback.add_to_queue(&dragged.ids, QueuePosition::Later, cx)
+                });
+            }))
+            .on_drop(cx.listener(move |this, drag: &QueueDrag, _, cx| {
+                this.drop = None;
+                this.dragging = None;
+                let Some(last) = last.clone() else { return };
+                let moving = vec![drag.item_id.clone()];
+                this.playback.update(cx, |playback, cx| {
+                    playback.reorder_queue(&moving, &last, DropEdge::After, cx)
+                });
+            }))
             .child(body)
     }
 }

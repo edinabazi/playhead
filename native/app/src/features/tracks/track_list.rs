@@ -4,23 +4,24 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, px, uniform_list, Context, Entity, EventEmitter, FontWeight, IntoElement, ParentElement,
-    Render, SharedString, Styled, Subscription, UniformListScrollHandle, Window,
+    div, px, uniform_list, Context, Entity, EventEmitter, IntoElement, ParentElement, Render,
+    SharedString, Styled, Subscription, UniformListScrollHandle, Window,
 };
 use playhead_model::actions::{
     add_to_collection, create_collection, remove_from_collection, toggle_favorite, CollectionKind,
 };
+use playhead_model::list::DropEdge;
 use playhead_model::records::{SelectedSource, SourceType};
 use playhead_model::settings::LibraryMode;
 use playhead_model::source;
 use playhead_model::track_list::{self, TrackColumn};
 
+use super::empty;
 use super::header::{HeaderAction, TrackListHeader};
 use super::layout::ColumnLayout;
 use super::row::TrackRow;
 use super::row_menu::RowMenuState;
 use crate::stores::{LibraryStore, TrackListStore};
-use crate::theme;
 
 #[derive(Clone, Debug)]
 pub enum RowAction {
@@ -59,12 +60,14 @@ pub enum TrackListEvent {
 
 pub struct TrackList {
     store: Entity<TrackListStore>,
-    library: Entity<LibraryStore>,
+    pub(super) library: Entity<LibraryStore>,
     scroll: UniformListScrollHandle,
     active_track_id: Option<String>,
     playing: bool,
     /// The title cell's width while another column's edge is dragged.
     title_width: Option<f32>,
+    /// The row dragged tracks would land next to, while a playlist is reordered.
+    pub(super) drop_target: Option<(String, DropEdge)>,
     _observe: [Subscription; 2],
 }
 
@@ -84,6 +87,7 @@ impl TrackList {
             active_track_id: None,
             playing: false,
             title_width: None,
+            drop_target: None,
             _observe: observe,
         }
     }
@@ -306,28 +310,10 @@ impl TrackList {
     }
 }
 
-fn empty_state() -> impl IntoElement {
-    div()
-        .flex()
-        .flex_1()
-        .min_h(px(180.0))
-        .mt(px(4.0))
-        .mb(px(16.0))
-        .mr(px(8.0))
-        .items_center()
-        .justify_center()
-        .rounded(px(28.0))
-        .border_1()
-        .border_color(theme::white(0.10))
-        .bg(theme::white(0.025))
-        .text_size(px(theme::TEXT_BASE))
-        .font_weight(FontWeight::NORMAL)
-        .text_color(theme::text_secondary())
-        .child("No tracks here yet. Start by adding something.")
-}
-
 impl Render for TrackList {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.clear_drop_after_drag(window, cx);
+        let reorderable = self.reorderable_playlist(cx).is_some();
         let settings = self
             .library
             .read(cx)
@@ -345,7 +331,7 @@ impl Render for TrackList {
         };
         let base_menu = self.menu_base(cx);
         let body = if count == 0 {
-            empty_state().into_any_element()
+            empty::empty_state().into_any_element()
         } else {
             uniform_list(
                 "track-rows",
@@ -369,8 +355,15 @@ impl Render for TrackList {
                             };
                             menu.track_id = track.id.clone();
                             menu.file_actions = !track.is_soundcloud();
+                            let drop_edge = this
+                                .drop_target
+                                .as_ref()
+                                .filter(|(target, _)| *target == track.id)
+                                .map(|(_, edge)| *edge);
                             Some(TrackRow {
                                 index,
+                                reorderable,
+                                drop_edge,
                                 active: this.active_track_id.as_deref() == Some(track.id.as_str()),
                                 playing: this.playing,
                                 selected,

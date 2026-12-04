@@ -37,7 +37,7 @@ impl TrackListStore {
                 this.anchor = None;
                 this.reload(cx);
             }
-            LibraryEvent::TracksChanged => this.reload(cx),
+            LibraryEvent::TracksChanged | LibraryEvent::ListChanged => this.reload(cx),
             LibraryEvent::Toast(_) => {}
         });
         let selected = library

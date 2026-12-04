@@ -9,22 +9,28 @@ use gpui_kit::{
     div, prelude::*, px, Anchor, App, ClickEvent, Entity, FontWeight, IntoElement, RenderOnce,
     SharedString, Styled, Window,
 };
+use playhead_model::list::DropEdge;
 use playhead_model::records::LibraryTrack;
 use playhead_model::track_list::TrackColumn;
 
 use super::drag::DraggedTracks;
 use super::layout::{ColumnLayout, CELL_GAP, INDEX_WIDTH};
+use super::reorder;
 use super::row_menu::{self, RowMenuState};
 use super::track_list::{RowAction, TrackList};
 use crate::theme;
 use crate::widgets::artwork::Artwork;
 use crate::widgets::drag_pill::DragPill;
+use crate::widgets::drop_line::drop_line;
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::now_playing::NowPlayingBars;
 
 #[derive(IntoElement)]
 pub struct TrackRow {
     pub index: usize,
+    /// The rows of an unsorted playlist take dropped tracks to reorder it.
+    pub reorderable: bool,
+    pub drop_edge: Option<DropEdge>,
     pub track: LibraryTrack,
     pub layout: Rc<ColumnLayout>,
     pub musical_key: Option<String>,
@@ -174,8 +180,10 @@ impl RenderOnce for TrackRow {
         };
         let cells = self.layout.columns.clone();
         let dragged = DraggedTracks::new(self.menu.track_ids.clone(), self.track.display_title());
+        let reorder_list = self.reorderable.then(|| self.list.clone());
         let row = div()
             .id(SharedString::from(format!("track-{}", self.track.id)))
+            .relative()
             .w_full()
             .flex()
             .items_center()
@@ -196,6 +204,12 @@ impl RenderOnce for TrackRow {
                 }
             }))
             .child(self.actions_cell())
+            .when_some(reorder_list, |row, list| {
+                let id = self.track.id.clone();
+                row.on_drag_move(reorder::on_move(id.clone(), list.clone()))
+                    .on_drop(reorder::on_drop(id, list))
+            })
+            .children(self.drop_edge.map(|edge| drop_line(edge, 10.0)))
             .on_drag(dragged, |dragged, grab, _, cx| {
                 cx.new(|_| DragPill::new(Icon::ListMusic, dragged.label.clone(), grab))
             })

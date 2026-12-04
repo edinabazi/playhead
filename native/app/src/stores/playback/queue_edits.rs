@@ -10,11 +10,13 @@ use playhead_model::shell::ShellKey;
 
 use super::PlaybackStore;
 
-/// Where the row menu's Play Next and Play Later put tracks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where added tracks go: the row menu's Play Next and Play Later, or where they were dropped.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QueuePosition {
     Next,
     Later,
+    /// Before or after a queue item, from a drag out of the track list.
+    At(String, DropEdge),
 }
 
 impl PlaybackStore {
@@ -65,7 +67,8 @@ impl PlaybackStore {
         self.edit_queue(cx, |queue, _| queue::remove_item(queue, item_id));
     }
 
-    /// Play Next goes after the playing item, Play Later at the end, with Electron's toast.
+    /// Play Next goes after the playing item, Play Later at the end, a drop where it landed; all
+    /// with Electron's toast.
     pub fn add_to_queue(
         &mut self,
         track_ids: &[String],
@@ -84,17 +87,12 @@ impl PlaybackStore {
             library.update(cx, |shell| {
                 let shuffle = shell.settings.session.shuffle_enabled;
                 let queue = &mut shell.settings.session.queue;
-                let target = match position {
-                    QueuePosition::Next => queue.active_item_id.clone(),
-                    QueuePosition::Later => None,
+                let (target, edge) = match position {
+                    QueuePosition::Next => (queue.active_item_id.clone(), DropEdge::After),
+                    QueuePosition::Later => (None, DropEdge::After),
+                    QueuePosition::At(item_id, edge) => (Some(item_id), edge),
                 };
-                queue::add_tracks(
-                    queue,
-                    track_ids,
-                    target.as_deref(),
-                    DropEdge::After,
-                    shuffle,
-                );
+                queue::add_tracks(queue, track_ids, target.as_deref(), edge, shuffle);
                 Change::keys(&[ShellKey::Settings]).with_toast(Toast::message(toast))
             })
         });
