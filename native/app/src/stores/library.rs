@@ -66,8 +66,18 @@ impl LibraryStore {
         let mut shell = store.load_shell()?;
         // Electron keeps the session beside the database and prefers that copy.
         library_runtime::apply(&paths.library_runtime(), &mut shell);
+        let mut dirty_keys = Vec::new();
+        if !shell.settings.playback.remember_track_positions
+            && !shell.settings.session.track_positions.is_empty()
+        {
+            shell.settings.session.track_positions.clear();
+            dirty_keys.push(ShellKey::Settings);
+        }
         if source::normalize_for_mode(&mut shell) {
-            store.save(&shell, &[ShellKey::SelectedSource])?;
+            dirty_keys.push(ShellKey::SelectedSource);
+        }
+        if !dirty_keys.is_empty() {
+            store.save(&shell, &dirty_keys)?;
             library_runtime::write(&paths.library_runtime(), &shell)?;
         }
         let summary = store.summary()?;

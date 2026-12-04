@@ -49,8 +49,6 @@ pub struct PlaybackStore {
     player: Player,
     track: Option<LibraryTrack>,
     waveform: Option<Arc<Waveform>>,
-    /// The waveform was decoded for this load rather than read from the cache.
-    waveform_decoded: bool,
     error: Option<String>,
     runtime: RuntimeState,
     sleep: Option<SleepTimer>,
@@ -107,7 +105,6 @@ impl PlaybackStore {
             player,
             track: None,
             waveform: None,
-            waveform_decoded: false,
             error: None,
             runtime,
             sleep: None,
@@ -169,11 +166,6 @@ impl PlaybackStore {
 
     pub fn waveform(&self) -> Option<&Arc<Waveform>> {
         self.waveform.as_ref()
-    }
-
-    /// Whether the waveform should wipe in: Electron only reveals one it had to decode.
-    pub fn waveform_decoded(&self) -> bool {
-        self.waveform_decoded
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -477,8 +469,27 @@ impl PlaybackStore {
             }
         };
         if let Ok(Some(track)) = self.library.read(cx).store().track(&track_id) {
-            self.load(track, autoplay, cx);
+            self.load_at(track, autoplay, Some(0.0), cx);
         }
+    }
+
+    /// Removes any saved resume position for `track_id` (e.g. when playback reaches the end).
+    pub(super) fn clear_position(&mut self, track_id: &str, cx: &mut Context<Self>) {
+        if !self
+            .shell(cx)
+            .settings
+            .session
+            .track_positions
+            .contains_key(track_id)
+        {
+            return;
+        }
+        let id = track_id.to_string();
+        self.library.update(cx, |library, cx| {
+            library.update_session(cx, |shell| {
+                shell.settings.session.track_positions.remove(&id);
+            })
+        });
     }
 
     /// Saves where the playing track is, when remembering positions is on (also on quit).

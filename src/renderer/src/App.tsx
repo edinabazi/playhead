@@ -2103,9 +2103,12 @@ export function App() {
 
   const updatePlaybackSettings = useCallback(
     async (settings: PlaybackSettings) => {
+      const session = settings.rememberTrackPositions
+        ? library.settings.session
+        : { ...library.settings.session, trackPositions: {} };
       await persistLibrary({
         ...library,
-        settings: { ...library.settings, playback: settings },
+        settings: { ...library.settings, playback: settings, session },
       });
     },
     [library, persistLibrary],
@@ -3533,7 +3536,10 @@ export function App() {
     didRestoreSessionRef.current = true;
     setSelectedTrackIds(library.settings.session.selectedTrackIds);
     setScrollToTrackId(track.id);
-    void selectTrack(track, false, library.settings.session.trackPositions[track.id] || 0);
+    const restorePosition = library.settings.playback.rememberTrackPositions
+      ? library.settings.session.trackPositions[track.id] || 0
+      : 0;
+    void selectTrack(track, false, restorePosition);
   }, [allPlayableTracksById, isWaveformEngineReady, library, selectTrack, setScrollToTrackId]);
 
   useEffect(() => {

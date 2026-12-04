@@ -20,8 +20,10 @@ const FADE: f64 = 0.16;
 
 #[derive(Default)]
 struct WaveState {
-    had_waveform: bool,
-    /// When a decoded waveform started sweeping in, and which placeholder it sweeps away.
+    /// Track id whose waveform was last shown, so switching straight from one cached track to
+    /// another still triggers a sweep even when the cache read beats the next frame.
+    shown_track: Option<String>,
+    /// When a waveform started sweeping in, and which placeholder it sweeps away.
     sweep: Option<(f64, Option<bool>)>,
     /// The placeholder on screen: whether it is the loading one, and when it starts fading in.
     shown: Option<(bool, f64)>,
@@ -42,12 +44,12 @@ fn ease_out(t: f64) -> f32 {
 }
 
 pub fn frame(
-    has_waveform: bool,
-    decoded: bool,
+    waveform_track: Option<&str>,
     loading: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> WaveFrame {
+    let has_waveform = waveform_track.is_some();
     let state = window.use_keyed_state(ElementId::Name("waveform-motion".into()), cx, |_, _| {
         WaveState::default()
     });
@@ -55,14 +57,16 @@ pub fn frame(
     let animate = !motion::reduced(cx);
     let fade = if animate { FADE } else { 0.0 };
     let state = state.update(cx, |state, _| {
-        if has_waveform && !state.had_waveform {
+        let arrived = waveform_track.is_some_and(|id| state.shown_track.as_deref() != Some(id));
+        if arrived {
             let placeholder = state.shown.take();
-            if decoded && animate {
-                // The placeholder stays until the front has swept past it.
-                state.sweep = Some((now, placeholder.map(|(key, _)| key)));
+            if animate {
+                // Sweep in every track's waveform (cached or freshly decoded); if a cache hit beat
+                // the loading frame, sweep across the quiet skeleton bars so the right side never
+                // flashes empty.
+                state.sweep = Some((now, Some(placeholder.is_some_and(|(key, _)| key))));
                 state.leaving = None;
             } else {
-                // A cached waveform is there at once; the placeholder just fades.
                 state.sweep = None;
                 state.leaving = placeholder.map(|(key, _)| (key, now));
             }
@@ -79,7 +83,7 @@ pub fn frame(
                 None => state.shown = Some((loading, now)),
             }
         }
-        state.had_waveform = has_waveform;
+        state.shown_track = waveform_track.map(str::to_string);
         if state.leaving.is_some_and(|(_, at)| now - at >= fade) {
             state.leaving = None;
         }

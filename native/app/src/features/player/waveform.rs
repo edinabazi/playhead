@@ -32,8 +32,8 @@ pub struct WaveformStrip {
     pub markers: Entity<MarkerLayer>,
     pub duration: f64,
     pub loading: bool,
-    /// The waveform was decoded for this track, so it wipes in.
-    pub decoded: bool,
+    /// Track id for the current waveform, so switching tracks always triggers the sweep.
+    pub track_id: Option<String>,
     pub has_track: bool,
     pub section: Option<PlaybackLoop>,
     pub drag: DragState,
@@ -103,7 +103,8 @@ impl RenderOnce for WaveformStrip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let waveform = self.waveform.filter(|waveform| !waveform.is_empty());
         let loading = self.has_track && self.loading;
-        let motion = waveform_motion::frame(waveform.is_some(), self.decoded, loading, window, cx);
+        let waveform_track = waveform.as_ref().and(self.track_id.as_deref());
+        let motion = waveform_motion::frame(waveform_track, loading, window, cx);
         let pulse = !crate::widgets::motion::reduced(cx);
         let placeholders = motion
             .placeholders

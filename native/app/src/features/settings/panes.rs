@@ -80,7 +80,7 @@ pub fn playback(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyE
         switch_row(
             "remember-positions",
             "Remember playback position",
-            "",
+            "Resume tracks where you left off",
             playback.remember_track_positions,
             toggle(|p| &mut p.remember_track_positions, cx),
         ),

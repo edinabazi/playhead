@@ -88,6 +88,7 @@ impl PlaybackStore {
             self.player.play();
             return;
         }
+        self.clear_position(track_id, cx);
         if self.sleep == Some(SleepTimer::EndOfTrack) {
             self.stop_for_sleep(cx);
             return;

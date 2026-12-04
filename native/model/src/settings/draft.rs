@@ -174,6 +174,9 @@ impl SettingsDraft {
         saved.remember_track_positions = draft.remember_track_positions;
         saved.restore_last_session = draft.restore_last_session;
         saved.skip_unavailable_tracks = draft.skip_unavailable_tracks;
+        if !draft.remember_track_positions {
+            settings.session.track_positions.clear();
+        }
     }
 
     pub fn apply_appearance(&self, settings: &mut AppSettings) {
@@ -377,6 +380,17 @@ mod tests {
         draft.apply_playback(&mut saved);
         assert_eq!(saved.playback.seek_step_seconds, 15.0);
         assert_eq!(saved.playback.playback_rate, 1.25);
+    }
+
+    #[test]
+    fn disabling_remember_positions_clears_saved_positions() {
+        let mut saved = AppSettings::default();
+        saved.session.track_positions.insert("track-1".into(), 42.0);
+        let mut draft = SettingsDraft::new(&saved);
+        draft.playback.remember_track_positions = false;
+        draft.apply_playback(&mut saved);
+        assert!(!saved.playback.remember_track_positions);
+        assert!(saved.session.track_positions.is_empty());
     }
 
     #[test]

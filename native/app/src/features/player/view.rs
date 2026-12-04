@@ -210,7 +210,7 @@ impl Player {
             markers: self.markers.clone(),
             duration,
             loading: status.loading || playback.waveform().is_none(),
-            decoded: playback.waveform_decoded(),
+            track_id: track.as_ref().map(|track| track.id.clone()),
             has_track: track.is_some(),
             section: playback.section(),
             drag: self.loop_drag.clone(),
