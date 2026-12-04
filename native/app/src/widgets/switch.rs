@@ -77,10 +77,10 @@ impl RenderOnce for Switch {
                     .bg(knob)
                     .shadow(vec![BoxShadow::new(
                         px(0.0),
-                        px(1.0),
+                        px(theme::SHADOW_RAISED_Y),
                         theme::shadow_raised(),
                     )
-                    .blur_radius(px(2.0))]),
+                    .blur_radius(px(theme::SHADOW_RAISED_BLUR))]),
             )
             .on_click(move |_, window, cx| {
                 if let Some(handler) = &on_change {

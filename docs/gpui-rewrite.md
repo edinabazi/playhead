@@ -435,8 +435,30 @@ and a commit.
 
   The Sound panel setting now hides the panel and bypasses EQ, boost and speed. The library
   browser was left as DS5 made it.
-- **DS8. Light theme and sweep.** Light across every view, Lucide at a 1.5 stroke, and no
-  colour or size literals left in views.
+- **DS8. Light theme and sweep.** Done. Every view now reads from `palette` alone. The Electron
+  colour names in `theme/colors.rs` are gone; the file keeps only the window's frame and page
+  card at the transparency setting. In light mode:
+  - Play is an ink circle with an `on_ink` glyph, and its hover glow is ink.
+  - The equalizer thumb, the loop band and its clear button, the drop line and the playing bars
+    are ink.
+  - The marker bubble and the drag pill sit on glass with the floating shadow, which now uses
+    `shadow_floating`.
+  - The playback error is a card.
+
+  Kit's own theme (inputs, the caret, placeholders, selection, scrollbars) is built from the
+  palette at run time and re-installed when the appearance switches. It replaces the fixed dark
+  JSON, so fields read in both themes.
+
+  The library browser took the track list's row: 56 px, the tints, Body over Footnote, a
+  Caption count.
+
+  Lucide is bundled at a 1.5 stroke (`theme::ICON_STROKE`). Menu items still go to 2 while lit.
+
+  Size and opacity literals in views became named constants. A tooltip's width is now measured
+  at the Caption size it draws in. Menu shortcuts moved from `faint` (never text) to `muted`.
+
+  The theme module's dead-code allowances are gone, along with the tokens nothing used: the
+  brand yellow, the Display type style, the rise and sweep curves, and the old type scale.
 
 ## Motion inventory
 

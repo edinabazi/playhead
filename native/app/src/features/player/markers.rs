@@ -16,6 +16,12 @@ use super::marker_bubble::Bubble;
 use crate::stores::{LibraryStore, PlaybackStore};
 use crate::theme;
 
+/// A marker's flag, centred on its line, and the line's strength.
+const FLAG_WIDTH: f32 = 10.0;
+const FLAG_HEIGHT: f32 = 12.0;
+const FLAG_RADIUS: f32 = 3.0;
+const LINE_OPACITY: f32 = 0.7;
+
 /// How long the bubble stays after the pointer leaves, so it can travel from flag to bubble.
 const HIDE_DELAY: Duration = Duration::from_millis(250);
 /// Electron's `maxLength` on the rename field.
@@ -217,10 +223,10 @@ impl MarkerLayer {
             .id(SharedString::from(format!("marker-flag-{}", marker.id)))
             .absolute()
             .top_0()
-            .left(px(-5.0))
-            .w(px(10.0))
-            .h(px(12.0))
-            .rounded_b(px(3.0))
+            .left(px(-FLAG_WIDTH / 2.0))
+            .w(px(FLAG_WIDTH))
+            .h(px(FLAG_HEIGHT))
+            .rounded_b(px(FLAG_RADIUS))
             .bg(theme::marker_color(marker.color))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -273,7 +279,7 @@ impl Render for MarkerLayer {
                             .bottom_0()
                             .left(px(-1.0))
                             .w(px(1.0))
-                            .opacity(0.7)
+                            .opacity(LINE_OPACITY)
                             .bg(theme::marker_color(marker.color)),
                     )
                     .child(self.flag(marker, cx))

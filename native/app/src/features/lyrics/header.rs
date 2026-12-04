@@ -112,33 +112,41 @@ pub fn header(panel: &LyricsPanel, cx: &mut Context<LyricsPanel>) -> AnyElement 
                 })
                 .child(
                     // Unlike the columns button, Electron's lyrics trigger is not held lit while open.
-                    ghost_icon_button(MENU, Icon::Ellipsis, 32.0, 1.7, false, disabled, tooltip)
-                        .when(!disabled, |button| {
-                            button.on_click(move |_, window, cx| {
-                                let store = menu_store.clone();
-                                let placement = Placement::Below {
-                                    trigger: trigger.get(),
-                                    align: Align::Right,
-                                    gap: 4.0,
-                                };
-                                menu::toggle(
-                                    MENU,
-                                    placement,
-                                    MenuMotion::Lyrics,
-                                    move |_| options(&store, custom),
-                                    window,
-                                    cx,
-                                );
-                            })
-                        }),
+                    ghost_icon_button(
+                        MENU,
+                        Icon::Ellipsis,
+                        theme::ICON_BUTTON,
+                        theme::ICON_STROKE,
+                        false,
+                        disabled,
+                        tooltip,
+                    )
+                    .when(!disabled, |button| {
+                        button.on_click(move |_, window, cx| {
+                            let store = menu_store.clone();
+                            let placement = Placement::Below {
+                                trigger: trigger.get(),
+                                align: Align::Right,
+                                gap: 4.0,
+                            };
+                            menu::toggle(
+                                MENU,
+                                placement,
+                                MenuMotion::Lyrics,
+                                move |_| options(&store, custom),
+                                window,
+                                cx,
+                            );
+                        })
+                    }),
                 ),
         )
         .child(
             ghost_icon_button(
                 "lyrics-close",
                 Icon::X,
-                32.0,
-                1.7,
+                theme::ICON_BUTTON,
+                theme::ICON_STROKE,
                 false,
                 false,
                 Some("Back to library".into()),

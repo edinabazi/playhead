@@ -10,6 +10,10 @@ use super::Icon;
 use crate::theme;
 use crate::window::no_drag;
 
+const ICON: f32 = 14.0;
+const DISABLED_OPACITY: f32 = 0.5;
+const TOOLTIP_GAP: f32 = 8.0;
+
 pub fn ghost_icon_button(
     id: impl Into<ElementId>,
     icon: Icon,
@@ -21,14 +25,10 @@ pub fn ghost_icon_button(
 ) -> Stateful<Div> {
     let id = id.into();
     let group = SharedString::from(format!("ghost-{id}"));
-    let color = if open {
-        theme::foreground()
-    } else {
-        theme::text_secondary()
-    };
-    let mut glyph = icon_stroke(icon, 14.0, color, stroke);
+    let color = if open { theme::ink() } else { theme::muted() };
+    let mut glyph = icon_stroke(icon, ICON, color, stroke);
     if !disabled {
-        glyph = glyph.group_hover(group.clone(), |style| style.text_color(theme::foreground()));
+        glyph = glyph.group_hover(group.clone(), |style| style.text_color(theme::ink()));
     }
     let button = no_drag(div())
         .id(id)
@@ -38,15 +38,15 @@ pub fn ghost_icon_button(
         .size(px(size))
         .items_center()
         .justify_center()
-        .rounded(px(8.0))
-        .when(open, |button| button.bg(theme::white(0.08)))
-        .when(disabled, |button| button.opacity(0.5))
+        .rounded(px(theme::RADIUS_SM))
+        .when(open, |button| button.bg(theme::wash_tint()))
+        .when(disabled, |button| button.opacity(DISABLED_OPACITY))
         .when(!disabled, |button| {
-            button.hover(|style| style.bg(theme::white(0.08)))
+            button.hover(|style| style.bg(theme::hover_tint()))
         })
         .child(glyph);
     match tooltip {
-        Some(text) => tooltip::tooltip_fixed(button, text, Side::Top, 8.0),
+        Some(text) => tooltip::tooltip_fixed(button, text, Side::Top, TOOLTIP_GAP),
         None => button,
     }
 }

@@ -45,7 +45,7 @@ fn stroked_icon(path: &str) -> Option<Cow<'static, [u8]>> {
     let (width, name) = rest.split_once('/')?;
     let file = Embedded::get(&format!("icons/{name}"))?;
     let svg = std::str::from_utf8(&file.data).ok()?;
-    let svg = svg.replace("stroke-width=\"1.7\"", &format!("stroke-width=\"{width}\""));
+    let svg = svg.replace("stroke-width=\"1.5\"", &format!("stroke-width=\"{width}\""));
     Some(Cow::Owned(svg.into_bytes()))
 }
 

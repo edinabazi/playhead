@@ -8,6 +8,7 @@ use crate::theme;
 
 /// A row's artwork corners, which a cover over it shares.
 pub const SMALL_RADIUS: f32 = 6.0;
+const SMALL_ICON: f32 = 18.0;
 
 #[derive(IntoElement)]
 pub struct Artwork {
@@ -43,7 +44,7 @@ impl Artwork {
             file: track.artwork_file(),
             size: theme::ART_ROW,
             radius: SMALL_RADIUS,
-            icon_size: 18.0,
+            icon_size: SMALL_ICON,
         }
     }
 }

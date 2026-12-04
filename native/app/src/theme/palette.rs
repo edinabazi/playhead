@@ -50,9 +50,6 @@ pub struct Palette {
     pub scrim: Hsla,
     /// A destructive action's word. Never a fill.
     pub danger: Hsla,
-    /// Playhead's yellow. The 1.0 app draws nothing in it; see the design system.
-    pub brand: Hsla,
-    pub on_brand: Hsla,
     /// `shadow-floating` and `shadow-overlay`: their colour; offsets live in `metrics`.
     pub shadow_floating: Hsla,
     pub shadow_overlay: Hsla,
@@ -87,8 +84,6 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
     glass: hexa(0x2222_22f5),
     scrim: hexa(0x0000_0080),
     danger: hex(0xff6467),
-    brand: hex(0xffff00),
-    on_brand: hex(0x353500),
     shadow_floating: hexa(0x0000_0066),
     shadow_overlay: hexa(0x0000_008c),
     markers: [
@@ -117,8 +112,6 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     glass: hexa(0xffff_fff5),
     scrim: hexa(0x0000_0033),
     danger: hex(0xc62828),
-    brand: hex(0xffff00),
-    on_brand: hex(0x353500),
     shadow_floating: hexa(0x0000_0024),
     shadow_overlay: hexa(0x0000_004d),
     // Darker so a marker's flag holds 3:1 on white.
@@ -177,9 +170,6 @@ pub fn hairline() -> Hsla {
 pub fn wash() -> Hsla {
     palette().wash
 }
-pub fn hover() -> Hsla {
-    palette().hover
-}
 pub fn wash_tint() -> Hsla {
     palette().wash_tint
 }
@@ -194,6 +184,9 @@ pub fn segment_track() -> Hsla {
 }
 pub fn segment_thumb() -> Hsla {
     palette().segment_thumb
+}
+pub fn shadow_floating() -> Hsla {
+    palette().shadow_floating
 }
 pub fn shadow_overlay() -> Hsla {
     palette().shadow_overlay

@@ -10,6 +10,18 @@ use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::icon_stroke;
 use crate::widgets::Icon;
 
+/// An item's icon, and the stroke it takes while lit (it rests at `theme::ICON_STROKE`).
+const ICON: f32 = 16.0;
+const LIT_STROKE: f32 = 2.0;
+/// The check drawn in on a chosen item; the 24-unit Lucide box it is drawn in.
+const CHECK_STROKE: f32 = 2.0;
+const LUCIDE_BOX: f32 = 24.0;
+/// A submenu's chevron, inset from the item's right edge, and the room the item keeps for it.
+const CHEVRON: f32 = 14.0;
+const CHEVRON_INSET: f32 = 8.0;
+const SUBMENU_ROOM: f32 = 32.0;
+const DISABLED_OPACITY: f32 = 0.4;
+
 /// How lit the row is (0 idle, 1 active or checked) and how much of the check is drawn.
 #[derive(Clone, Copy, Debug)]
 pub struct Look {
@@ -42,7 +54,11 @@ fn check_reach(progress: f32) -> f32 {
 pub fn render(item: &MenuItem, index: usize, look: Look) -> Stateful<gpui_kit::Div> {
     let lit = look.lit.clamp(0.0, 1.0);
     // `transition-[color,stroke-width]`: the stroke can't ease, so it changes halfway.
-    let stroke = if lit >= 0.5 { 2.0 } else { 1.5 };
+    let stroke = if lit >= 0.5 {
+        LIT_STROKE
+    } else {
+        theme::ICON_STROKE
+    };
     let icon_color = mix(theme::muted(), theme::ink(), lit);
     let weight = if item.checked {
         FontWeight::MEDIUM
@@ -59,11 +75,11 @@ pub fn render(item: &MenuItem, index: usize, look: Look) -> Stateful<gpui_kit::D
         .h(px(ITEM_HEIGHT))
         .px(px(theme::SPACE_3))
         .rounded(px(theme::RADIUS_LG - super::entry::PADDING))
-        .when(item.submenu.is_some(), |row| row.pr(px(32.0)))
-        .when(item.disabled, |row| row.opacity(0.4))
+        .when(item.submenu.is_some(), |row| row.pr(px(SUBMENU_ROOM)))
+        .when(item.disabled, |row| row.opacity(DISABLED_OPACITY))
         .children(
             item.icon
-                .map(|icon| icon_stroke(icon, 16.0, icon_color, stroke)),
+                .map(|icon| icon_stroke(icon, ICON, icon_color, stroke)),
         )
         .child(
             div()
@@ -76,23 +92,28 @@ pub fn render(item: &MenuItem, index: usize, look: Look) -> Stateful<gpui_kit::D
                 .child(item.label.clone()),
         )
         .when(look.check > 0.0, |row| {
-            let width = ((check_reach(look.check) + 1.0) / 24.0 * 16.0).min(16.0);
+            let width = ((check_reach(look.check) + 1.0) / LUCIDE_BOX * ICON).min(ICON);
             row.child(
                 div()
                     .flex_none()
                     .w(px(width))
-                    .h(px(16.0))
+                    .h(px(ICON))
                     .overflow_hidden()
-                    .child(icon_stroke(Icon::Check, 16.0, theme::ink(), 2.0)),
+                    .child(icon_stroke(Icon::Check, ICON, theme::ink(), CHECK_STROKE)),
             )
         })
         .when(item.submenu.is_some(), |row| {
             row.child(
                 div()
                     .absolute()
-                    .right(px(8.0))
-                    .top(px((ITEM_HEIGHT - 14.0) / 2.0))
-                    .child(icon_stroke(Icon::ChevronRight, 14.0, theme::muted(), 1.8)),
+                    .right(px(CHEVRON_INSET))
+                    .top(px((ITEM_HEIGHT - CHEVRON) / 2.0))
+                    .child(icon_stroke(
+                        Icon::ChevronRight,
+                        CHEVRON,
+                        theme::muted(),
+                        theme::ICON_STROKE,
+                    )),
             )
         })
 }

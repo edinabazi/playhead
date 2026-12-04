@@ -20,6 +20,9 @@ use crate::widgets::drop_line::drop_line;
 use crate::widgets::now_playing::NowPlayingBars;
 use crate::widgets::{icon::icon, Icon};
 
+/// A row being dragged dims to this.
+const DRAGGING_OPACITY: f32 = 0.35;
+
 pub const ROW_HEIGHT: f32 = 56.0;
 /// The remove button over a row's right end.
 const REMOVE: f32 = 24.0;
@@ -131,7 +134,7 @@ impl QueuePanel {
             .px(px(theme::SPACE_4))
             .rounded(px(theme::RADIUS_MD))
             .hover(|style| style.bg(theme::hover_tint()))
-            .when(dragging, |row| row.opacity(0.35))
+            .when(dragging, |row| row.opacity(DRAGGING_OPACITY))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if event.click_count() >= 2 {
                     let id = play_id.clone();

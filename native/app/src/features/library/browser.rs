@@ -1,19 +1,21 @@
-//! The Artists and Albums lists in library mode (`LibraryBrowser.tsx`): 54 px rows, click to
-//! select, double-click to open.
+//! The Artists and Albums lists in library mode (`LibraryBrowser.tsx`): track-list rows (art, a
+//! body title over a footnote line, a caption count), click to select, double-click to open.
 
 use gpui_kit::{
-    div, prelude::*, px, uniform_list, Context, Entity, FontWeight, IntoElement, ParentElement,
-    Render, SharedString, Styled, Subscription, Window,
+    div, prelude::*, px, uniform_list, Context, Entity, IntoElement, ParentElement, Render,
+    SharedString, Styled, Subscription, Window,
 };
 use playhead_core::library::{AlbumSummary, ArtistSummary};
 use playhead_model::records::{SelectedSource, SourceType};
 
 use super::collection_art::collection_art;
 use crate::stores::{LibraryEvent, LibraryStore};
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
 
-const ROW_HEIGHT: f32 = 54.0;
+/// The chevron's box and glyph at a row's end.
+const CHEVRON_BOX: f32 = 32.0;
+const CHEVRON: f32 = 16.0;
 
 enum Items {
     Artists(Vec<ArtistSummary>),
@@ -107,7 +109,8 @@ impl LibraryBrowser {
                 };
                 (
                     artist.id.clone(),
-                    collection_art(&srcs, Icon::User, 40.0, 12.0).into_any_element(),
+                    collection_art(&srcs, Icon::User, theme::ART_ROW, theme::RADIUS_SM)
+                        .into_any_element(),
                     artist.name.clone(),
                     "Artist".to_string(),
                     artist.track_count,
@@ -126,7 +129,8 @@ impl LibraryBrowser {
                 let srcs: Vec<String> = album.artwork_src.iter().cloned().collect();
                 (
                     album.id.clone(),
-                    collection_art(&srcs, Icon::Music, 40.0, 12.0).into_any_element(),
+                    collection_art(&srcs, Icon::Music, theme::ART_ROW, theme::RADIUS_SM)
+                        .into_any_element(),
                     album.title.clone(),
                     subtitle,
                     album.track_count,
@@ -143,19 +147,21 @@ impl LibraryBrowser {
                 .w_full()
                 .flex()
                 .items_center()
-                .h(px(ROW_HEIGHT))
-                .px(px(10.0))
-                .rounded(px(16.0))
-                .when(selected, |row| row.bg(theme::white(0.15)))
-                .when(!selected, |row| row.hover(|s| s.bg(theme::white(0.045))))
+                .h(px(theme::ROW_TRACK))
+                .px(px(theme::SPACE_5))
+                .rounded(px(theme::RADIUS_SM))
+                .when(selected, |row| row.bg(theme::wash_tint()))
+                .when(!selected, |row| {
+                    row.hover(|style| style.bg(theme::hover_tint()))
+                })
                 .child(
                     div()
                         .flex()
                         .flex_1()
                         .min_w_0()
                         .items_center()
-                        .gap(px(12.0))
-                        .pr(px(24.0))
+                        .gap(px(theme::ART_TEXT_GAP))
+                        .pr(px(theme::SPACE_8))
                         .child(art)
                         .child(
                             div()
@@ -165,19 +171,15 @@ impl LibraryBrowser {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_size(px(14.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .line_height(px(14.0 * 1.18))
+                                        .text_style(TextStyle::Body)
+                                        .text_color(theme::ink())
                                         .child(title),
                                 )
                                 .child(
                                     div()
-                                        .mt(px(4.0))
                                         .truncate()
-                                        .text_size(px(13.0))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .line_height(px(13.0 * 1.25))
-                                        .text_color(theme::text_secondary())
+                                        .text_style(TextStyle::Footnote)
+                                        .text_color(theme::muted())
                                         .child(subtitle),
                                 ),
                         ),
@@ -187,14 +189,9 @@ impl LibraryBrowser {
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap(px(if matches!(self.items, Items::Albums(_)) {
-                            16.0
-                        } else {
-                            0.0
-                        }))
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme::text_secondary())
+                        .gap(px(theme::SPACE_3))
+                        .text_style(TextStyle::Caption)
+                        .text_color(theme::muted())
                         .child(format!(
                             "{count} {}",
                             if count == 1 { "track" } else { "tracks" }
@@ -202,10 +199,10 @@ impl LibraryBrowser {
                         .child(
                             div()
                                 .flex()
-                                .size(px(32.0))
+                                .size(px(CHEVRON_BOX))
                                 .items_center()
                                 .justify_center()
-                                .child(icon(Icon::ChevronRight, 17.0, theme::text_secondary())),
+                                .child(icon(Icon::ChevronRight, CHEVRON, theme::muted())),
                         ),
                 )
                 .on_click(move |event, _, cx| {
@@ -227,6 +224,6 @@ impl Render for LibraryBrowser {
             }),
         )
         .flex_1()
-        .pr(px(8.0))
+        .pr(px(theme::SPACE_3))
     }
 }

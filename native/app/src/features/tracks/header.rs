@@ -20,6 +20,9 @@ use crate::widgets::icon::{icon, Icon};
 use crate::widgets::menu::{self, MenuItem, MenuMotion, MenuSpec, Placement};
 use crate::widgets::tooltip::{tooltip_fixed, Side};
 
+/// An unsorted column's arrow, shown faintly while its head is hovered.
+const HINT_OPACITY: f32 = 0.6;
+
 #[derive(Clone, Debug)]
 pub enum HeaderAction {
     Sort(TrackColumn),
@@ -165,7 +168,9 @@ impl TrackListHeader {
                         div()
                             .flex_none()
                             .when(direction.is_none(), |arrow| {
-                                arrow.opacity(0.0).group_hover(group, |s| s.opacity(0.6))
+                                arrow
+                                    .opacity(0.0)
+                                    .group_hover(group, |s| s.opacity(HINT_OPACITY))
                             })
                             .child(icon(
                                 arrow,
@@ -242,14 +247,17 @@ impl RenderOnce for TrackListHeader {
     }
 }
 
-/// `!h-7 !w-7` with the icon at stroke 1.5.
+/// A 28 px ghost button.
+const COLUMNS_BUTTON: f32 = 28.0;
+
+/// `!h-7 !w-7`.
 fn columns_button(open: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
     let tooltip = (!open).then(|| SharedString::from("Choose columns"));
     ghost_icon_button(
         "columns-menu",
         Icon::Columns3,
-        28.0,
-        1.5,
+        COLUMNS_BUTTON,
+        theme::ICON_STROKE,
         open,
         false,
         tooltip,

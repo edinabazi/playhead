@@ -14,6 +14,9 @@ use crate::widgets::drag_pill::DragPill;
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::tooltip::{tooltip_fixed, Side};
 
+/// A section being dragged dims to this.
+const DRAGGING_OPACITY: f32 = 0.55;
+
 /// A group header being dragged to reorder the sidebar.
 #[derive(Clone, Copy, Debug)]
 pub struct DraggedGroup(pub SidebarGroupId);
@@ -165,7 +168,7 @@ impl RenderOnce for SidebarGroup {
         }
         section
             .group(group.clone())
-            .when(self.dragging, |section| section.opacity(0.55))
+            .when(self.dragging, |section| section.opacity(DRAGGING_OPACITY))
             .flex()
             .flex_col()
             .child(

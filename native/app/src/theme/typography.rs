@@ -22,8 +22,6 @@ pub enum TextStyle {
     Callout,
     /// A page's name: the folder, the playlist, the settings pane.
     Title,
-    /// Empty states and first run only.
-    Display,
 }
 
 impl TextStyle {
@@ -34,7 +32,6 @@ impl TextStyle {
             Self::Body | Self::BodyMedium => 14.5,
             Self::Callout => 16.5,
             Self::Title => 21.5,
-            Self::Display => 29.5,
         }
     }
 
@@ -45,7 +42,6 @@ impl TextStyle {
             Self::Body | Self::BodyMedium => 19.5,
             Self::Callout => 21.5,
             Self::Title => 25.5,
-            Self::Display => 33.5,
         }
     }
 
@@ -53,7 +49,7 @@ impl TextStyle {
         match self {
             Self::Caption | Self::Footnote | Self::Body => FontWeight::NORMAL,
             Self::BodyMedium => FontWeight::MEDIUM,
-            Self::Callout | Self::Title | Self::Display => FontWeight::SEMIBOLD,
+            Self::Callout | Self::Title => FontWeight::SEMIBOLD,
         }
     }
 
@@ -64,7 +60,6 @@ impl TextStyle {
             match self {
                 Self::Callout => -0.005,
                 Self::Title => -0.01,
-                Self::Display => -0.02,
                 _ => 0.0,
             }
         } else {
@@ -74,7 +69,6 @@ impl TextStyle {
                 Self::Body | Self::BodyMedium => -0.01,
                 Self::Callout => -0.014,
                 Self::Title => -0.02,
-                Self::Display => -0.025,
             }
         }
     }
@@ -99,6 +93,6 @@ mod tests {
     fn line_heights_match_the_design_system() {
         assert_eq!(TextStyle::Caption.line_height(), 16.5);
         assert_eq!(TextStyle::Body.line_height(), 19.5);
-        assert_eq!(TextStyle::Display.line_height(), 33.5);
+        assert_eq!(TextStyle::Title.line_height(), 25.5);
     }
 }

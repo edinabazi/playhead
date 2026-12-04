@@ -15,6 +15,9 @@ use crate::widgets::motion::now;
 use crate::window::no_drag;
 use playhead_model::motion::Rect;
 
+/// The submenu's bridge: room the pointer crosses without closing it.
+const BRIDGE: f32 = 8.0;
+
 impl MenuView {
     fn panel(
         &mut self,
@@ -106,7 +109,7 @@ impl MenuView {
         let view = open.view.read(cx);
         let layout = view.layout.borrow();
         let (width, height) = layout.size;
-        let bridge = 9.0;
+        let bridge = BRIDGE + 1.0;
         let left = f32::from(layout.origin.x) - if open.opens_left { 1.0 } else { bridge };
         let bounds = Bounds::new(
             point(px(left), layout.origin.y - px(1.0)),
@@ -160,8 +163,8 @@ impl Render for MenuView {
             return div()
                 .id("submenu")
                 .occlude()
-                .when(opens_left, |wrapper| wrapper.pr(px(8.0)))
-                .when(!opens_left, |wrapper| wrapper.pl(px(8.0)))
+                .when(opens_left, |wrapper| wrapper.pr(px(BRIDGE)))
+                .when(!opens_left, |wrapper| wrapper.pl(px(BRIDGE)))
                 .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
                     this.wrapper_hover(*hovered, window, cx)
                 }))

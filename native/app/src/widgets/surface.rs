@@ -17,6 +17,17 @@ pub fn overlay_shadow() -> Vec<BoxShadow> {
     .blur_radius(px(theme::SHADOW_OVERLAY_BLUR))]
 }
 
+/// The smaller shadow under things that float over the content (the drag pill, a marker's
+/// bubble).
+pub fn floating_shadow() -> Vec<BoxShadow> {
+    vec![BoxShadow::new(
+        px(0.0),
+        px(theme::SHADOW_FLOATING_Y),
+        theme::shadow_floating(),
+    )
+    .blur_radius(px(theme::SHADOW_FLOATING_BLUR))]
+}
+
 /// The ring and shadow both surfaces share, over `background`.
 fn raised<E: Styled>(element: E, background: gpui_kit::Hsla) -> E {
     element

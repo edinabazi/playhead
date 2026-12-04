@@ -341,7 +341,7 @@ impl Render for SettingsDialog {
             .flex()
             .items_center()
             .justify_center()
-            .px(px(20.0))
+            .px(px(theme::SPACE_7))
             .when(!previewing, |backdrop| backdrop.bg(theme::scrim()))
             .occlude()
             .when(!exiting, |backdrop| {

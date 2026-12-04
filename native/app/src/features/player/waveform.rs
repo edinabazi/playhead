@@ -20,6 +20,9 @@ use super::waveform_motion;
 use crate::stores::PlaybackStore;
 use crate::theme;
 
+/// The playhead's width.
+const CURSOR_WIDTH: f32 = 2.0;
+
 pub const WAVEFORM_HEIGHT: f32 = 60.0;
 
 #[derive(IntoElement)]
@@ -80,7 +83,7 @@ fn paint_bars(
     window.paint_quad(fill(
         Bounds::new(
             point(px(f32::from(bounds.origin.x) + cursor), bounds.origin.y),
-            size(px(2.0), bounds.size.height),
+            size(px(CURSOR_WIDTH), bounds.size.height),
         ),
         theme::ink().opacity(shown),
     ));

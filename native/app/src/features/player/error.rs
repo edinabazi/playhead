@@ -1,14 +1,14 @@
 //! The box that covers the waveform when a track cannot play (`PlaybackError.tsx`).
 
-use gpui_kit::{
-    div, px, App, ClickEvent, FontWeight, IntoElement, ParentElement, RenderOnce, Styled, Window,
-};
+use gpui_kit::{div, px, App, ClickEvent, IntoElement, ParentElement, RenderOnce, Styled, Window};
 
 use playhead_model::failure::PlaybackFailure;
 
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::button::{Button, ButtonSize, ButtonVariant};
 use crate::widgets::icon::{icon, Icon};
+
+const ICON: f32 = 16.0;
 
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -26,16 +26,16 @@ impl RenderOnce for PlaybackError {
             .inset_0()
             .flex()
             .items_center()
-            .gap(px(12.0))
-            .px(px(12.0))
-            .rounded(px(12.0))
+            .gap(px(theme::SPACE_5))
+            .px(px(theme::SPACE_5))
+            .rounded(px(theme::RADIUS_MD))
             .border_1()
-            .border_color(theme::white(0.08))
-            .bg(theme::white(0.035))
+            .border_color(theme::hairline())
+            .bg(theme::card())
             .child(
                 div()
                     .flex_none()
-                    .child(icon(Icon::Info, 17.0, theme::text_secondary())),
+                    .child(icon(Icon::Info, ICON, theme::muted())),
             )
             .child(
                 div()
@@ -43,17 +43,15 @@ impl RenderOnce for PlaybackError {
                     .min_w_0()
                     .child(
                         div()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .line_height(px(14.0))
+                            .text_style(TextStyle::Footnote)
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(theme::ink())
                             .child(self.failure.title),
                     )
                     .child(
                         div()
-                            .mt(px(4.0))
-                            .text_size(px(11.0))
-                            .line_height(px(14.0))
-                            .text_color(theme::text_secondary())
+                            .text_style(TextStyle::Caption)
+                            .text_color(theme::muted())
                             .child(self.failure.message),
                     ),
             )

@@ -17,6 +17,17 @@ use crate::widgets::icon::{icon, Icon};
 /// What a drag on the waveform is doing to the loop, and where a new loop began.
 pub type DragState = Rc<Cell<Option<(LoopDrag, f64)>>>;
 
+/// An edge's grab area, reaching 5 px out past the band.
+const EDGE_WIDTH: f32 = 8.0;
+const EDGE_OUTSET: f32 = 5.0;
+/// The band: an ink edge and an ink tint.
+const EDGE_ALPHA: f32 = 0.8;
+const BAND_ALPHA: f32 = 0.15;
+/// The clear button in the band's top-right corner.
+const CLEAR: f32 = 16.0;
+const CLEAR_ICON: f32 = 10.0;
+const CLEAR_ALPHA: f32 = 0.8;
+
 fn edge(id: &'static str, kind: LoopDrag, drag: &DragState) -> impl IntoElement {
     let drag = drag.clone();
     div()
@@ -24,9 +35,9 @@ fn edge(id: &'static str, kind: LoopDrag, drag: &DragState) -> impl IntoElement 
         .absolute()
         .top_0()
         .bottom_0()
-        .w(px(8.0))
-        .when(kind == LoopDrag::Start, |edge| edge.left(px(-5.0)))
-        .when(kind == LoopDrag::End, |edge| edge.right(px(-5.0)))
+        .w(px(EDGE_WIDTH))
+        .when(kind == LoopDrag::Start, |edge| edge.left(px(-EDGE_OUTSET)))
+        .when(kind == LoopDrag::End, |edge| edge.right(px(-EDGE_OUTSET)))
         .cursor_ew_resize()
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             drag.set(Some((kind, 0.0)));
@@ -55,24 +66,24 @@ pub fn overlay(
         .left(relative(left))
         .w(relative(width))
         .border_x_2()
-        .border_color(theme::primary_alpha(0.8))
-        .bg(theme::primary_alpha(0.15))
+        .border_color(theme::alpha(theme::ink(), EDGE_ALPHA))
+        .bg(theme::alpha(theme::ink(), BAND_ALPHA))
         .child(edge("loop-start", LoopDrag::Start, drag))
         .child(edge("loop-end", LoopDrag::End, drag))
         .child(
             div()
                 .id("loop-clear")
                 .absolute()
-                .top(px(4.0))
-                .right(px(4.0))
-                .size(px(16.0))
+                .top(px(theme::SPACE_2))
+                .right(px(theme::SPACE_2))
+                .size(px(CLEAR))
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .bg(theme::black(0.6))
-                .hover(|button| button.bg(theme::black(0.8)))
-                .child(icon(Icon::X, 10.0, theme::primary()))
+                .bg(theme::alpha(theme::ink(), CLEAR_ALPHA))
+                .hover(|button| button.bg(theme::ink()))
+                .child(icon(Icon::X, CLEAR_ICON, theme::on_ink()))
                 .tooltip(move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
                 })

@@ -17,6 +17,15 @@ use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::motion;
 
+/// The pill, its speaker icon and the 100 % tick above it once boost goes past it.
+const HEIGHT: f32 = 28.0;
+const SPEAKER: f32 = 15.0;
+const TICK_HEIGHT: f32 = 4.0;
+const TICK_TOP: f32 = 6.0;
+/// The value bubble: this far above the pill, centred in this width on the pointer.
+const BUBBLE_RISE: f32 = 30.0;
+const BUBBLE_WIDTH: f32 = 80.0;
+
 pub const VOLUME_WIDTH: f32 = 152.0;
 
 #[derive(IntoElement)]
@@ -75,7 +84,7 @@ impl RenderOnce for VolumeScrubber {
             .relative()
             .flex()
             .w(px(width))
-            .h(px(28.0))
+            .h(px(HEIGHT))
             .items_center()
             .gap(px(theme::SPACE_5))
             .px(px(theme::SPACE_5))
@@ -107,7 +116,7 @@ impl RenderOnce for VolumeScrubber {
             .child(
                 div()
                     .id("mute")
-                    .child(icon(speaker, 15.0, color))
+                    .child(icon(speaker, SPEAKER, color))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click({
                         let playback = self.playback.clone();
@@ -117,20 +126,20 @@ impl RenderOnce for VolumeScrubber {
             .child(div().flex_1())
             .child(format!("{}%", (shown * 100.0).round()));
         let scrubber = pointer(scrubber, &state, &bounds, &self.playback, max);
-        // The bubble sits outside the clipped pill, 30 px above it, centred on the pointer.
+        // The bubble sits outside the clipped pill, above it, centred on the pointer.
         let bubble = frame.bubble.map(|(at, value, opacity, y)| {
             div()
                 .absolute()
-                .top(px(-30.0 + y))
-                .left(px(at * width - 40.0))
-                .w(px(80.0))
+                .top(px(-BUBBLE_RISE + y))
+                .left(px(at * width - BUBBLE_WIDTH / 2.0))
+                .w(px(BUBBLE_WIDTH))
                 .flex()
                 .justify_center()
                 .opacity(opacity)
                 .child(
                     div()
-                        .px(px(8.0))
-                        .py(px(4.0))
+                        .px(px(theme::SPACE_3))
+                        .py(px(theme::SPACE_2))
                         .rounded(px(theme::RADIUS_SM))
                         .bg(theme::ink())
                         .text_style(TextStyle::Caption)
@@ -142,10 +151,10 @@ impl RenderOnce for VolumeScrubber {
         let tick = (max > 1.0).then(|| {
             div()
                 .absolute()
-                .top(px(-6.0))
+                .top(px(-TICK_TOP))
                 .left(px(width / max as f32))
                 .w(px(1.0))
-                .h(px(4.0))
+                .h(px(TICK_HEIGHT))
                 .bg(theme::line_strong())
         });
         div()

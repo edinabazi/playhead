@@ -10,6 +10,10 @@ use playhead_model::bars::{self, BarPose, DELAYS, TICK};
 use crate::theme;
 
 const HEIGHTS: [f32; 4] = [5.0, 10.0, 7.0, 13.0];
+/// Each bar's width and corner, and the gap between bars.
+const BAR_WIDTH: f32 = 2.0;
+const BAR_RADIUS: f32 = 1.0;
+const BAR_GAP: f32 = 1.5;
 
 /// The time to draw the bars at: none in the background, where they rest.
 pub fn bars_time(window: &Window) -> Option<f64> {
@@ -51,18 +55,18 @@ impl RenderOnce for NowPlayingBars {
             .size(px(self.size))
             .items_center()
             .justify_center()
-            .gap(px(1.5))
+            .gap(px(BAR_GAP))
             .children(self.heights.into_iter().zip(DELAYS).map(|(height, delay)| {
                 let BarPose { scale, opacity } = match time {
                     Some(time) => bars::sample(time, delay),
                     None => bars::resting(delay),
                 };
                 div()
-                    .w(px(2.0))
+                    .w(px(BAR_WIDTH))
                     .h(px(height * scale))
-                    .rounded(px(1.0))
+                    .rounded(px(BAR_RADIUS))
                     .opacity(opacity)
-                    .bg(theme::primary())
+                    .bg(theme::ink())
             }))
     }
 }

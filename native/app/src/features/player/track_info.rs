@@ -12,6 +12,9 @@ use super::swap::{Frame, Shown};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::artwork::Artwork;
 
+/// A tag pill's widest.
+const PILL_MAX_WIDTH: f32 = 92.0;
+
 const COVER: f32 = theme::ART_PLAYER;
 
 /// The 56 px cover: the old one and the new one crossfade on top of each other.
@@ -119,7 +122,7 @@ fn block(shown: &Shown, row: Option<Pose>, artist_pose: Option<Pose>) -> Div {
 fn pill(text: String) -> impl IntoElement {
     div()
         .flex_none()
-        .max_w(px(92.0))
+        .max_w(px(PILL_MAX_WIDTH))
         .truncate()
         .rounded(px(theme::RADIUS_FULL))
         .bg(theme::wash_tint())
@@ -140,7 +143,7 @@ fn tag_pills(tags: &[String]) -> Option<impl IntoElement> {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(4.0))
+            .gap(px(theme::SPACE_2))
             .children(tags.iter().take(3).map(|tag| pill(tag.clone())))
             .when(hidden > 0, |row| row.child(pill(format!("+{hidden}")))),
     )

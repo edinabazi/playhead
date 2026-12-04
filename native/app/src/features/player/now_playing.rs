@@ -21,6 +21,10 @@ use crate::widgets::tooltip::Side;
 use crate::widgets::{Icon, IconButton};
 use crate::window::no_drag;
 
+/// The player's top-row buttons and their icons.
+pub const TOOL_BUTTON: f32 = 36.0;
+const TOOL_ICON: f32 = 19.0;
+
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 pub struct NowPlayingActions {
@@ -158,8 +162,8 @@ pub fn player_button(
 ) -> IconButton {
     IconButton::new(id, icon)
         .halo(IconMotion::Default)
-        .size(36.0)
-        .icon_size(19.0)
+        .size(TOOL_BUTTON)
+        .icon_size(TOOL_ICON)
         .active(active)
         .tooltip(tooltip)
 }

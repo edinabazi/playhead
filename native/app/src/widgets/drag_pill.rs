@@ -21,12 +21,7 @@ pub fn pill() -> gpui_kit::Div {
         .border_1()
         .border_color(theme::hairline())
         .bg(theme::glass())
-        .shadow(vec![gpui_kit::BoxShadow::new(
-            px(0.0),
-            px(theme::SHADOW_FLOATING_Y),
-            theme::shadow_overlay(),
-        )
-        .blur_radius(px(theme::SHADOW_FLOATING_BLUR))])
+        .shadow(crate::widgets::surface::floating_shadow())
         .text_style(TextStyle::Caption)
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::ink())

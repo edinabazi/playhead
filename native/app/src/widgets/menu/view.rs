@@ -18,6 +18,10 @@ use super::presence::Presence;
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::motion::now;
 
+/// A shortcut beside an item's label, and how close a menu may come to the window's edge.
+const DETAIL_TEXT: f32 = 10.0;
+const WINDOW_MARGIN: f32 = 8.0;
+
 /// Where the items were last painted: the panel's padding-box origin in the window, and each
 /// item's rect inside it (the coordinates the highlight is placed in).
 #[derive(Default)]
@@ -257,8 +261,8 @@ impl MenuView {
                     div()
                         .font_family(theme::mono_family())
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .text_size(px(10.0))
-                        .text_color(theme::faint())
+                        .text_size(px(DETAIL_TEXT))
+                        .text_color(theme::muted())
                         .child(detail)
                 }))
                 .into_any_element(),
@@ -303,7 +307,7 @@ impl MenuView {
                 anchored()
                     .anchor(anchor)
                     .position(point(px(x), px(top)))
-                    .snap_to_window_with_margin(px(8.0))
+                    .snap_to_window_with_margin(px(WINDOW_MARGIN))
                     .child(open.view.clone()),
             )
             .with_priority(11)

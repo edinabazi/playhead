@@ -50,16 +50,17 @@ struct TooltipView {
     offset: f32,
 }
 
-/// The pill's width: the 11 px medium label, 10 px padding and a 1 px border each side.
+/// The pill's width: the Caption medium label, its padding and a 1 px border each side.
 fn width(text: &SharedString, window: &Window) -> f32 {
     let mut style = window.text_style();
     style.font_family = theme::sans_family();
     style.font_weight = gpui_kit::FontWeight::MEDIUM;
     let run = style.to_run(text.len());
-    let line = window
-        .text_system()
-        .shape_line(text.clone(), px(11.0), &[run], None);
-    f32::from(line.width) + 22.0
+    let line =
+        window
+            .text_system()
+            .shape_line(text.clone(), px(TextStyle::Caption.size()), &[run], None);
+    f32::from(line.width) + 2.0 * (theme::SPACE_3 + 1.0)
 }
 
 impl Render for TooltipView {

@@ -17,6 +17,17 @@ use crate::theme;
 const FRAME: Duration = Duration::from_millis(33);
 const UNLIT_ALPHA: f32 = 0.12;
 const LABELS: [&str; 2] = ["L", "R"];
+/// The panel's corners, and a segment's corners and halo (which stands in for the canvas glow).
+const PANEL_RADIUS: f32 = 10.0;
+const SEGMENT_RADIUS: f32 = 1.5;
+const HALO: f32 = 1.5;
+const HALO_RADIUS: f32 = 3.0;
+const HALO_ALPHA: f32 = 0.28;
+/// Labels: 11 px mono on a 12 px line, the dB marks centred in 24 px, L and R 8 px in.
+const LABEL_TEXT: f32 = 11.0;
+const LABEL_LINE: f32 = 12.0;
+const LABEL_WIDTH: f32 = 24.0;
+const LABEL_INSET: f32 = 8.0;
 
 pub struct LevelsMeter {
     playback: Entity<PlaybackStore>,
@@ -98,9 +109,9 @@ fn paint(bounds: Bounds<Pixels>, channels: [Channel; 2], window: &mut Window) {
                 at(layout.panel_x, 0.0),
                 size(px(layout.panel_width), px(levels::METER_HEIGHT)),
             ),
-            theme::meter_background(),
+            theme::frame(),
         )
-        .corner_radii(px(10.0)),
+        .corner_radii(px(PANEL_RADIUS)),
     );
     let count = layout.segment_count;
     for (row, channel) in channels.iter().enumerate() {
@@ -111,19 +122,18 @@ fn paint(bounds: Bounds<Pixels>, channels: [Channel; 2], window: &mut Window) {
             let on = index < lit || hold == Some(index);
             let x = layout.segment_x(index);
             if on {
-                // A soft halo stands in for the canvas glow.
                 window.paint_quad(
                     fill(
                         Bounds::new(
-                            at(x - 1.5, top - 1.5),
+                            at(x - HALO, top - HALO),
                             size(
-                                px(layout.segment_width + 3.0),
-                                px(levels::SEGMENT_HEIGHT + 3.0),
+                                px(layout.segment_width + 2.0 * HALO),
+                                px(levels::SEGMENT_HEIGHT + 2.0 * HALO),
                             ),
                         ),
-                        segment_color(index, count, 0.28),
+                        segment_color(index, count, HALO_ALPHA),
                     )
-                    .corner_radii(px(3.0)),
+                    .corner_radii(px(HALO_RADIUS)),
                 );
             }
             let alpha = if on { 1.0 } else { UNLIT_ALPHA };
@@ -135,7 +145,7 @@ fn paint(bounds: Bounds<Pixels>, channels: [Channel; 2], window: &mut Window) {
                     ),
                     segment_color(index, count, alpha),
                 )
-                .corner_radii(px(1.5)),
+                .corner_radii(px(SEGMENT_RADIUS)),
             );
         }
     }
@@ -150,21 +160,28 @@ impl Render for LevelsMeter {
         let label = |text: String, x: f32, y: f32, centered: bool| {
             div()
                 .absolute()
-                .top(px(y - 6.0))
-                .left(px(if centered { x - 12.0 } else { x }))
-                .when(centered, |label| label.w(px(24.0)).flex().justify_center())
-                .text_size(px(11.0))
-                .line_height(px(12.0))
+                .top(px(y - LABEL_LINE / 2.0))
+                .left(px(if centered { x - LABEL_WIDTH / 2.0 } else { x }))
+                .when(centered, |label| {
+                    label.w(px(LABEL_WIDTH)).flex().justify_center()
+                })
+                .text_size(px(LABEL_TEXT))
+                .line_height(px(LABEL_LINE))
                 .font_family(theme::mono_family())
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .text_color(theme::meter_label())
+                .text_color(theme::muted())
                 .child(text)
         };
         let mut labels = Vec::new();
         if measured {
             for (row, text) in LABELS.iter().enumerate() {
                 let y = layout.row_tops[row] + levels::SEGMENT_HEIGHT / 2.0;
-                labels.push(label(text.to_string(), layout.panel_x + 8.0, y, false));
+                labels.push(label(
+                    text.to_string(),
+                    layout.panel_x + LABEL_INSET,
+                    y,
+                    false,
+                ));
             }
             for (db, x) in layout.scale() {
                 labels.push(label(db.to_string(), x, levels::METER_HEIGHT / 2.0, true));

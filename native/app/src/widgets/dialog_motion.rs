@@ -12,6 +12,10 @@ use playhead_model::motion::{CubicBezier, Transition};
 
 use super::motion::{self, Track};
 
+/// How far a dialog drops as it leaves, and rises from as it arrives.
+const EXIT_DROP: f32 = 10.0;
+const ENTER_RISE: f32 = 18.0;
+
 /// `dialogOverlayMotion`: `{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }`.
 fn overlay() -> Transition {
     Transition::tween(0.16, CubicBezier(0.22, 1.0, 0.36, 1.0))
@@ -91,7 +95,7 @@ where
             tracks,
             cx,
             |el, index, p| match index {
-                0 => el.top(px(10.0 * p)),
+                0 => el.top(px(EXIT_DROP * p)),
                 _ => el.opacity(1.0 - p.clamp(0.0, 1.0)),
             },
         )
@@ -103,7 +107,7 @@ where
             tracks,
             cx,
             |el, index, p| match index {
-                0 => el.top(px(18.0 * (1.0 - p))),
+                0 => el.top(px(ENTER_RISE * (1.0 - p))),
                 _ => el.opacity(p.clamp(0.0, 1.0)),
             },
         )

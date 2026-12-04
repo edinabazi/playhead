@@ -16,6 +16,17 @@ use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::Icon;
 use crate::window::no_drag;
 
+/// Previous and next are smaller than the shuffle and repeat icons beside them.
+const SKIP_ICON: f32 = 16.0;
+const MODE_ICON: f32 = 20.0;
+/// The "1" badge on repeat-one, in the button's top-right corner.
+const BADGE: f32 = 12.0;
+const BADGE_TEXT: f32 = 8.0;
+/// The LIM badge's type size.
+const LIMITER_TEXT: f32 = 10.0;
+/// While the limiter works its ring is danger at this alpha.
+const LIMITER_RING_ALPHA: f32 = 0.6;
+
 #[derive(IntoElement)]
 pub struct Transport {
     pub info: String,
@@ -58,7 +69,7 @@ impl Transport {
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(12.0))
+            .gap(px(theme::SPACE_5))
             .child(
                 player_button(
                     "shuffle",
@@ -70,7 +81,7 @@ impl Transport {
                         "Shuffle"
                     },
                 )
-                .icon_size(20.0)
+                .icon_size(MODE_ICON)
                 .halo(IconMotion::Shrink)
                 .on_click(act(&self.playback, |playback, cx| {
                     playback.toggle_shuffle(cx)
@@ -80,10 +91,10 @@ impl Transport {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(px(theme::SPACE_2 + theme::SPACE_1))
                     .child(
                         player_button("previous", Icon::SkipBackFilled, false, "Previous")
-                            .icon_size(16.0)
+                            .icon_size(SKIP_ICON)
                             .halo(IconMotion::Previous)
                             .disabled(!enabled)
                             .on_click(act(&self.playback, |playback, cx| playback.step(-1, cx))),
@@ -91,7 +102,7 @@ impl Transport {
                     .child(self.play_button(window, cx))
                     .child(
                         player_button("next", Icon::SkipForwardFilled, false, "Next")
-                            .icon_size(16.0)
+                            .icon_size(SKIP_ICON)
                             .halo(IconMotion::Next)
                             .disabled(!enabled)
                             .on_click(act(&self.playback, |playback, cx| playback.step(1, cx))),
@@ -107,7 +118,7 @@ impl Transport {
                             self.repeat != RepeatMode::Off,
                             repeat_title,
                         )
-                        .icon_size(20.0)
+                        .icon_size(MODE_ICON)
                         .halo(IconMotion::Shrink)
                         .on_click(act(&self.playback, |playback, cx| {
                             playback.cycle_repeat(cx)
@@ -117,15 +128,15 @@ impl Transport {
                         button.child(
                             div()
                                 .absolute()
-                                .top(px(4.0))
-                                .right(px(4.0))
+                                .top(px(theme::SPACE_2))
+                                .right(px(theme::SPACE_2))
                                 .flex()
-                                .size(px(12.0))
+                                .size(px(BADGE))
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(theme::RADIUS_FULL))
                                 .bg(theme::ink())
-                                .text_size(px(8.0))
+                                .text_size(px(BADGE_TEXT))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(theme::on_ink())
                                 .child("1"),
@@ -140,7 +151,12 @@ impl RenderOnce for Transport {
         let max = if self.boost { 2.0 } else { 1.0 };
         let limiter = (self.boost || self.limiter).then(|| {
             let (border, bg, text) = if self.limiter {
-                theme::limiter_active()
+                let danger = theme::danger();
+                (
+                    theme::alpha(danger, LIMITER_RING_ALPHA),
+                    theme::alpha(danger, 0.0),
+                    danger,
+                )
             } else {
                 (
                     theme::hairline(),
@@ -153,10 +169,10 @@ impl RenderOnce for Transport {
                 .border_1()
                 .border_color(border)
                 .bg(bg)
-                .px(px(4.0))
-                .py(px(2.0))
+                .px(px(theme::SPACE_2))
+                .py(px(theme::SPACE_1))
                 .font_family(theme::mono_family())
-                .text_size(px(10.0))
+                .text_size(px(LIMITER_TEXT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(text)
                 .child("LIM")
@@ -182,7 +198,7 @@ impl RenderOnce for Transport {
                     .flex_1()
                     .justify_end()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(theme::SPACE_3))
                     .children(limiter)
                     .child(VolumeScrubber {
                         volume: self.volume,

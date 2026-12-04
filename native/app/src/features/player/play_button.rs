@@ -1,18 +1,27 @@
-//! The 48 px white play button (`Player.tsx`): it grows, lifts and casts a glow on hover, sinks
+//! The 48 px ink play button (`Player.tsx`): it grows, lifts and casts a glow on hover, sinks
 //! when pressed, and its triangle folds into the pause bars. GPUI cannot scale an element, so
 //! the circle is redrawn at the scaled size around its centre, and the icon is two polygons.
 
 use gpui_kit::{
-    canvas, div, point, prelude::*, px, App, BoxShadow, ElementId, Entity, Hsla, IntoElement,
+    canvas, div, point, prelude::*, px, App, BoxShadow, ElementId, Entity, IntoElement,
     MouseButton, ParentElement, PathBuilder, Styled, Window,
 };
 use playhead_model::motion::buttons::{self, play_button as value};
 use playhead_model::motion::{Animated, Gesture, Pressable};
 
+use crate::theme;
 use crate::widgets::motion;
 
 const SIZE: f32 = 48.0;
 const ICON: f32 = 24.0;
+/// The hover glow: drop and blur at full lift, and the alphas of the glow and the ring.
+const GLOW_Y: f32 = 14.0;
+const GLOW_BLUR: f32 = 34.0;
+const GLOW_ALPHA: f32 = 0.14;
+const RING_ALPHA: f32 = 0.46;
+/// Paused, the triangle sits 1 px right of centre (`translate-x-px`).
+const NUDGE: f32 = 1.0;
+const DISABLED_OPACITY: f32 = 0.5;
 
 struct PlayState {
     press: Pressable,
@@ -66,7 +75,7 @@ pub fn play_button(
         .top(px(at(value::Y)))
         .flex_none()
         .size(px(SIZE))
-        .when(!enabled, |button| button.opacity(0.5))
+        .when(!enabled, |button| button.opacity(DISABLED_OPACITY))
         .child(
             div()
                 .absolute()
@@ -74,7 +83,7 @@ pub fn play_button(
                 .top(px((SIZE - diameter) / 2.0))
                 .size(px(diameter))
                 .rounded_full()
-                .bg(gpui_kit::white())
+                .bg(theme::ink())
                 .shadow(glow(shadow, scale)),
         )
         .child(icon(&state, morph, icon_scale, !playing, enabled))
@@ -113,24 +122,21 @@ pub fn play_button(
     button
 }
 
-/// `0 14px 34px rgba(255,255,255,0.14), 0 0 0 1px rgba(255,255,255,0.46)`, faded in by
-/// `amount` and scaled with the button.
+/// A soft ink glow under the button and a 1 px ink ring, faded in by `amount` and scaled with
+/// the button.
 fn glow(amount: f32, scale: f32) -> Vec<BoxShadow> {
     if amount <= 0.0 {
         return Vec::new();
     }
-    let white = |alpha: f32| Hsla {
-        a: alpha * amount,
-        ..gpui_kit::white()
-    };
+    let ink = |alpha: f32| theme::alpha(theme::ink(), alpha * amount);
     vec![
-        BoxShadow::new(px(0.0), px(14.0 * scale * amount), white(0.14))
-            .blur_radius(px(34.0 * scale * amount)),
-        BoxShadow::new(px(0.0), px(0.0), white(0.46)).spread_radius(px(scale * amount)),
+        BoxShadow::new(px(0.0), px(GLOW_Y * scale * amount), ink(GLOW_ALPHA))
+            .blur_radius(px(GLOW_BLUR * scale * amount)),
+        BoxShadow::new(px(0.0), px(0.0), ink(RING_ALPHA)).spread_radius(px(scale * amount)),
     ]
 }
 
-/// The 24 px icon, which grows on its own hover. Paused, it sits 1 px right (`translate-x-px`).
+/// The 24 px icon, which grows on its own hover.
 fn icon(
     state: &Entity<PlayState>,
     morph: f64,
@@ -143,7 +149,7 @@ fn icon(
     div()
         .id("play-icon")
         .absolute()
-        .left(px((SIZE - ICON) / 2.0 + if nudge { 1.0 } else { 0.0 }))
+        .left(px((SIZE - ICON) / 2.0 + if nudge { NUDGE } else { 0.0 }))
         .top(px((SIZE - ICON) / 2.0))
         .size(px(ICON))
         .when(enabled, |icon| {
@@ -176,7 +182,7 @@ fn icon(
                         }
                         path.close();
                         if let Ok(path) = path.build() {
-                            window.paint_path(path, gpui_kit::black());
+                            window.paint_path(path, theme::on_ink());
                         }
                     }
                 },

@@ -276,8 +276,8 @@ impl PlayheadApp {
                     .into_any_element()
             }
             Err(message) => div()
-                .p(px(24.0))
-                .text_color(theme::text_secondary())
+                .p(px(theme::SPACE_8))
+                .text_color(theme::muted())
                 .child(message.clone())
                 .into_any_element(),
         }

@@ -29,6 +29,10 @@ use crate::widgets::menu::{self, Align, MenuMotion, Placement};
 use crate::widgets::motion::{self, Track};
 use crate::widgets::now_playing::NowPlayingBars;
 
+/// The row menu's trigger, and how far the index and the playing bars slide as they swap.
+const MENU_TRIGGER: f32 = 18.0;
+const SWAP_SLIDE: f32 = 3.0;
+
 #[derive(IntoElement)]
 pub struct TrackRow {
     pub index: usize,
@@ -273,7 +277,7 @@ fn menu_trigger(list: Entity<TrackList>, state: RowMenuState) -> impl IntoElemen
                 .id("row-menu")
                 .group("row-menu")
                 .flex()
-                .size(px(18.0))
+                .size(px(MENU_TRIGGER))
                 .items_center()
                 .justify_center()
                 .child(
@@ -323,8 +327,8 @@ fn swap_layer(content: AnyElement, bars: bool, swap: u64, entering: bool, cx: &A
                 vec![slide, Track::fade(Transition::duration(0.14))],
                 cx,
                 move |layer, index, p| match (index, entering) {
-                    (0, true) => layer.left(px(-3.0 * (1.0 - p))),
-                    (0, false) => layer.left(px(3.0 * p)),
+                    (0, true) => layer.left(px(-SWAP_SLIDE * (1.0 - p))),
+                    (0, false) => layer.left(px(SWAP_SLIDE * p)),
                     (_, true) => layer.opacity(p),
                     (_, false) => layer.opacity(1.0 - p),
                 },

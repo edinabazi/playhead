@@ -10,6 +10,11 @@ use playhead_model::track_list::TrackColumn;
 use super::track_list::TrackList;
 use crate::theme;
 
+/// The grip's width, out past the cell's edge, and height; the line it shows on hover.
+const HANDLE_WIDTH: f32 = 8.0;
+const HANDLE_HEIGHT: f32 = 28.0;
+const LINE_HEIGHT: f32 = 16.0;
+
 /// The column whose edge is being dragged.
 #[derive(Clone, Copy, Debug)]
 pub struct ResizeColumn(pub TrackColumn);
@@ -32,9 +37,9 @@ pub fn handle(column: TrackColumn, list: &Entity<TrackList>) -> impl IntoElement
         .group(group.clone())
         .absolute()
         .top_0()
-        .right(px(-8.0))
-        .h(px(28.0))
-        .w(px(8.0))
+        .right(px(-HANDLE_WIDTH))
+        .h(px(HANDLE_HEIGHT))
+        .w(px(HANDLE_WIDTH))
         .flex()
         .items_center()
         .justify_center()
@@ -42,9 +47,9 @@ pub fn handle(column: TrackColumn, list: &Entity<TrackList>) -> impl IntoElement
         .child(
             div()
                 .w(px(1.0))
-                .h(px(16.0))
+                .h(px(LINE_HEIGHT))
                 .rounded_full()
-                .bg(theme::white(0.25))
+                .bg(theme::line_strong())
                 .invisible()
                 .group_hover(group, |line| line.visible()),
         )

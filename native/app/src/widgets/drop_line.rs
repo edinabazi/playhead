@@ -1,9 +1,11 @@
-//! The 2 px primary line that shows where a dragged row will land (`DropIndicator`).
+//! The 2 px ink line that shows where a dragged row will land (`DropIndicator`).
 
 use gpui_kit::{div, prelude::*, px, IntoElement, Styled};
 use playhead_model::list::DropEdge;
 
 use crate::theme;
+
+const THICKNESS: f32 = 2.0;
 
 /// Drawn over the top or bottom edge of a `relative()` row, `inset` px in from each side.
 pub fn drop_line(edge: DropEdge, inset: f32) -> impl IntoElement {
@@ -11,11 +13,11 @@ pub fn drop_line(edge: DropEdge, inset: f32) -> impl IntoElement {
         .absolute()
         .left(px(inset))
         .right(px(inset))
-        .h(px(2.0))
+        .h(px(THICKNESS))
         .rounded_full()
-        .bg(theme::primary())
+        .bg(theme::ink())
         .map(|line| match edge {
-            DropEdge::Before => line.top(px(-1.0)),
-            DropEdge::After => line.bottom(px(-1.0)),
+            DropEdge::Before => line.top(px(-THICKNESS / 2.0)),
+            DropEdge::After => line.bottom(px(-THICKNESS / 2.0)),
         })
 }

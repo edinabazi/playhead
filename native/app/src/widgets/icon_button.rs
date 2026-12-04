@@ -13,6 +13,11 @@ use super::tooltip::{self, Side};
 use crate::theme;
 use crate::window::no_drag;
 
+const ICON: f32 = 16.0;
+const DISABLED_OPACITY: f32 = 0.4;
+/// The sidebar header's tooltips sit above, this far off.
+const TOOLTIP_GAP: f32 = 7.0;
+
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 #[derive(IntoElement)]
@@ -39,7 +44,7 @@ impl IconButton {
             id: id.into(),
             icon,
             size: theme::ICON_BUTTON,
-            icon_size: 16.0,
+            icon_size: ICON,
             active: false,
             color: None,
             tooltip: None,
@@ -122,29 +127,22 @@ impl RenderOnce for IconButton {
         if let Some(motion) = self.halo {
             return super::halo_button::render(self, motion, window, cx);
         }
+        let clear = theme::alpha(theme::ink(), 0.0);
         let (color, background, hover_background) = if self.active {
-            (
-                theme::primary(),
-                theme::primary_alpha(0.15),
-                theme::primary_alpha(0.2),
-            )
+            (theme::ink(), theme::wash_tint(), theme::wash_tint())
         } else {
             (
-                self.color.unwrap_or_else(theme::text_secondary),
-                theme::white(0.0),
-                theme::white(0.1),
+                self.color.unwrap_or_else(theme::muted),
+                clear,
+                theme::hover_tint(),
             )
         };
         let (background, hover_background) = if self.plain {
-            (theme::white(0.0), theme::white(0.0))
+            (clear, clear)
         } else {
             (background, hover_background)
         };
-        let hover_color = if self.active {
-            theme::primary()
-        } else {
-            theme::foreground()
-        };
+        let hover_color = theme::ink();
         let mut button = no_drag(div().id(self.id))
             .flex()
             .flex_none()
@@ -156,17 +154,16 @@ impl RenderOnce for IconButton {
             .text_color(color)
             .hover(move |style| style.bg(hover_background))
             .group("icon-button")
-            .when(self.disabled, |button| button.opacity(0.4))
+            .when(self.disabled, |button| button.opacity(DISABLED_OPACITY))
             .child(
                 icon(self.icon, self.icon_size, color)
                     .group_hover("icon-button", move |style| style.text_color(hover_color)),
             );
         if let Some(tooltip) = self.tooltip {
-            // The sidebar header's buttons: above, 7 px off.
             button = tooltip::tooltip(
                 button,
                 tooltip,
-                (Side::Top, 7.0),
+                (Side::Top, TOOLTIP_GAP),
                 self.tooltip_hides_on_click,
                 window,
                 cx,

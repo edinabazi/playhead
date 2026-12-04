@@ -16,6 +16,8 @@ use super::tooltip::{self, Side};
 use crate::theme;
 use crate::window::no_drag;
 
+const DISABLED_OPACITY: f32 = 0.4;
+
 pub fn render(
     button: IconButton,
     kind: IconMotion,
@@ -56,7 +58,7 @@ pub fn render(
         .size(px(size))
         .rounded_full()
         .overflow_hidden()
-        .when(disabled, |element| element.opacity(0.4))
+        .when(disabled, |element| element.opacity(DISABLED_OPACITY))
         .child(
             div()
                 .absolute()

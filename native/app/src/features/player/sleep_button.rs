@@ -17,6 +17,8 @@ use crate::widgets::icon::Icon;
 use crate::widgets::menu::{self, Align, MenuItem, MenuMotion, MenuSpec, Placement};
 use crate::widgets::IconButton;
 
+const ICON: f32 = 18.0;
+
 #[derive(IntoElement)]
 pub struct SleepButton {
     pub sleep: Option<SleepTimer>,
@@ -33,8 +35,8 @@ impl RenderOnce for SleepButton {
         let (playback, current) = (self.playback.clone(), self.sleep);
         let button = IconButton::new("sleep-timer", Icon::Moon)
             .halo(IconMotion::Default)
-            .size(36.0)
-            .icon_size(18.0)
+            .size(super::now_playing::TOOL_BUTTON)
+            .icon_size(ICON)
             .active(self.sleep.is_some())
             .on_click(move |_, window, cx| {
                 let playback = playback.clone();

@@ -4,7 +4,7 @@
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{Sizable, Size};
 use gpui_kit::{
-    div, prelude::*, px, rgba, App, Entity, FontWeight, IntoElement, KeyDownEvent, MouseButton,
+    div, prelude::*, px, App, Entity, FontWeight, IntoElement, KeyDownEvent, MouseButton,
     ParentElement, RenderOnce, SharedString, Styled, Window,
 };
 use playhead_model::format;
@@ -13,6 +13,22 @@ use playhead_model::records::{MarkerColor, TrackMarker};
 use super::markers::{MarkerLayer, Part};
 use crate::theme;
 use crate::widgets::icon::{icon, Icon};
+use crate::widgets::surface;
+
+/// The bubble's type: 11 px on an 11 px line, so it hugs the waveform's top edge.
+const TEXT: f32 = 11.0;
+/// Round 16 px hit areas for the colour dot and delete, and what they hold.
+const ROUND_BUTTON: f32 = 16.0;
+const DOT: f32 = 10.0;
+const DELETE_ICON: f32 = 10.0;
+const SWATCH: f32 = 14.0;
+/// How far the bubble sits from the marker's line.
+const OFFSET: f32 = 3.0;
+/// The rename field is 20 px at its smallest; this keeps the bubble's height while it shows.
+const FIELD_PULL: f32 = 5.0;
+/// The field's width per character of the name.
+const CHAR_WIDTH: f32 = 6.5;
+const FIELD_RADIUS: f32 = 4.0;
 
 #[derive(IntoElement)]
 pub struct Bubble {
@@ -36,11 +52,11 @@ impl Bubble {
             .id(SharedString::from(id.to_string()))
             .flex()
             .flex_none()
-            .size(px(16.0))
+            .size(px(ROUND_BUTTON))
             .items_center()
             .justify_center()
             .rounded_full()
-            .hover(|style| style.bg(theme::white(0.10)))
+            .hover(|style| style.bg(theme::wash()))
     }
 
     fn swatches(&self) -> impl IntoElement {
@@ -48,17 +64,17 @@ impl Bubble {
         div()
             .flex()
             .items_center()
-            .gap(px(4.0))
+            .gap(px(theme::SPACE_2))
             .children(MarkerColor::ALL.into_iter().map(|color| {
                 let (layer, marker) = (self.layer.clone(), self.marker.clone());
                 let selected = color == current;
                 div()
                     .id(SharedString::from(format!("swatch-{color:?}")))
-                    .size(px(14.0))
+                    .size(px(SWATCH))
                     .rounded_full()
                     .bg(theme::marker_color(Some(color)))
                     .when(selected, |swatch| {
-                        swatch.border_2().border_color(theme::white(0.8))
+                        swatch.border_2().border_color(theme::ink())
                     })
                     .on_click(move |_, _, cx| {
                         layer.update(cx, |layer, cx| layer.set_color(&marker, color, cx))
@@ -77,14 +93,13 @@ impl Bubble {
         if let Some(input) = editing {
             let chars = input.read(cx).value().chars().count().max(5) + 1;
             let layer = self.layer.clone();
-            // The field is 20 px tall at its smallest; the negative margin keeps the bubble's height.
             return div()
-                .my(px(-5.0))
-                .rounded(px(4.0))
-                .bg(theme::white(0.10))
+                .my(px(-FIELD_PULL))
+                .rounded(px(FIELD_RADIUS))
+                .bg(theme::frame())
                 .border_1()
-                .border_color(theme::primary_alpha(0.6))
-                .px(px(4.0))
+                .border_color(theme::line_strong())
+                .px(px(theme::SPACE_2))
                 .on_key_down(move |event: &KeyDownEvent, _, cx| {
                     if event.keystroke.key == "escape" {
                         layer.update(cx, |layer, cx| layer.cancel_editing(cx));
@@ -94,11 +109,11 @@ impl Bubble {
                     Input::new(&input)
                         .appearance(false)
                         .with_size(Size::XSmall)
-                        .w(px(chars as f32 * 6.5))
+                        .w(px(chars as f32 * CHAR_WIDTH))
                         .px_0()
-                        .text_size(px(11.0))
+                        .text_size(px(TEXT))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::foreground()),
+                        .text_color(theme::ink()),
                 )
                 .into_any_element();
         }
@@ -107,7 +122,7 @@ impl Bubble {
             .id("marker-name")
             .cursor_text()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme::foreground())
+            .text_color(theme::ink())
             .hover(|style| style.underline())
             .child(self.marker.label.clone())
             .on_click(move |_, window, cx| {
@@ -126,7 +141,7 @@ impl RenderOnce for Bubble {
         let (pick_layer, pick_id) = (self.layer.clone(), id.clone());
         let (delete_layer, delete_id) = (self.layer.clone(), id.clone());
         let dot = Self::round_button("marker-color")
-            .child(div().size(px(10.0)).rounded_full().bg(color))
+            .child(div().size(px(DOT)).rounded_full().bg(color))
             .on_click(move |_, _, cx| {
                 pick_layer.update(cx, |layer, cx| layer.toggle_picking(&pick_id, cx))
             });
@@ -136,16 +151,16 @@ impl RenderOnce for Bubble {
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(theme::SPACE_2 + theme::SPACE_1))
                 .child(self.name(cx))
                 .child(
                     div()
-                        .text_color(theme::text_secondary())
+                        .text_color(theme::muted())
                         .child(format::duration(self.marker.time)),
                 )
                 .child(
                     Self::round_button("marker-delete")
-                        .child(icon(Icon::X, 10.0, theme::text_secondary()))
+                        .child(icon(Icon::X, DELETE_ICON, theme::muted()))
                         .on_click(move |_, _, cx| {
                             delete_layer.update(cx, |layer, cx| layer.delete(&delete_id, cx))
                         }),
@@ -158,24 +173,26 @@ impl RenderOnce for Bubble {
             .top_0()
             .map(|bubble| {
                 if self.position > 0.75 {
-                    bubble.right(px(3.0))
+                    bubble.right(px(OFFSET))
                 } else {
-                    bubble.left(px(3.0))
+                    bubble.left(px(OFFSET))
                 }
             })
             .flex()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(theme::SPACE_2 + theme::SPACE_1))
             .whitespace_nowrap()
-            .rounded(px(8.0))
+            .rounded(px(theme::RADIUS_SM))
             .border_1()
-            .border_color(theme::white(0.10))
-            .bg(rgba(0x0a0a_0ae6))
-            .py(px(4.0))
-            .pl(px(8.0))
-            .pr(px(4.0))
-            .text_size(px(11.0))
-            .line_height(px(11.0))
+            .border_color(theme::hairline())
+            .bg(theme::glass())
+            .shadow(surface::floating_shadow())
+            .text_color(theme::ink())
+            .py(px(theme::SPACE_2))
+            .pl(px(theme::SPACE_3))
+            .pr(px(theme::SPACE_2))
+            .text_size(px(TEXT))
+            .line_height(px(TEXT))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
             .on_hover(move |hovered, _, cx| {

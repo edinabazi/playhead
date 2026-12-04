@@ -11,6 +11,10 @@ use playhead_model::motion::Transition;
 use crate::theme;
 use crate::widgets::motion;
 
+/// The placeholder's bars: 2 px wide, inside the strip's 20 px padding.
+const SKELETON_INSET: f32 = 20.0;
+const SKELETON_BAR: f32 = 2.0;
+
 /// The placeholder's fade, a bare `{ duration: 0.16 }`.
 const FADE: f64 = 0.16;
 
@@ -145,7 +149,7 @@ pub fn placeholder(
         .inset_0()
         .flex()
         .items_center()
-        .px(px(20.0))
+        .px(px(SKELETON_INSET))
         .opacity(opacity)
         .child(
             div()
@@ -164,10 +168,10 @@ pub fn placeholder(
                     let (gone_alpha, gone_scale) =
                         front.map_or((1.0, 1.0), |front| sweep::bar(sweep::passed(front, at)));
                     div()
-                        .w(px(2.0))
+                        .w(px(SKELETON_BAR))
                         .h(px((height * 0.58).max(8.0) * scale as f32 * gone_scale))
                         .rounded_full()
-                        .bg(theme::white(0.25 * alpha as f32 * gone_alpha))
+                        .bg(theme::alpha(theme::ink(), 0.25 * alpha as f32 * gone_alpha))
                 })),
         )
 }

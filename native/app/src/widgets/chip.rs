@@ -9,6 +9,10 @@ use gpui_kit::{
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
 
+/// A chip, and a keycap (square at its least).
+const HEIGHT: f32 = 28.0;
+const KEYCAP: f32 = 26.0;
+
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// 28 px, fully round. On: a `wash` fill, a check and an `ink` word. Off: a `hairline` ring and
@@ -45,7 +49,7 @@ impl RenderOnce for Chip {
         let on = self.on;
         div()
             .id(self.id)
-            .h(px(28.0))
+            .h(px(HEIGHT))
             .pl(px(if on {
                 theme::SPACE_3 - theme::SPACE_1
             } else {
@@ -81,8 +85,8 @@ impl RenderOnce for Chip {
 /// One key: at least 26 px square, a `hairline` ring with a heavier bottom edge, a caption.
 pub fn keycap(key: impl Into<SharedString>) -> impl IntoElement {
     div()
-        .min_w(px(26.0))
-        .h(px(26.0))
+        .min_w(px(KEYCAP))
+        .h(px(KEYCAP))
         .px(px(theme::SPACE_3 - theme::SPACE_1))
         .flex()
         .items_center()

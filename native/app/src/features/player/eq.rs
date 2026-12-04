@@ -20,6 +20,21 @@ const CURVE_HEIGHT: f32 = 84.0;
 const MIN_FREQUENCY: f64 = 20.0;
 const DECADES: f64 = 3.0;
 const CURVE_POINTS: usize = 141;
+/// The curve: a 2 px line over an ink wash.
+const CURVE_STROKE: f32 = 2.0;
+const CURVE_FILL_ALPHA: f32 = 0.08;
+/// The 100 / 1k / 10k marks, just inside the curve's bottom-left of each frequency.
+const MARK_BOTTOM: f32 = 3.0;
+const MARK_INSET: f32 = 4.0;
+/// A band: its label row, track width, rail inset and thumb inset.
+const LABEL_ROW: f32 = 14.0;
+const BAND_GAP: f32 = 6.0;
+const BAND_WIDTH: f32 = 22.0;
+const RAIL: f32 = 2.0;
+const RAIL_LEFT: f32 = (BAND_WIDTH - RAIL) / 2.0;
+const THUMB_INSET: f32 = 3.0;
+const THUMB_RADIUS: f32 = 3.0;
+const DISABLED_OPACITY: f32 = 0.45;
 
 pub fn format_gain(gain_db: f64) -> String {
     if gain_db == 0.0 {
@@ -72,9 +87,9 @@ fn paint_curve(bounds: Bounds<Pixels>, settings: &EqualizerSettings, window: &mu
     area.line_to(at(width, y(0.0)));
     area.close();
     if let Ok(path) = area.build() {
-        window.paint_path(path, Hsla { a: 0.08, ..color });
+        window.paint_path(path, theme::alpha(color, CURVE_FILL_ALPHA));
     }
-    let mut line = PathBuilder::stroke(px(2.0));
+    let mut line = PathBuilder::stroke(px(CURVE_STROKE));
     for (index, &(px_, py)) in points.iter().enumerate() {
         if index == 0 {
             line.move_to(at(px_, py));
@@ -92,11 +107,11 @@ pub fn curve(settings: EqualizerSettings) -> impl IntoElement {
     let mark = |label: &'static str, frequency: f64| {
         div()
             .absolute()
-            .bottom(px(3.0))
+            .bottom(px(MARK_BOTTOM))
             .left(gpui_kit::relative(
                 ((frequency / MIN_FREQUENCY).log10() / DECADES) as f32,
             ))
-            .ml(px(4.0))
+            .ml(px(MARK_INSET))
             .text_size(px(LABEL_SIZE))
             .line_height(px(LABEL_SIZE))
             .font_family(theme::mono_family())
@@ -143,7 +158,7 @@ pub fn band_slider(
     let thumb = center - (gain_db / GAIN_LIMIT_DB) as f32 * travel;
     let mono = |text: String, color: Hsla| {
         div()
-            .h(px(14.0))
+            .h(px(LABEL_ROW))
             .text_size(px(LABEL_SIZE))
             .line_height(px(LABEL_SIZE))
             .font_family(theme::mono_family())
@@ -158,13 +173,13 @@ pub fn band_slider(
         .flex_1()
         .min_w_0()
         .items_center()
-        .gap(px(6.0))
-        .when(disabled, |band| band.opacity(0.45))
+        .gap(px(BAND_GAP))
+        .when(disabled, |band| band.opacity(DISABLED_OPACITY))
         .child(mono(format_gain(gain_db), theme::muted()))
         .child(
             div()
                 .relative()
-                .w(px(22.0))
+                .w(px(BAND_WIDTH))
                 .h(px(SLIDER_HEIGHT))
                 .cursor_ns_resize()
                 .child(
@@ -178,16 +193,16 @@ pub fn band_slider(
                         .absolute()
                         .top_0()
                         .bottom_0()
-                        .left(px(10.0))
-                        .w(px(2.0))
+                        .left(px(RAIL_LEFT))
+                        .w(px(RAIL))
                         .rounded_full()
                         .bg(theme::wash()),
                 )
                 .child(
                     div()
                         .absolute()
-                        .left(px(3.0))
-                        .right(px(3.0))
+                        .left(px(THUMB_INSET))
+                        .right(px(THUMB_INSET))
                         .top(px(center))
                         .h(px(1.0))
                         .bg(theme::line_strong()),
@@ -195,8 +210,8 @@ pub fn band_slider(
                 .child(
                     div()
                         .absolute()
-                        .left(px(10.0))
-                        .w(px(2.0))
+                        .left(px(RAIL_LEFT))
+                        .w(px(RAIL))
                         .top(px(thumb.min(center)))
                         .h(px((thumb - center).abs()))
                         .bg(theme::ink()),
@@ -204,12 +219,12 @@ pub fn band_slider(
                 .child(
                     div()
                         .absolute()
-                        .left(px(3.0))
-                        .right(px(3.0))
+                        .left(px(THUMB_INSET))
+                        .right(px(THUMB_INSET))
                         .top(px(thumb - THUMB_HEIGHT / 2.0))
                         .h(px(THUMB_HEIGHT))
-                        .rounded(px(3.0))
-                        .bg(gpui_kit::white())
+                        .rounded(px(THUMB_RADIUS))
+                        .bg(theme::ink())
                         .shadow_md(),
                 ),
         )

@@ -12,6 +12,10 @@ use crate::widgets::artwork::Artwork;
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::surface;
 
+/// The stack's corner: clear of the window's rounded corner and the page card's edge.
+const STACK_RIGHT: f32 = 34.0;
+const STACK_BOTTOM: f32 = 30.0;
+
 const MESSAGE_WIDTH: f32 = 356.0;
 const THING_WIDTH: f32 = 320.0;
 const TILE: f32 = 48.0;
@@ -144,8 +148,8 @@ impl Render for Toasts {
         deferred(
             div()
                 .absolute()
-                .right(px(34.0))
-                .bottom(px(30.0))
+                .right(px(STACK_RIGHT))
+                .bottom(px(STACK_BOTTOM))
                 .flex()
                 .flex_col()
                 .items_end()

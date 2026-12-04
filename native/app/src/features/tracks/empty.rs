@@ -5,11 +5,13 @@ use gpui_kit::{div, px, IntoElement, ParentElement, Styled};
 
 use crate::theme::{self, TextStyle, TypeStyled};
 
+const MIN_HEIGHT: f32 = 180.0;
+
 pub fn empty_state() -> impl IntoElement {
     div()
         .flex()
         .flex_1()
-        .min_h(px(180.0))
+        .min_h(px(MIN_HEIGHT))
         .mr(px(theme::SPACE_3))
         .items_center()
         .justify_center()

@@ -217,7 +217,7 @@ pub fn icon(name: Icon, size: f32, color: Hsla) -> Svg {
         .text_color(color)
 }
 
-/// An icon drawn with `stroke` instead of the bundled 1.7 (`strokeWidth` in the renderer).
+/// An icon drawn with `stroke` instead of the bundled `theme::ICON_STROKE`.
 pub fn icon_stroke(name: Icon, size: f32, color: Hsla, stroke: f32) -> Svg {
     let file = name.path().trim_start_matches("icons/");
     svg()

@@ -10,6 +10,10 @@ use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
 use crate::window::no_drag;
 
+const DISABLED_OPACITY: f32 = 0.4;
+/// A filled button eases off on hover.
+const PRIMARY_HOVER_OPACITY: f32 = 0.9;
+
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 #[allow(dead_code)]
@@ -137,12 +141,12 @@ impl RenderOnce for Button {
             })
             .child(self.label);
         if self.disabled {
-            return button.opacity(0.4);
+            return button.opacity(DISABLED_OPACITY);
         }
         button
             .hover(move |style| {
                 if primary {
-                    style.opacity(0.9)
+                    style.opacity(PRIMARY_HOVER_OPACITY)
                 } else if ringed {
                     // Firm the ring rather than fill it: a fill reads as pressed or chosen.
                     style.border_color(theme::line_strong())

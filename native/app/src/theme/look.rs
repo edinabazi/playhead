@@ -16,6 +16,9 @@ pub fn follow(preference: ThemePreference, cx: &mut App) {
     let next = preference.resolve(system_is_dark);
     if next != palette::appearance() {
         palette::set_appearance(next);
+        if let Err(error) = super::component::install(cx) {
+            log::warn!("Could not rebuild the Kit theme: {error}");
+        }
         cx.refresh_windows();
     }
 }

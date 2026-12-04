@@ -3,7 +3,7 @@
 //! appears already loved, like a row scrolling into view, stays still.
 
 use gpui_kit::{
-    div, prelude::*, px, App, BoxShadow, ClickEvent, ElementId, Hsla, IntoElement, ParentElement,
+    div, prelude::*, px, App, BoxShadow, ClickEvent, ElementId, IntoElement, ParentElement,
     RenderOnce, Styled, Window,
 };
 use playhead_model::motion::heart::heart;
@@ -16,6 +16,12 @@ use crate::window::no_drag;
 
 const SIZE: f32 = 28.0;
 const ICON: f32 = 18.0;
+const DISABLED_OPACITY: f32 = 0.4;
+const TOOLTIP_GAP: f32 = 8.0;
+/// The burst: an ink ring, and sparks with a soft ink glow.
+const RING_ALPHA: f32 = 0.7;
+const GLOW_ALPHA: f32 = 0.48;
+const GLOW_BLUR: f32 = 8.0;
 
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -83,11 +89,7 @@ impl RenderOnce for FavoriteHeart {
         if frame.animating {
             window.request_animation_frame();
         }
-        let color = if loved {
-            theme::primary()
-        } else {
-            theme::text_secondary()
-        };
+        let color = if loved { theme::ink() } else { theme::muted() };
         let label = if loved {
             "Remove from Loved"
         } else {
@@ -103,24 +105,21 @@ impl RenderOnce for FavoriteHeart {
                 .size(px(size))
                 .rounded_full()
                 .border_1()
-                .border_color(theme::primary_alpha(0.7))
+                .border_color(theme::alpha(theme::ink(), RING_ALPHA))
                 .opacity(opacity)
         });
         let sparks = frame.sparks.iter().map(|spark| {
-            let glow = Hsla {
-                a: 0.48,
-                ..theme::primary()
-            };
+            let glow = theme::alpha(theme::ink(), GLOW_ALPHA);
             div()
                 .absolute()
                 .left(px(center + spark.x - spark.size / 2.0))
                 .top(px(center + spark.y - spark.size / 2.0))
                 .size(px(spark.size))
                 .rounded_full()
-                .bg(theme::primary())
+                .bg(theme::ink())
                 .opacity(spark.opacity)
                 .shadow(vec![
-                    BoxShadow::new(px(0.0), px(0.0), glow).blur_radius(px(8.0))
+                    BoxShadow::new(px(0.0), px(0.0), glow).blur_radius(px(GLOW_BLUR))
                 ])
         });
         let icon_size = ICON * frame.icon_scale;
@@ -132,7 +131,7 @@ impl RenderOnce for FavoriteHeart {
             .items_center()
             .justify_center()
             .group("favorite-heart")
-            .when(self.disabled, |button| button.opacity(0.4))
+            .when(self.disabled, |button| button.opacity(DISABLED_OPACITY))
             .children(ring)
             .child(
                 div()
@@ -152,13 +151,20 @@ impl RenderOnce for FavoriteHeart {
                         )
                         .when(!self.disabled, |icon| {
                             icon.group_hover("favorite-heart", |style| {
-                                style.text_color(theme::foreground())
+                                style.text_color(theme::ink())
                             })
                         }),
                     ),
             )
             .children(sparks);
-        button = tooltip::tooltip(button, label, (self.tooltip_side, 8.0), false, window, cx);
+        button = tooltip::tooltip(
+            button,
+            label,
+            (self.tooltip_side, TOOLTIP_GAP),
+            false,
+            window,
+            cx,
+        );
         if let Some(handler) = self.on_click.filter(|_| !self.disabled) {
             button = button.on_click(move |event, window, cx| {
                 cx.stop_propagation();
