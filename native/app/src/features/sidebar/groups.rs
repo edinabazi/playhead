@@ -16,6 +16,8 @@ use crate::widgets::Icon;
 pub struct GroupContext {
     pub sidebar: Entity<Sidebar>,
     pub library: Entity<LibraryStore>,
+    /// The group whose header is being dragged.
+    pub dragged: Option<SidebarGroupId>,
 }
 
 pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -43,6 +45,10 @@ impl GroupContext {
                 library.update(cx, move |shell| add_to_collection(shell, kind, &id, &ids))
             });
         })
+    }
+
+    fn group(&self, id: SidebarGroupId, group: SidebarGroup) -> SidebarGroup {
+        group.reorderable(id, self.sidebar.clone(), self.dragged == Some(id))
     }
 
     fn toggle(&self, group: SidebarGroupId) -> ClickHandler {
@@ -113,12 +119,17 @@ fn library_group(collapsed: bool, context: &GroupContext, cx: &mut Context<Sideb
                 .on_click(context.select(SelectedSource::new(kind, None)))
                 .into_any_element()
         });
-        return SidebarGroup::new("library", "Library", collapsed, toggle)
+        let group = SidebarGroup::new("library", "Library", collapsed, toggle);
+        return context
+            .group(SidebarGroupId::Library, group)
             .action(add_folder)
             .children(items)
             .into_any_element();
     }
-    let group = SidebarGroup::new("library", "Folders", collapsed, toggle).action(add_folder);
+    let group = SidebarGroup::new("library", "Folders", collapsed, toggle);
+    let group = context
+        .group(SidebarGroupId::Library, group)
+        .action(add_folder);
     if shell.folders.is_empty() {
         let empty = if context.library.read(cx).scanning() {
             "Scanning..."
@@ -139,27 +150,29 @@ fn playlists_group(
     let shell = library.shell();
     let selected = shell.selected_source.as_ref();
     let loved_count = shell.favorite_track_ids.len();
-    let mut group = SidebarGroup::new(
+    let group = SidebarGroup::new(
         "playlists",
         "Playlists",
         collapsed,
         context.toggle(SidebarGroupId::Playlists),
-    )
-    .action(GroupAction::new(
-        "New smart playlist",
-        Icon::ListFilter,
-        context.emit(SidebarEvent::CreateSmartPlaylist),
-    ))
-    .action(GroupAction::new(
-        "Import playlist",
-        Icon::Upload,
-        context.emit(SidebarEvent::ImportPlaylist),
-    ))
-    .action(GroupAction::new(
-        "Create playlist",
-        Icon::Plus,
-        context.emit(SidebarEvent::CreatePlaylist),
-    ));
+    );
+    let mut group = context
+        .group(SidebarGroupId::Playlists, group)
+        .action(GroupAction::new(
+            "New smart playlist",
+            Icon::ListFilter,
+            context.emit(SidebarEvent::CreateSmartPlaylist),
+        ))
+        .action(GroupAction::new(
+            "Import playlist",
+            Icon::Upload,
+            context.emit(SidebarEvent::ImportPlaylist),
+        ))
+        .action(GroupAction::new(
+            "Create playlist",
+            Icon::Plus,
+            context.emit(SidebarEvent::CreatePlaylist),
+        ));
     if loved_count == 0 && shell.playlists.is_empty() && shell.smart_playlists.is_empty() {
         return group
             .child(sidebar_empty("No playlists yet"))
@@ -216,17 +229,19 @@ fn tags_group(collapsed: bool, context: &GroupContext, cx: &mut Context<Sidebar>
     let library = context.library.read(cx);
     let shell = library.shell();
     let selected = shell.selected_source.as_ref();
-    let mut group = SidebarGroup::new(
+    let group = SidebarGroup::new(
         "tags",
         "Tags",
         collapsed,
         context.toggle(SidebarGroupId::Tags),
-    )
-    .action(GroupAction::new(
-        "Create tag",
-        Icon::Plus,
-        context.emit(SidebarEvent::CreateTag),
-    ));
+    );
+    let mut group = context
+        .group(SidebarGroupId::Tags, group)
+        .action(GroupAction::new(
+            "Create tag",
+            Icon::Plus,
+            context.emit(SidebarEvent::CreateTag),
+        ));
     if shell.tags.is_empty() {
         return group.child(sidebar_empty("No tags yet")).into_any_element();
     }

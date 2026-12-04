@@ -1,12 +1,19 @@
 //! A titled, collapsible sidebar section (`SidebarGroup.tsx`) whose actions show on hover.
 
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, IntoElement, ParentElement,
-    RenderOnce, SharedString, Styled, Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, Entity, IntoElement, MouseButton,
+    ParentElement, RenderOnce, SharedString, Styled, Window,
 };
+use playhead_model::settings::SidebarGroupId;
 
+use super::view::Sidebar;
 use crate::theme;
+use crate::widgets::drag_pill::DragPill;
 use crate::widgets::icon::{icon, Icon};
+
+/// A group header being dragged to reorder the sidebar.
+#[derive(Clone, Copy, Debug)]
+pub struct DraggedGroup(pub SidebarGroupId);
 
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -38,6 +45,8 @@ pub struct SidebarGroup {
     on_toggle: Handler,
     actions: Vec<GroupAction>,
     children: Vec<AnyElement>,
+    reorder: Option<(SidebarGroupId, Entity<Sidebar>)>,
+    dragging: bool,
 }
 
 impl SidebarGroup {
@@ -54,7 +63,21 @@ impl SidebarGroup {
             on_toggle: Box::new(on_toggle),
             actions: Vec::new(),
             children: Vec::new(),
+            reorder: None,
+            dragging: false,
         }
+    }
+
+    /// Lets the header be dragged to reorder the groups (`SidebarGroup` `draggable`).
+    pub fn reorderable(
+        mut self,
+        id: SidebarGroupId,
+        sidebar: Entity<Sidebar>,
+        dragging: bool,
+    ) -> Self {
+        self.reorder = Some((id, sidebar));
+        self.dragging = dragging;
+        self
     }
 
     /// Actions in display order; Electron puts secondary actions before the main one.
@@ -94,13 +117,39 @@ impl RenderOnce for SidebarGroup {
                     handler(event, window, cx);
                 })
         });
-        div()
-            .id(ElementId::Name(self.id.clone()))
+        let title = self.title;
+        let mut header = div().id("header");
+        let mut section = div().id(ElementId::Name(self.id.clone()));
+        if let Some((id, sidebar)) = self.reorder {
+            // The sidebar moves the window when dragged; its group headers do not (`no-drag`).
+            header = header
+                .cursor_grab()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_drag(DraggedGroup(id), move |_, grab, _, cx| {
+                    cx.new(|_| DragPill::new(Icon::GripVertical, title.into(), grab))
+                });
+            section = section.on_drag_move(
+                move |event: &gpui_kit::DragMoveEvent<DraggedGroup>, _, cx| {
+                    let bounds = event.bounds;
+                    let pointer = event.event.position;
+                    if !bounds.contains(&pointer) {
+                        return;
+                    }
+                    let DraggedGroup(dragged) = *event.drag(cx);
+                    let after = pointer.y > bounds.center().y;
+                    sidebar.update(cx, |sidebar, cx| {
+                        sidebar.drag_group_over(dragged, id, after, cx)
+                    });
+                },
+            );
+        }
+        section
             .group(group.clone())
+            .when(self.dragging, |section| section.opacity(0.55))
             .flex()
             .flex_col()
             .child(
-                div()
+                header
                     .flex()
                     .min_h(px(24.0))
                     .items_center()

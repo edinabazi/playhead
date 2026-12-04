@@ -9,7 +9,9 @@ use gpui_kit::{
 };
 use playhead_model::playlist_format::PlaylistFormat;
 use playhead_model::settings::SidebarGroupId;
+use playhead_model::sidebar;
 
+use super::group::DraggedGroup;
 use super::groups::{self, GroupContext};
 use super::SidebarHeader;
 use crate::features::queue::QueuePanel;
@@ -40,6 +42,9 @@ pub struct Sidebar {
     library: Entity<LibraryStore>,
     collapsed: HashSet<SidebarGroupId>,
     queue: Entity<QueuePanel>,
+    /// The group order while a group header is dragged; saved when the drag ends.
+    drag_order: Option<Vec<SidebarGroupId>>,
+    dragged_group: Option<SidebarGroupId>,
     _observe: Subscription,
 }
 
@@ -56,6 +61,8 @@ impl Sidebar {
             library,
             collapsed: HashSet::new(),
             queue,
+            drag_order: None,
+            dragged_group: None,
             _observe: observe,
         }
     }
@@ -67,24 +74,54 @@ impl Sidebar {
         cx.notify();
     }
 
+    fn saved_order(&self, cx: &App) -> Vec<SidebarGroupId> {
+        let saved = &self.library.read(cx).shell().settings.session;
+        sidebar::group_order(&saved.sidebar_group_order)
+    }
+
+    /// A dragged group header is over `target`'s upper or lower half.
+    pub fn drag_group_over(
+        &mut self,
+        dragged: SidebarGroupId,
+        target: SidebarGroupId,
+        after: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.dragged_group = Some(dragged);
+        let current = self
+            .drag_order
+            .clone()
+            .unwrap_or_else(|| self.saved_order(cx));
+        let next = sidebar::move_group(&current, dragged, target, after);
+        if self.drag_order.as_ref() != Some(&next) {
+            self.drag_order = Some(next);
+            cx.notify();
+        }
+    }
+
+    /// Saves the order the drag left, wherever the pointer was let go (`onDragEnd`).
+    pub fn finish_group_drag(&mut self, cx: &mut Context<Self>) {
+        self.dragged_group = None;
+        let Some(order) = self.drag_order.take() else {
+            return;
+        };
+        if order != self.saved_order(cx) {
+            self.library.update(cx, |library, cx| {
+                library.update_session(cx, |shell| {
+                    shell.settings.session.sidebar_group_order = order
+                })
+            });
+        }
+        cx.notify();
+    }
+
     pub fn is_collapsed(&self, group: SidebarGroupId) -> bool {
         self.collapsed.contains(&group)
     }
 }
 
-/// Electron's `normalizeSidebarGroupOrder`: known ids once each, missing ones appended.
-fn group_order(saved: &[SidebarGroupId]) -> Vec<SidebarGroupId> {
-    let mut order: Vec<SidebarGroupId> = Vec::new();
-    for id in saved.iter().chain(SidebarGroupId::DEFAULT_ORDER.iter()) {
-        if !order.contains(id) {
-            order.push(*id);
-        }
-    }
-    order
-}
-
 impl Render for Sidebar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = cx.entity();
         let library = self.library.clone();
         let queue_open = library.read(cx).shell().settings.session.queue.panel_open;
@@ -102,17 +139,17 @@ impl Render for Sidebar {
                 .child(self.queue.clone())
                 .into_any_element();
         }
-        let order = group_order(
-            &library
-                .read(cx)
-                .shell()
-                .settings
-                .session
-                .sidebar_group_order,
-        );
+        if self.drag_order.is_some() && !cx.has_active_drag() {
+            cx.defer_in(window, |this, _, cx| this.finish_group_drag(cx));
+        }
+        let order = self
+            .drag_order
+            .clone()
+            .unwrap_or_else(|| self.saved_order(cx));
         let context = GroupContext {
             sidebar: sidebar.clone(),
             library,
+            dragged: self.dragged_group,
         };
         let groups = order
             .into_iter()
@@ -134,6 +171,9 @@ impl Render for Sidebar {
                     .mx(px(-8.0))
                     .px(px(8.0))
                     .overflow_y_scroll()
+                    .on_drop(
+                        cx.listener(|this, _: &DraggedGroup, _, cx| this.finish_group_drag(cx)),
+                    )
                     .child(
                         div()
                             .flex()
@@ -144,28 +184,5 @@ impl Render for Sidebar {
                     ),
             )
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn order_keeps_saved_ids_once_and_appends_missing() {
-        let saved = [
-            SidebarGroupId::Tags,
-            SidebarGroupId::Tags,
-            SidebarGroupId::Library,
-        ];
-        assert_eq!(
-            group_order(&saved),
-            vec![
-                SidebarGroupId::Tags,
-                SidebarGroupId::Library,
-                SidebarGroupId::Playlists,
-                SidebarGroupId::Soundcloud
-            ]
-        );
     }
 }

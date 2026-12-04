@@ -8,6 +8,7 @@ pub use icon_button::IconButton;
 
 pub mod artwork;
 pub mod button;
+pub mod drag_pill;
 pub mod modal;
 pub mod now_playing;
 pub mod select;

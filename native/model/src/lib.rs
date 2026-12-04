@@ -30,6 +30,7 @@ pub mod scan;
 pub mod search;
 pub mod settings;
 pub mod shell;
+pub mod sidebar;
 pub mod sleep;
 pub mod source;
 pub mod store;

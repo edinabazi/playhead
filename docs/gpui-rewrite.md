@@ -317,6 +317,10 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   and reset on double-click, clamped like `clampTrackColumnWidth`; resizing another column first
   fixes the title at its current width, as Electron does. In the scratch library, narrowing the
   title, resetting it and widening Key saved `{"key": 154, "title": 362}` to the session.
+  Sidebar groups reorder by dragging their headers (`model::sidebar`, `features/sidebar/group.rs`):
+  the order follows the pointer while dragging, the dragged group is dimmed with a grip pill,
+  and the order is saved when the drag ends; the headers no longer move the window. Dragging
+  Tags above Folders and back to the bottom saved both orders to the session.
 
 ## Parity list
 
@@ -334,7 +338,9 @@ screen and what differs.
   `native-runtime.json`, so the two apps do not share the last volume.
 - Icons: GPUI tints SVGs as a mask, so stroke width is fixed per file (1.7) instead of the
   per-use 1.6 to 1.9 the renderer passes.
-- Sidebar: groups cannot be reordered by dragging yet; the saved order is honoured.
+- Sidebar: a dragged group goes before or after the group under the pointer depending on which
+  half it is over; Electron always inserts before, so a group dragged down could not reach the
+  last place.
 - Sidebar: the SoundCloud group waits for M6.
 - Track list: rows drag onto sidebar playlists and tags (the selection when the row is part of it), but cannot be reordered inside a playlist yet, and the drop target has a tint but no inset ring.
 - Track list: when resized columns are wider than the list, Electron scrolls the list sideways;

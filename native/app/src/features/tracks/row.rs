@@ -12,12 +12,13 @@ use gpui_kit::{
 use playhead_model::records::LibraryTrack;
 use playhead_model::track_list::TrackColumn;
 
-use super::drag::{DragPreview, DraggedTracks};
+use super::drag::DraggedTracks;
 use super::layout::{ColumnLayout, CELL_GAP, INDEX_WIDTH};
 use super::row_menu::{self, RowMenuState};
 use super::track_list::{RowAction, TrackList};
 use crate::theme;
 use crate::widgets::artwork::Artwork;
+use crate::widgets::drag_pill::DragPill;
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::now_playing::NowPlayingBars;
 
@@ -196,7 +197,7 @@ impl RenderOnce for TrackRow {
             }))
             .child(self.actions_cell())
             .on_drag(dragged, |dragged, grab, _, cx| {
-                cx.new(|_| DragPreview::new(dragged, grab))
+                cx.new(|_| DragPill::new(Icon::ListMusic, dragged.label.clone(), grab))
             })
             .on_click(move |event, _, cx| {
                 let modifiers = event.modifiers();
