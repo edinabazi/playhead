@@ -160,6 +160,8 @@ pub struct AppearanceSettings {
     #[serde(serialize_with = "crate::records::js_number::num")]
     pub app_transparency: f64,
     pub reduce_motion: bool,
+    /// Electron's window corner radius. The native app uses the OS's own corners and offers no
+    /// setting; the value is kept so the file round-trips for Electron.
     #[serde(serialize_with = "crate::records::js_number::num")]
     pub window_corner_radius: f64,
     #[serde(flatten)]

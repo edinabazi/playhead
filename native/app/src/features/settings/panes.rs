@@ -3,7 +3,7 @@
 
 use gpui_kit::{div, prelude::*, AnyElement, Context, IntoElement, ParentElement, Styled, Window};
 use playhead_model::actions::Change;
-use playhead_model::settings::{footer_status, SEEK_STEPS, VOLUME_STEPS, WINDOW_CORNERS};
+use playhead_model::settings::{footer_status, SEEK_STEPS, VOLUME_STEPS};
 use playhead_model::shell::ShellKey;
 
 use super::controls::{card, footer, option_card, pane_body, switch_card, title_block};
@@ -132,30 +132,16 @@ pub fn appearance(
             "Reduce motion",
             "Simplify animation and transition effects.",
             this.draft.appearance.reduce_motion,
-            {
-                let entity = entity.clone();
-                move |checked: &bool, _, cx| {
-                    let checked = *checked;
-                    entity.update(cx, |this, cx| {
-                        this.edit(cx, |draft| draft.appearance.reduce_motion = checked)
-                    });
-                }
-            },
-        )))
-        .into_any_element(),
-        hide(div().child(option_card(
-            "window-corners",
-            "Window corners",
-            "Choose how rounded the window corners are.",
-            &WINDOW_CORNERS,
-            this.draft.appearance.window_corner_radius,
-            move |value, _, cx| {
+            move |checked: &bool, _, cx| {
+                let checked = *checked;
                 entity.update(cx, |this, cx| {
-                    this.edit(cx, |draft| draft.appearance.window_corner_radius = value)
+                    this.edit(cx, |draft| draft.appearance.reduce_motion = checked)
                 });
             },
         )))
         .into_any_element(),
+        // No "Window corners" card: corners are the OS's own on every platform (see "Native over
+        // hacks" in docs/gpui-rewrite.md), so the stored radius is kept only for Electron.
     ];
     div()
         .flex()

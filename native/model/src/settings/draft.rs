@@ -61,7 +61,6 @@ pub const FILE_FORMATS: [(&str, &str); 9] = [
 
 pub const SEEK_STEPS: [(&str, f64); 4] = [("5s", 5.0), ("10s", 10.0), ("15s", 15.0), ("30s", 30.0)];
 pub const VOLUME_STEPS: [(&str, f64); 3] = [("2%", 2.0), ("5%", 5.0), ("10%", 10.0)];
-pub const WINDOW_CORNERS: [(&str, f64); 3] = [("Large", 49.0), ("Medium", 26.0), ("Small", 12.0)];
 pub const TRANSPARENCY_RANGE: (f64, f64) = (45.0, 100.0);
 
 /// The settings as edited in the dialog. Each pane saves its own part.
@@ -109,7 +108,6 @@ impl SettingsDraft {
         let (draft, saved) = (&self.appearance, &saved.appearance);
         draft.app_transparency != saved.app_transparency
             || draft.reduce_motion != saved.reduce_motion
-            || draft.window_corner_radius != saved.window_corner_radius
     }
 
     pub fn telemetry_changed(&self, saved: &AppSettings) -> bool {

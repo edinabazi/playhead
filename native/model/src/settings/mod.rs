@@ -12,7 +12,7 @@ pub use app::{
 };
 pub use draft::{
     footer_status, shortcuts, SettingsCategory, SettingsDraft, ShortcutRow, FILE_FORMATS,
-    SEEK_STEPS, TRANSPARENCY_RANGE, VOLUME_STEPS, WINDOW_CORNERS,
+    SEEK_STEPS, TRANSPARENCY_RANGE, VOLUME_STEPS,
 };
 pub use session::{
     LevelMeterSettings, PlaybackQueue, QueueItem, QueueSource, RepeatMode, SessionSettings,
