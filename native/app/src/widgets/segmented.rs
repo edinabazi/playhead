@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 
 use super::glide::glide;
-use crate::theme::{self, TextStyle};
+use crate::theme::{self, TextStyle, TypeStyled};
 
 type Handler = Rc<dyn Fn(usize, &mut Window, &mut App) + 'static>;
 
@@ -76,8 +76,9 @@ impl RenderOnce for Segmented {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(TextStyle::Footnote.size()))
+                .text_style(TextStyle::Footnote)
                 .font_weight(FontWeight::MEDIUM)
+                .line_height(px(theme::LINE_CONTROL))
                 .text_color(if chosen { theme::ink() } else { theme::muted() })
                 .when(!chosen, |segment| {
                     segment.hover(|s| s.text_color(theme::ink())).when_some(

@@ -7,10 +7,12 @@ use gpui_kit::{
 };
 
 use crate::theme::{self, TextStyle, TypeStyled};
+use crate::widgets::icon::{icon, Icon};
 
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// 28 px, fully round. On: a `wash` fill and `ink` word. Off: a `hairline` ring, `muted` word.
+/// 28 px, fully round. On: a `wash` fill, a check and an `ink` word. Off: a `hairline` ring and
+/// a `muted` word. Hover only firms the ring and the word, so it never reads as "on".
 #[derive(IntoElement)]
 pub struct Chip {
     id: ElementId,
@@ -44,9 +46,15 @@ impl RenderOnce for Chip {
         div()
             .id(self.id)
             .h(px(28.0))
-            .px(px(theme::SPACE_5))
+            .pl(px(if on {
+                theme::SPACE_3 - theme::SPACE_1
+            } else {
+                theme::SPACE_4
+            }))
+            .pr(px(theme::SPACE_4))
             .flex()
             .items_center()
+            .gap(px(theme::SPACE_1))
             .rounded(px(theme::RADIUS_FULL))
             .border_1()
             .text_style(TextStyle::Footnote)
@@ -54,11 +62,16 @@ impl RenderOnce for Chip {
                 chip.bg(theme::wash())
                     .border_color(theme::wash())
                     .text_color(theme::ink())
+                    .child(icon(Icon::Check, 12.0, theme::ink()))
+                    .hover(|s| s.border_color(theme::line_strong()))
             })
             .when(!on, |chip| {
                 chip.border_color(theme::hairline())
                     .text_color(theme::muted())
-                    .hover(|s| s.bg(theme::hover()).text_color(theme::ink()))
+                    .hover(|s| {
+                        s.border_color(theme::line_strong())
+                            .text_color(theme::ink())
+                    })
             })
             .when_some(self.on_click, |chip, handler| chip.on_click(handler))
             .child(self.label)

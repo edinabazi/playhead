@@ -17,6 +17,10 @@ pub const SPACE_9: f32 = 32.0;
 
 /// A sidebar row.
 pub const ROW_SIDEBAR: f32 = 32.0;
+
+/// The line a control's word sits on (buttons, segments). Footnote's 17.5 rounds the word a
+/// pixel low in a 28 or 32 px control; a whole pixel centres it.
+pub const LINE_CONTROL: f32 = 18.0;
 /// The logo in the sidebar's header row, at its 188 × 55 proportions.
 pub const LOGO_HEIGHT: f32 = 26.0;
 pub const LOGO_WIDTH: f32 = 26.0 * 188.0 / 55.0;

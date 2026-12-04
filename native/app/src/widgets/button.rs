@@ -6,7 +6,7 @@ use gpui_kit::{
     RenderOnce, SharedString, Styled, Window,
 };
 
-use crate::theme::{self, TextStyle};
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
 use crate::window::no_drag;
 
@@ -118,8 +118,9 @@ impl RenderOnce for Button {
             .h(px(height))
             .px(px(padding))
             .rounded(px(theme::RADIUS_FULL))
-            .text_size(px(TextStyle::Footnote.size()))
+            .text_style(TextStyle::Footnote)
             .font_weight(FontWeight::MEDIUM)
+            .line_height(px(theme::LINE_CONTROL))
             .text_color(color)
             .when(primary, |button| button.bg(theme::ink()))
             .when(ringed, |button| {
@@ -138,6 +139,9 @@ impl RenderOnce for Button {
             .hover(move |style| {
                 if primary {
                     style.opacity(0.9)
+                } else if ringed {
+                    // Firm the ring rather than fill it: a fill reads as pressed or chosen.
+                    style.border_color(theme::line_strong())
                 } else {
                     style.bg(theme::hover_tint()).text_color(hover_color)
                 }
