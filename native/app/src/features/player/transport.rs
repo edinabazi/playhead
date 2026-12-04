@@ -12,7 +12,7 @@ use super::now_playing::player_button;
 use super::play_button::play_button;
 use super::volume::VolumeScrubber;
 use crate::stores::PlaybackStore;
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::Icon;
 use crate::window::no_drag;
 
@@ -123,11 +123,11 @@ impl Transport {
                                 .size(px(12.0))
                                 .items_center()
                                 .justify_center()
-                                .rounded_full()
-                                .bg(theme::primary())
+                                .rounded(px(theme::RADIUS_FULL))
+                                .bg(theme::ink())
                                 .text_size(px(8.0))
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(gpui_kit::black())
+                                .text_color(theme::on_ink())
                                 .child("1"),
                         )
                     }),
@@ -143,13 +143,13 @@ impl RenderOnce for Transport {
                 theme::limiter_active()
             } else {
                 (
-                    theme::white(0.10),
-                    theme::white(0.0),
-                    theme::text_secondary().opacity(0.6),
+                    theme::hairline(),
+                    theme::alpha(theme::ink(), 0.0),
+                    theme::faint(),
                 )
             };
             div()
-                .rounded(px(4.0))
+                .rounded(px(theme::RADIUS_XS))
                 .border_1()
                 .border_color(border)
                 .bg(bg)
@@ -164,17 +164,16 @@ impl RenderOnce for Transport {
         div()
             .flex()
             .items_center()
-            .py(px(4.0))
+            .py(px(theme::SPACE_2))
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .pr(px(16.0))
+                    .pr(px(theme::SPACE_6))
                     .truncate()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::text_secondary())
+                    .text_style(TextStyle::Caption)
+                    .text_color(theme::muted())
                     .child(self.info.clone()),
             )
             .child(self.controls(window, cx))

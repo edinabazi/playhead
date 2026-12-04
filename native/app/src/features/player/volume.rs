@@ -13,7 +13,7 @@ use gpui_kit::{
 use playhead_model::motion::scrub::Scrub;
 
 use crate::stores::PlaybackStore;
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::motion;
 
@@ -59,7 +59,7 @@ impl RenderOnce for VolumeScrubber {
         } else {
             Icon::Volume2
         };
-        let color = motion::mix(theme::text_secondary(), theme::foreground(), frame.lit);
+        let color = motion::mix(theme::muted(), theme::ink(), frame.lit);
         let width = VOLUME_WIDTH;
         let preview = div()
             .absolute()
@@ -67,7 +67,8 @@ impl RenderOnce for VolumeScrubber {
             .bottom_0()
             .left(px(frame.preview.0 * width))
             .w(px(frame.preview.1 * width))
-            .bg(theme::white(0.04))
+            .rounded(px(theme::RADIUS_FULL))
+            .bg(theme::hover_tint())
             .opacity(frame.preview_opacity);
         let scrubber = div()
             .id("volume")
@@ -76,14 +77,12 @@ impl RenderOnce for VolumeScrubber {
             .w(px(width))
             .h(px(28.0))
             .items_center()
-            .gap(px(12.0))
-            .px(px(16.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(theme::white(0.10))
-            .bg(theme::white(0.045))
+            .gap(px(theme::SPACE_5))
+            .px(px(theme::SPACE_5))
+            .rounded(px(theme::RADIUS_FULL))
+            .bg(theme::hover_tint())
             .overflow_hidden()
-            .text_size(px(13.0))
+            .text_style(TextStyle::Caption)
             .text_color(color)
             .child(
                 canvas(
@@ -101,7 +100,9 @@ impl RenderOnce for VolumeScrubber {
                     .bottom_0()
                     .left_0()
                     .w(px(frame.fill * width))
-                    .bg(theme::white(0.08)),
+                    // GPUI clips to a rectangle, so the fill carries the pill's rounding.
+                    .rounded(px(theme::RADIUS_FULL))
+                    .bg(theme::wash_tint()),
             )
             .child(
                 div()
@@ -130,12 +131,10 @@ impl RenderOnce for VolumeScrubber {
                     div()
                         .px(px(8.0))
                         .py(px(4.0))
-                        .rounded(px(8.0))
-                        .bg(theme::foreground())
-                        .text_size(px(12.0))
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .line_height(px(16.0))
-                        .text_color(theme::background())
+                        .rounded(px(theme::RADIUS_SM))
+                        .bg(theme::ink())
+                        .text_style(TextStyle::Caption)
+                        .text_color(theme::on_ink())
                         .child(format!("{}%", value.round())),
                 )
         });
@@ -147,7 +146,7 @@ impl RenderOnce for VolumeScrubber {
                 .left(px(width / max as f32))
                 .w(px(1.0))
                 .h(px(4.0))
-                .bg(theme::white(0.30))
+                .bg(theme::line_strong())
         });
         div()
             .relative()

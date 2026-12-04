@@ -394,6 +394,10 @@ and a commit.
   body title (medium for the playing track), a footnote artist and caption columns; a 32 px
   caption head over a hairline; selection and hover in the tints; the empty state unboxed.
 - **DS3. Player on top.** Track info, waveform (ink and line-strong), transport, volume, markers.
+  A 56 px cover, a callout title over a footnote artist, caption times and info, a pill
+  volume in the tints. The top row holds Sound, Levels, Lyrics, the sleep timer and the heart;
+  Settings › Appearance offers Lyrics (off by default), the equalizer and the level meters
+  (`PlayerTools`).
 - **DS4. Floating player.** The second layout, on glass over the list, chosen in Settings.
 - **DS5. Settings.** Every pane as headed sections of floating rows; one filled Save.
 - **DS6. Menus, tooltips and toasts.** Glass, radii and the travelling menu highlight.

@@ -4,7 +4,7 @@
 
 use gpui_kit::{
     canvas, deferred, div, prelude::*, px, AnyElement, Bounds, Context, ElementId, Entity,
-    FontWeight, IntoElement, ParentElement, Pixels, Render, Styled, Window,
+    IntoElement, ParentElement, Pixels, Render, Styled, Window,
 };
 use playhead_model::actions::toggle_favorite;
 use std::cell::Cell;
@@ -25,7 +25,7 @@ use super::sound::{SoundEvent, SoundPanel};
 use super::transport::Transport;
 use super::waveform::WaveformStrip;
 use crate::stores::{LibraryStore, LyricsStore, PlaybackStore};
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::motion::{self, Track};
 use crate::window as frame;
 
@@ -236,11 +236,9 @@ impl Player {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .pt(px(4.0))
-                    .text_size(px(10.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .line_height(px(10.0))
-                    .text_color(theme::text_secondary())
+                    .pt(px(theme::SPACE_2))
+                    .text_style(TextStyle::Caption)
+                    .text_color(theme::muted())
                     .child(format::duration(status.position))
                     .child(format::duration(duration)),
             )

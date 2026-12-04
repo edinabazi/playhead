@@ -60,9 +60,9 @@ fn paint_bars(
         let half = (peak * share * height / 2.0).max(0.5);
         let x = f32::from(bounds.origin.x) + column as f32;
         let color = if (column as f32) < played_until {
-            theme::foreground()
+            theme::ink()
         } else {
-            theme::text_secondary()
+            theme::line_strong()
         };
         window.paint_quad(fill(
             Bounds::new(
@@ -82,7 +82,7 @@ fn paint_bars(
             point(px(f32::from(bounds.origin.x) + cursor), bounds.origin.y),
             size(px(2.0), bounds.size.height),
         ),
-        theme::primary().opacity(shown),
+        theme::ink().opacity(shown),
     ));
 }
 
@@ -114,7 +114,7 @@ impl RenderOnce for WaveformStrip {
             .relative()
             .h(px(WAVEFORM_HEIGHT))
             .w_full()
-            .rounded(px(20.0))
+            .rounded(px(theme::RADIUS_XS))
             .overflow_hidden();
         let Some(waveform) = waveform else {
             return strip.children(placeholders).into_any_element();

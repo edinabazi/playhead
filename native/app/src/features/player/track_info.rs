@@ -3,19 +3,18 @@
 //! around its centre; blur is left out.
 
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, Div, FontWeight, IntoElement, ParentElement, SharedString,
-    Styled,
+    div, prelude::*, px, AnyElement, Div, IntoElement, ParentElement, SharedString, Styled,
 };
 use playhead_model::motion::track_swap::Pose;
 use playhead_model::records::LibraryTrack;
 
 use super::swap::{Frame, Shown};
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::artwork::Artwork;
 
-const COVER: f32 = 64.0;
+const COVER: f32 = theme::ART_PLAYER;
 
-/// The 64 px cover: the old one and the new one crossfade on top of each other.
+/// The 56 px cover: the old one and the new one crossfade on top of each other.
 pub fn cover(frame: &Frame) -> impl IntoElement {
     let slot = div().relative().flex_none().size(px(COVER));
     match (&frame.swap, &frame.previous) {
@@ -33,7 +32,7 @@ pub fn cover(frame: &Frame) -> impl IntoElement {
 }
 
 fn artwork(track: Option<&LibraryTrack>, scale: f32) -> AnyElement {
-    let (size, radius, icon) = (COVER * scale, 12.0 * scale, 24.0 * scale);
+    let (size, radius, icon) = (COVER * scale, theme::RADIUS_SM * scale, 22.0 * scale);
     match track {
         Some(track) => Artwork::sized(track, size, radius, icon).into_any_element(),
         None => Artwork::empty(size, radius, icon).into_any_element(),
@@ -95,14 +94,13 @@ fn block(shown: &Shown, row: Option<Pose>, artist_pose: Option<Pose>) -> Div {
                 .flex()
                 .min_w_0()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::SPACE_3))
                 .child(
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(16.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .line_height(px(16.0 * 1.2))
+                        .text_style(TextStyle::Callout)
+                        .text_color(theme::ink())
                         .child(SharedString::from(title)),
                 )
                 .children(tag_pills(&shown.tags)),
@@ -110,12 +108,9 @@ fn block(shown: &Shown, row: Option<Pose>, artist_pose: Option<Pose>) -> Div {
         ))
         .child(maybe(
             div()
-                .mt(px(2.0))
                 .truncate()
-                .text_size(px(14.0))
-                .font_weight(FontWeight::MEDIUM)
-                .line_height(px(14.0 * 1.25))
-                .text_color(theme::text_secondary())
+                .text_style(TextStyle::Footnote)
+                .text_color(theme::muted())
                 .child(SharedString::from(artist)),
             artist_pose,
         ))
@@ -126,16 +121,12 @@ fn pill(text: String) -> impl IntoElement {
         .flex_none()
         .max_w(px(92.0))
         .truncate()
-        .rounded_full()
-        .border_1()
-        .border_color(theme::white(0.10))
-        .bg(theme::white(0.045))
-        .px(px(8.0))
-        .py(px(4.0))
-        .text_size(px(theme::TEXT_XS))
-        .font_weight(FontWeight::MEDIUM)
-        .line_height(px(theme::TEXT_XS))
-        .text_color(theme::text_secondary())
+        .rounded(px(theme::RADIUS_FULL))
+        .bg(theme::wash_tint())
+        .px(px(theme::SPACE_3))
+        .py(px(theme::SPACE_1))
+        .text_style(TextStyle::Caption)
+        .text_color(theme::muted())
         .child(text)
 }
 
