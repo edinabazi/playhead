@@ -24,6 +24,7 @@ pub struct IconButton {
     pub(super) active: bool,
     pub(super) color: Option<Hsla>,
     pub(super) tooltip: Option<SharedString>,
+    tooltip_hides_on_click: bool,
     title: Option<SharedString>,
     plain: bool,
     halo: Option<IconMotion>,
@@ -42,6 +43,7 @@ impl IconButton {
             active: false,
             color: None,
             tooltip: None,
+            tooltip_hides_on_click: false,
             title: None,
             plain: false,
             halo: None,
@@ -91,6 +93,12 @@ impl IconButton {
     /// The dark pill (`tooltip.tsx`), for buttons the renderer wraps in `<Tooltip>`.
     pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
         self.tooltip = Some(text.into());
+        self
+    }
+
+    /// For buttons that open a dialog: the pill goes on click, as the renderer's does on blur.
+    pub fn tooltip_hides_on_click(mut self) -> Self {
+        self.tooltip_hides_on_click = true;
         self
     }
 
@@ -155,7 +163,14 @@ impl RenderOnce for IconButton {
             );
         if let Some(tooltip) = self.tooltip {
             // The sidebar header's buttons: above, 7 px off.
-            button = tooltip::tooltip(button, tooltip, Side::Top, 7.0);
+            button = tooltip::tooltip(
+                button,
+                tooltip,
+                (Side::Top, 7.0),
+                self.tooltip_hides_on_click,
+                window,
+                cx,
+            );
         } else if let Some(title) = self.title {
             button = button.tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)

@@ -83,11 +83,13 @@ impl RenderOnce for SidebarHeader {
                     .child(
                         IconButton::new("sidebar-search", Icon::Search)
                             .tooltip(format!("Search library ({modifier} K)"))
+                            .tooltip_hides_on_click()
                             .on_click(self.emit(SidebarEvent::OpenSearch)),
                     )
                     .child(
                         IconButton::new("sidebar-settings", Icon::Settings)
                             .tooltip(format!("Open settings ({modifier} ,)"))
+                            .tooltip_hides_on_click()
                             .on_click(self.emit(SidebarEvent::OpenSettings)),
                     ),
             )

@@ -2,15 +2,17 @@
 //! pointer arrives, kept 16 px inside the window, and sliding 3 px into place as it fades in
 //! on spring 520/36/0.72. GPUI places tooltips at the pointer, so the pill is anchored to the
 //! trigger's bounds instead; it leaves at once (GPUI drops it) and without the 0.96 scale.
+//! A label that changes while the pill is up (Show → Hide equalizer) changes in the pill too.
+//! GPUI drops the pill on any press; it comes back when the pointer next moves.
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::{
-    anchored, canvas, div, point, prelude::*, px, Anchor, AnimationExt, AnyView, Bounds, BoxShadow,
-    Context, Hsla, IntoElement, ParentElement, Pixels, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window,
+    anchored, canvas, div, point, prelude::*, px, Anchor, AnimationExt, AnyView, App, Bounds,
+    BoxShadow, Context, ElementId, Entity, Hsla, IntoElement, ParentElement, Pixels, Render,
+    SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use playhead_model::motion::Transition;
 
@@ -27,25 +29,70 @@ pub enum Side {
     Bottom,
 }
 
-struct TooltipView {
+/// A trigger's current label and bounds, kept across renders so an open pill follows them.
+struct Slot {
     text: SharedString,
+    bounds: Bounds<Pixels>,
+    /// Set by a press on a trigger whose click opens a dialog (the renderer's tooltip hides on
+    /// blur); cleared once the pointer leaves the trigger. GPUI itself drops a shown tooltip on
+    /// any press, so this only stops one from appearing just after the click.
+    dismissed: bool,
+}
+
+enum Source {
+    Live(Entity<Slot>),
+    Fixed(SharedString, Bounds<Pixels>),
+}
+
+struct TooltipView {
+    source: Source,
     side: Side,
     offset: f32,
-    trigger: Bounds<Pixels>,
+}
+
+/// The pill's width: the 11 px medium label, 10 px padding and a 1 px border each side.
+fn width(text: &SharedString, window: &Window) -> f32 {
+    let mut style = window.text_style();
+    style.font_family = theme::sans_family();
+    style.font_weight = gpui_kit::FontWeight::MEDIUM;
+    let run = style.to_run(text.len());
+    let line = window
+        .text_system()
+        .shape_line(text.clone(), px(11.0), &[run], None);
+    f32::from(line.width) + 22.0
 }
 
 impl Render for TooltipView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let trigger = self.trigger;
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (text, trigger) = match &self.source {
+            Source::Live(slot) => {
+                let slot = slot.read(cx);
+                if slot.dismissed {
+                    return div().into_any_element();
+                }
+                (slot.text.clone(), slot.bounds)
+            }
+            Source::Fixed(text, bounds) => (text.clone(), *bounds),
+        };
+        // Radix keeps the pill `MARGIN` inside the window; GPUI's snap only moves it once it
+        // crosses the edge, so the centre is clamped here from the pill's measured width.
+        let half = width(&text, window) / 2.0;
+        let viewport = f32::from(window.viewport_size().width);
+        let centre = f32::from(trigger.center().x);
+        let centre = if viewport > 2.0 * (MARGIN + half) {
+            centre.clamp(MARGIN + half, viewport - MARGIN - half)
+        } else {
+            centre
+        };
         let (anchor, at, rise) = match self.side {
             Side::Top => (
                 Anchor::BottomCenter,
-                point(trigger.center().x, trigger.top() - px(self.offset)),
+                point(px(centre), trigger.top() - px(self.offset)),
                 3.0,
             ),
             Side::Bottom => (
                 Anchor::TopCenter,
-                point(trigger.center().x, trigger.bottom() + px(self.offset)),
+                point(px(centre), trigger.bottom() + px(self.offset)),
                 -3.0,
             ),
         };
@@ -67,7 +114,7 @@ impl Render for TooltipView {
             .shadow(vec![BoxShadow::new(px(0.0), px(25.0), theme::black(0.25))
                 .blur_radius(px(50.0))
                 .spread_radius(px(-12.0))])
-            .child(self.text.clone())
+            .child(text)
             .with_animations(
                 "tooltip-in",
                 vec![motion::movement(spring, cx), motion::animation(spring)],
@@ -81,12 +128,84 @@ impl Render for TooltipView {
             .anchor(anchor)
             .snap_to_window_with_margin(px(MARGIN))
             .child(pill)
+            .into_any_element()
     }
 }
 
-/// Gives `element` a tooltip `offset` px off its `side`. The element must not already have
-/// children that depend on being first; a measuring layer is added behind them.
-pub fn tooltip<E>(element: E, text: impl Into<SharedString>, side: Side, offset: f32) -> E
+/// Gives `element` a tooltip `offset` px off its `side`, whose text follows `text` while it is
+/// open. With `hides_on_press` (buttons that open a dialog) it stays away after a click until
+/// the pointer leaves. A measuring layer is added behind the element's children.
+pub fn tooltip<E>(
+    mut element: E,
+    text: impl Into<SharedString>,
+    (side, offset): (Side, f32),
+    hides_on_press: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> E
+where
+    E: StatefulInteractiveElement + ParentElement + Styled,
+{
+    let text = text.into();
+    let id = element
+        .interactivity()
+        .element_id
+        .clone()
+        .map_or_else(|| "tooltip".to_string(), |id| format!("{id}-tooltip"));
+    let slot = window.use_keyed_state(ElementId::Name(id.into()), cx, |_, _| Slot {
+        text: text.clone(),
+        bounds: Bounds::default(),
+        dismissed: false,
+    });
+    slot.update(cx, |slot, cx| {
+        if slot.text != text {
+            slot.text = text;
+            cx.notify();
+        }
+    });
+    let (measured, pressed) = (slot.clone(), slot.clone());
+    if hides_on_press {
+        element = element.on_mouse_down(gpui_kit::MouseButton::Left, move |_, _, cx| {
+            pressed.update(cx, |slot, cx| {
+                slot.dismissed = true;
+                cx.notify();
+            })
+        });
+    }
+    element
+        .child(
+            canvas(
+                move |bounds, window, cx| {
+                    let away = !bounds.contains(&window.mouse_position());
+                    measured.update(cx, |slot, _| {
+                        slot.bounds = bounds;
+                        slot.dismissed &= !away;
+                    })
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .tooltip(move |_, cx| -> AnyView {
+            let slot = slot.clone();
+            cx.new(|cx| {
+                cx.observe(&slot, |_, _, cx| cx.notify()).detach();
+                TooltipView {
+                    source: Source::Live(slot),
+                    side,
+                    offset,
+                }
+            })
+            .into()
+        })
+        .tooltip_show_delay(DELAY)
+}
+
+/// [`tooltip`] for a label that never changes while shown, where no window is at hand.
+pub fn tooltip_fixed<E>(element: E, text: impl Into<SharedString>, side: Side, offset: f32) -> E
 where
     E: StatefulInteractiveElement + ParentElement + Styled,
 {
@@ -97,15 +216,16 @@ where
         .child(
             canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {})
                 .absolute()
+                .top_0()
+                .left_0()
                 .size_full(),
         )
         .tooltip(move |_, cx| -> AnyView {
-            let (text, trigger) = (text.clone(), bounds.get());
+            let source = Source::Fixed(text.clone(), bounds.get());
             cx.new(|_| TooltipView {
-                text,
+                source,
                 side,
                 offset,
-                trigger,
             })
             .into()
         })

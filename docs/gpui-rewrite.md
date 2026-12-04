@@ -519,7 +519,9 @@ screen and what differs.
   Electron's `<select>` shows.
 - Tooltips: the dark pill is anchored to its trigger and slides and fades in on Electron's
   spring after 200 ms, but without the 0.96 scale, and it disappears at once instead of
-  fading out (GPUI drops a tooltip as soon as the pointer leaves). Controls Electron gives only
+  fading out (GPUI drops a tooltip as soon as the pointer leaves). GPUI also drops it on any
+  press, so after a click it comes back when the pointer next moves, where Electron's stays
+  up (its label still updates live, as Electron's does). Controls Electron gives only
   a `title` (transport buttons, dialog close buttons, folder remove, the loop region) keep a
   plain tooltip at the pointer instead of the native one.
 - Player: right-clicking the track title in the player does not open the row menu yet.

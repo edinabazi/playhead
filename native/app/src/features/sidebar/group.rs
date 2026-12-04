@@ -11,7 +11,7 @@ use crate::theme;
 use crate::widgets::disclosure::Disclosure;
 use crate::widgets::drag_pill::DragPill;
 use crate::widgets::icon::{icon, Icon};
-use crate::widgets::tooltip::{tooltip, Side};
+use crate::widgets::tooltip::{tooltip_fixed, Side};
 
 /// A group header being dragged to reorder the sidebar.
 #[derive(Clone, Copy, Debug)]
@@ -122,7 +122,7 @@ impl RenderOnce for SidebarGroup {
                     cx.stop_propagation();
                     handler(event, window, cx);
                 });
-            tooltip(action, label, Side::Top, 7.0)
+            tooltip_fixed(action, label, Side::Top, 7.0)
         });
         let title = self.title;
         let mut header = div().id("header");

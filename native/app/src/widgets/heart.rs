@@ -158,7 +158,7 @@ impl RenderOnce for FavoriteHeart {
                     ),
             )
             .children(sparks);
-        button = tooltip::tooltip(button, label, self.tooltip_side, 8.0);
+        button = tooltip::tooltip(button, label, (self.tooltip_side, 8.0), false, window, cx);
         if let Some(handler) = self.on_click.filter(|_| !self.disabled) {
             button = button.on_click(move |event, window, cx| {
                 cx.stop_propagation();

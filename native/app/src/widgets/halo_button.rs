@@ -3,8 +3,8 @@
 //! pressed, and for previous and next nudges sideways. Every value springs as Framer's do.
 
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, App, BoxShadow, Entity, Hsla, IntoElement, MouseButton,
-    ParentElement, Styled, Window,
+    div, prelude::*, px, AnyElement, App, Entity, Hsla, IntoElement, MouseButton, ParentElement,
+    Styled, Window,
 };
 use playhead_model::motion::buttons::{self, icon_button as value, IconMotion};
 use playhead_model::motion::{Gesture, Pressable};
@@ -18,6 +18,8 @@ use crate::window::no_drag;
 
 /// Where the halo's gradient is centred: `circle at 50% 42%`.
 const HALO_CENTER_Y: f32 = 0.42;
+/// Its 100%: the farthest corner from the centre, as a fraction of the button.
+const HALO_REACH: f32 = 0.7658;
 
 pub fn render(
     button: IconButton,
@@ -83,7 +85,7 @@ pub fn render(
         element = gestures(element, &state);
     }
     if let Some(tooltip) = button.tooltip {
-        element = tooltip::tooltip(element, tooltip, Side::Bottom, 8.0);
+        element = tooltip::tooltip(element, tooltip, (Side::Bottom, 8.0), false, window, cx);
     }
     if let Some(handler) = button.on_click.filter(|_| !disabled) {
         element = element.on_click(move |event, window, cx| {
@@ -135,28 +137,57 @@ fn halo(size: f32, press: &Pressable, now: f64) -> impl IntoElement {
         gpui_kit::hsla(1.0 / 6.0, 1.0, 0.5, 1.0),
         tint,
     );
-    let alpha = at(value::HALO_ALPHA) / 0.8;
-    let disc = scaled * 0.56;
+    let rings = gradient_rings(at(value::HALO_ALPHA), tint).map(|(radius, centre_y, alpha)| {
+        let (radius, centre_y) = (radius * scaled, centre_y * scaled);
+        div()
+            .absolute()
+            .left(px(scaled / 2.0 - radius))
+            .top(px(centre_y - radius))
+            .size(px(radius * 2.0))
+            .rounded_full()
+            .bg(Hsla { a: alpha, ..glow })
+    });
     div()
         .absolute()
         .left(px((size - scaled) / 2.0))
         .top(px((size - scaled) / 2.0))
         .size(px(scaled))
-        .rounded_full()
-        .overflow_hidden()
         .opacity(at(value::HALO_OPACITY).clamp(0.0, 1.0))
-        .child(
-            div()
-                .absolute()
-                .left(px((scaled - disc) / 2.0))
-                .top(px(scaled * HALO_CENTER_Y - disc / 2.0))
-                .size(px(disc))
-                .rounded_full()
-                .shadow(vec![BoxShadow::new(
-                    px(0.0),
-                    px(0.0),
-                    Hsla { a: alpha, ..glow },
-                )
-                .blur_radius(px(scaled * 0.34))]),
-        )
+        .children(rings)
+}
+
+const RINGS: usize = 12;
+
+/// `radial-gradient(circle at 50% 42%, a, a/4 58%, outer 75%)` inside the round button, as
+/// nested discs: each ring's radius and centre (as fractions of the button) and the alpha
+/// that, laid over the larger rings, gives the gradient's value at that radius. The centres
+/// slide from 42% to the middle as the rings grow, so every ring stays inside the circle
+/// (GPUI clips to rectangles, not to rounded corners).
+fn gradient_rings(centre: f32, tint: f32) -> [(f32, f32, f32); RINGS] {
+    let reach = HALO_REACH;
+    let outer = 0.1 * centre * tint;
+    let value = |radius: f32| {
+        let at = radius / reach;
+        if at <= 0.58 {
+            centre + (centre / 4.0 - centre) * at / 0.58
+        } else {
+            let t = ((at - 0.58) / 0.17).min(1.0);
+            centre / 4.0 + (outer - centre / 4.0) * t
+        }
+    };
+    let mut rings = [(0.0, 0.0, 0.0); RINGS];
+    let mut below = 0.0;
+    for (index, ring) in rings.iter_mut().enumerate() {
+        let radius = 0.5 * (RINGS - index) as f32 / RINGS as f32;
+        let target = value(radius).clamp(0.0, 0.99);
+        // Over `below`, a ring of alpha `a` gives 1 - (1 - below)(1 - a).
+        let alpha = (1.0 - (1.0 - target) / (1.0 - below)).max(0.0);
+        below = 1.0 - (1.0 - below) * (1.0 - alpha);
+        *ring = (
+            radius,
+            HALO_CENTER_Y + 2.0 * (0.5 - HALO_CENTER_Y) * radius,
+            alpha,
+        );
+    }
+    rings
 }

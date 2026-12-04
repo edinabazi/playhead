@@ -18,7 +18,7 @@ use crate::theme;
 use crate::widgets::ghost_button::ghost_icon_button;
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::menu::{self, MenuItem, MenuMotion, MenuSpec, Placement};
-use crate::widgets::tooltip::{tooltip, Side};
+use crate::widgets::tooltip::{tooltip_fixed, Side};
 
 #[derive(Clone, Debug)]
 pub enum HeaderAction {
@@ -214,7 +214,7 @@ impl RenderOnce for TrackListHeader {
                     .justify_center()
                     .child(icon(Icon::Hash, 12.0, theme::text_secondary()))
                     .on_click(run(&self.list, HeaderAction::ClearSort))
-                    .map(|button| tooltip(button, "Restore source order", Side::Top, 8.0)),
+                    .map(|button| tooltip_fixed(button, "Restore source order", Side::Top, 8.0)),
             )
             .children(
                 columns
