@@ -95,7 +95,7 @@ impl AnalysisQueue {
             .first_tracks(KEY_TRACKS_IN_VIEW)
             .iter()
             .filter(|track| {
-                !track.is_soundcloud()
+                !track.is_remote()
                     && analysis::needs_key(shell, &track.id)
                     && !self.key_tried.contains(&track.id)
             })

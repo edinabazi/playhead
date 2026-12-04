@@ -20,6 +20,7 @@ pub mod menu_position;
 pub mod metadata;
 pub mod motion;
 pub mod navigation;
+pub mod network;
 pub mod paths;
 pub mod playback_loop;
 pub mod player;

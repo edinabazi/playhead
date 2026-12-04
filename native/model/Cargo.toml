@@ -15,6 +15,10 @@ thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 fastrand = "2"
+url = "2.5"
+base64 = "0.22"
+md-5 = "0.10"
+roxmltree = "0.20"
 
 [dev-dependencies]
 tempfile = "3"

@@ -57,6 +57,8 @@ impl LibraryBrowser {
             .as_ref()
             .map(|source| source.kind);
         let store = library.store();
+        // Only run the GROUP BY artists/albums query when one of those views is actually shown;
+        // avoids scanning 100k tracks on startup and on every folder/playlist click.
         self.items = match kind {
             Some(SourceType::LibraryAlbums) => Items::Albums(
                 store
@@ -64,12 +66,13 @@ impl LibraryBrowser {
                     .map(|page| page.items)
                     .unwrap_or_default(),
             ),
-            _ => Items::Artists(
+            Some(SourceType::LibraryArtists) => Items::Artists(
                 store
                     .artists(None, 0, u32::MAX as u64)
                     .map(|page| page.items)
                     .unwrap_or_default(),
             ),
+            _ => Items::Artists(Vec::new()),
         };
         self.selected = None;
         cx.notify();

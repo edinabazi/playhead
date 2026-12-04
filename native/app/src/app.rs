@@ -139,7 +139,10 @@ impl PlayheadApp {
                 let analysis_on_quit = analysis.clone();
                 subscriptions.push(cx.on_app_quit(move |_, cx| {
                     scan_on_quit.read(cx).cancel();
-                    playback_on_quit.update(cx, |playback, cx| playback.remember_position(cx));
+                    playback_on_quit.update(cx, |playback, cx| {
+                        playback.remember_position(cx);
+                        playback.shutdown_network();
+                    });
                     analysis_on_quit.update(cx, |analysis, cx| analysis.flush(cx));
                     library_on_quit.update(cx, |library, cx| library.flush(cx));
                     async {}

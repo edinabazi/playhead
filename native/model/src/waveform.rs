@@ -3,16 +3,34 @@
 //! the main thread.
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use playhead_core::cache;
 
 use crate::records::LibraryTrack;
 
 /// Absolute peaks of the first channel, each 0 to 1, normalised so the loudest is 1 (wavesurfer's
-/// `normalize: true`).
-#[derive(Clone, Debug, Default, PartialEq)]
+/// `normalize: true`). Caches the last rendered column-width projection so 30 Hz playback paints
+/// do not rescan up to 24,000 peaks every frame.
+#[derive(Debug, Default)]
 pub struct Waveform {
     pub peaks: Vec<f32>,
+    cached: Mutex<Option<(usize, Arc<[f32]>)>>,
+}
+
+impl Clone for Waveform {
+    fn clone(&self) -> Self {
+        Self {
+            peaks: self.peaks.clone(),
+            cached: Mutex::new(self.cached.lock().ok().and_then(|c| c.clone())),
+        }
+    }
+}
+
+impl PartialEq for Waveform {
+    fn eq(&self, other: &Self) -> bool {
+        self.peaks == other.peaks
+    }
 }
 
 impl Waveform {
@@ -22,11 +40,15 @@ impl Waveform {
             .map(|value| value.abs() as f32)
             .collect();
         let max = peaks.iter().copied().fold(0.0_f32, f32::max);
-        if max <= f32::EPSILON {
-            return Self { peaks };
-        }
+        let peaks = if max <= f32::EPSILON {
+            peaks
+        } else {
+            let inv = 1.0 / max;
+            peaks.into_iter().map(|peak| peak * inv).collect()
+        };
         Self {
-            peaks: peaks.into_iter().map(|peak| peak / max).collect(),
+            peaks,
+            cached: Mutex::new(None),
         }
     }
 
@@ -36,11 +58,24 @@ impl Waveform {
 
     /// The loudest peak in each of `columns` equal slices, for drawing one bar per pixel.
     pub fn columns(&self, columns: usize) -> Vec<f32> {
+        self.columns_cached(columns).to_vec()
+    }
+
+    /// Cached variant of [`Self::columns`] returning a shared slice without rescanning `peaks`
+    /// when drawn repeatedly at the same pixel width.
+    pub fn columns_cached(&self, columns: usize) -> Arc<[f32]> {
         if columns == 0 || self.peaks.is_empty() {
-            return Vec::new();
+            return Arc::from([]);
+        }
+        if let Ok(guard) = self.cached.lock() {
+            if let Some((cached_width, slice)) = guard.as_ref() {
+                if *cached_width == columns {
+                    return slice.clone();
+                }
+            }
         }
         let len = self.peaks.len();
-        (0..columns)
+        let computed: Vec<f32> = (0..columns)
             .map(|column| {
                 let start = column * len / columns;
                 let end = ((column + 1) * len / columns).max(start + 1).min(len);
@@ -49,7 +84,12 @@ impl Waveform {
                     .copied()
                     .fold(0.0, f32::max)
             })
-            .collect()
+            .collect();
+        let shared: Arc<[f32]> = Arc::from(computed);
+        if let Ok(mut guard) = self.cached.lock() {
+            *guard = Some((columns, shared.clone()));
+        }
+        shared
     }
 }
 

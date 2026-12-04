@@ -6136,36 +6136,48 @@ dependencies = [
 name = "playhead-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "cpal",
  "crossbeam-channel",
+ "httparse",
  "image",
  "lofty",
  "notify",
  "parking_lot 0.13.0",
+ "roxmltree 0.20.0",
  "rtrb",
  "rubato",
  "rusqlite",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "sha1",
  "signalsmith-stretch",
+ "socket2",
  "symphonia",
  "symphonia-opus",
+ "url",
 ]
 
 [[package]]
 name = "playhead-model"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "dirs 6.0.0",
  "fastrand",
  "log",
+ "md-5",
  "playhead-core",
+ "roxmltree 0.20.0",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "url",
  "uuid",
 ]
 

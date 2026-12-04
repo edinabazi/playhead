@@ -3,10 +3,12 @@
 
 mod confirm;
 mod name;
+mod network_source;
 mod smart_playlist;
 
 pub use confirm::ConfirmDialog;
 pub use name::NameDialog;
+pub use network_source::NetworkSourceDialog;
 pub use smart_playlist::SmartPlaylistDialog;
 
 use std::rc::Rc;

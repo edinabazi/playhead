@@ -2,7 +2,7 @@
 //! needs, and its loudness when volume normalisation is on. Electron does the BPM in the same
 //! decode as the waveform and measures loudness in its normalisation queue.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use gpui_kit::Context;
@@ -16,10 +16,13 @@ impl PlaybackStore {
     /// Reads or decodes the waveform for a newly loaded track, with its BPM and loudness when
     /// they are needed.
     pub(super) fn load_waveform(&mut self, track: &LibraryTrack, cx: &mut Context<Self>) {
+        if let Some(prev) = self.waveform_cancel.take() {
+            prev.store(true, Ordering::Relaxed);
+        }
         self.waveform = None;
         self.waveform_decoded = false;
         let loudness = self.apply_known_gain(track, cx);
-        if track.is_soundcloud() {
+        if track.is_remote() {
             return;
         }
         let wanted = Wanted {
@@ -28,7 +31,9 @@ impl PlaybackStore {
             loudness,
             key: false,
         };
-        self._waveform_task = Some(self.analyse(track, wanted, cx));
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.waveform_cancel = Some(cancel.clone());
+        self._waveform_task = Some(self.analyse(track, wanted, cancel, cx));
     }
 
     /// Re-applies the gain when Normalize volume or volume boost was switched in Settings.
@@ -42,12 +47,17 @@ impl PlaybackStore {
             self.normalization_settings = current;
             return;
         };
-        if self.apply_known_gain(&track, cx) && !track.is_soundcloud() {
+        if self.apply_known_gain(&track, cx) && !track.is_remote() {
+            if let Some(prev) = self.loudness_cancel.take() {
+                prev.store(true, Ordering::Relaxed);
+            }
             let wanted = Wanted {
                 loudness: true,
                 ..Wanted::default()
             };
-            self._loudness_task = Some(self.analyse(&track, wanted, cx));
+            let cancel = Arc::new(AtomicBool::new(false));
+            self.loudness_cancel = Some(cancel.clone());
+            self._loudness_task = Some(self.analyse(&track, wanted, cancel, cx));
         }
     }
 
@@ -76,6 +86,7 @@ impl PlaybackStore {
         &self,
         track: &LibraryTrack,
         wanted: Wanted,
+        cancel: Arc<AtomicBool>,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Task<()> {
         let paths = self.library.read(cx).paths();
@@ -87,7 +98,7 @@ impl PlaybackStore {
         let id = track.id.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { analysis::run(&dirs, &track, wanted, &AtomicBool::new(false)) });
+            .spawn(async move { analysis::run(&dirs, &track, wanted, &cancel) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| match result {

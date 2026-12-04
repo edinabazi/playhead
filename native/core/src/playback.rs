@@ -29,7 +29,7 @@ pub const MAX_RATE: f64 = 4.0;
 
 /// Everything between the decoder and the device is stereo; the device mapping happens last.
 const CHANNELS: usize = 2;
-const RING_SECONDS: f64 = 1.0;
+const RING_SECONDS: f64 = 2.0;
 const MARKER_CAPACITY: usize = 1024;
 const GAIN_SMOOTHING_SECONDS: f64 = 0.015;
 const TRANSPORT_FADE_SECONDS: f64 = 0.005;
@@ -113,6 +113,14 @@ pub type EventSink = Arc<dyn Fn(PlaybackEvent) + Send + Sync>;
 
 enum Command {
     Load { path: PathBuf, token: u64, position: f64, fallback_duration: Option<f64> },
+    LoadUrl {
+        url: String,
+        headers: Vec<(String, String)>,
+        extension: Option<String>,
+        token: u64,
+        position: f64,
+        fallback_duration: Option<f64>,
+    },
     Play,
     Pause,
     Seek(f64),
@@ -247,6 +255,27 @@ impl PlaybackEngine {
         self.send(Command::Load { path, token, position, fallback_duration });
     }
 
+    /// Loads an HTTP/HTTPS audio stream (WebDAV, Subsonic, Jellyfin, or direct stream URL) into
+    /// the native playback and DSP engine.
+    pub fn load_url(
+        &self,
+        url: String,
+        headers: Vec<(String, String)>,
+        extension: Option<String>,
+        token: u64,
+        position: f64,
+        fallback_duration: Option<f64>,
+    ) {
+        self.send(Command::LoadUrl {
+            url,
+            headers,
+            extension,
+            token,
+            position,
+            fallback_duration,
+        });
+    }
+
     pub fn play(&self) {
         // Set eagerly so a status read right after play() already reports playing.
         if self.shared.token.load(Ordering::Relaxed) != 0 {
@@ -349,6 +378,8 @@ struct DspChain {
     band_gains: [Smoothed; 10],
     applied_band_db: [f64; 10],
     coefficients: [BiquadCoefficients; 10],
+    active_bands: [usize; 10],
+    active_band_count: usize,
     states: [[BiquadState; 10]; CHANNELS],
     limiter: Limiter,
 }
@@ -364,6 +395,8 @@ impl DspChain {
             band_gains: std::array::from_fn(|index| smoothed(settings.gains_db[index])),
             applied_band_db: [f64::NAN; 10],
             coefficients: [BiquadCoefficients::IDENTITY; 10],
+            active_bands: [0; 10],
+            active_band_count: 0,
             states: [[BiquadState::default(); 10]; CHANNELS],
             limiter: Limiter::new(CHANNELS, sample_rate),
             settings,
@@ -398,14 +431,28 @@ impl DspChain {
     }
 
     fn update_coefficients(&mut self, frames: usize) {
+        let mut active = 0usize;
         for index in 0..EQ_FREQUENCIES.len() {
             let gain_db = self.band_gains[index].advance(frames);
             if gain_db != self.applied_band_db[index] {
                 self.applied_band_db[index] = gain_db;
-                self.coefficients[index] =
-                    BiquadCoefficients::peaking(EQ_FREQUENCIES[index], EQ_Q, gain_db, self.sample_rate);
+                self.coefficients[index] = if gain_db.abs() < 1e-6 {
+                    BiquadCoefficients::IDENTITY
+                } else {
+                    BiquadCoefficients::peaking(
+                        EQ_FREQUENCIES[index],
+                        EQ_Q,
+                        gain_db,
+                        self.sample_rate,
+                    )
+                };
+            }
+            if self.applied_band_db[index].abs() >= 1e-6 {
+                self.active_bands[active] = index;
+                active += 1;
             }
         }
+        self.active_band_count = active;
     }
 
     /// Processes interleaved stereo in place. Returns the deepest limiter reduction (dB, ≤ 0).
@@ -422,14 +469,15 @@ impl DspChain {
         }
         // EQ gains glide per block (a few ms), which is inaudible and keeps the callback cheap.
         self.update_coefficients(frames);
+        let active = &self.active_bands[..self.active_band_count];
         for frame in samples.as_chunks_mut::<CHANNELS>().0 {
             let input_gain = self.volume.next() * self.preamp.next();
             let boost = self.boost.next();
             for channel in 0..CHANNELS {
                 let mut value = frame[channel] as f64 * input_gain;
                 let states = &mut self.states[channel];
-                for (state, coefficients) in states.iter_mut().zip(self.coefficients.iter()) {
-                    value = state.process(coefficients, value);
+                for &band in active {
+                    value = states[band].process(&self.coefficients[band], value);
                 }
                 frame[channel] = (value * boost) as f32;
             }
@@ -971,6 +1019,14 @@ impl Engine {
             Command::Load { path, token, position, fallback_duration } => {
                 self.load(path, token, position, fallback_duration)
             }
+            Command::LoadUrl {
+                url,
+                headers,
+                extension,
+                token,
+                position,
+                fallback_duration,
+            } => self.load_url(&url, headers, extension.as_deref(), token, position, fallback_duration),
             Command::Play => self.play(),
             Command::Pause => {
                 self.shared.playing.store(false, Ordering::Release);
@@ -1004,16 +1060,46 @@ impl Engine {
     }
 
     fn load(&mut self, path: PathBuf, token: u64, position: f64, fallback_duration: Option<f64>) {
+        self.prepare_for_load();
+        let file = match AudioFile::open(&path) {
+            Ok(file) => file,
+            Err(error) => return self.fail_load(token, error),
+        };
+        self.finish_load(file, token, position, fallback_duration);
+    }
+
+    fn load_url(
+        &mut self,
+        url: &str,
+        headers: Vec<(String, String)>,
+        extension: Option<&str>,
+        token: u64,
+        position: f64,
+        fallback_duration: Option<f64>,
+    ) {
+        self.prepare_for_load();
+        let file = match AudioFile::open_url(url, headers, extension) {
+            Ok(file) => file,
+            Err(error) => return self.fail_load(token, error),
+        };
+        self.finish_load(file, token, position, fallback_duration);
+    }
+
+    fn prepare_for_load(&mut self) {
         self.shared.playing.store(false, Ordering::Release);
         self.paused_at = Some(Instant::now());
         self.track = None;
         self.shared.track_ended.store(false, Ordering::Relaxed);
         self.flush_output();
+    }
 
-        let file = match AudioFile::open(&path) {
-            Ok(file) => file,
-            Err(error) => return self.fail_load(token, error),
-        };
+    fn finish_load(
+        &mut self,
+        file: AudioFile,
+        token: u64,
+        position: f64,
+        fallback_duration: Option<f64>,
+    ) {
         if self.output.is_none() {
             match Output::build(&self.shared, &self.host) {
                 Ok(output) => self.output = Some(output),

@@ -46,11 +46,16 @@ pub fn format_key(key: &MusicalKey) -> String {
 }
 
 /// Whether "Analyze missing audio data" has anything to do for a local track.
+/// Uses lightweight header-only validation without decoding peaks or touching cache mtimes.
 pub fn missing(dirs: &CacheDirs, track: &LibraryTrack) -> bool {
-    if cache::read_waveform(&dirs.waveforms, &track.id, &track.path).is_none() {
+    if track.is_remote() {
+        return false;
+    }
+    let known = track.file_size.zip(track.file_modified_at);
+    if !cache::has_valid_waveform(&dirs.waveforms, &track.id, &track.path, known) {
         return true;
     }
-    needs_bpm(track) && cache::read_bpm(&dirs.bpm, &track.id, &track.path).is_none()
+    needs_bpm(track) && !cache::has_valid_bpm(&dirs.bpm, &track.id, &track.path, known)
 }
 
 /// Reads what the caches have and decodes the file once for the rest. Fails when the file cannot

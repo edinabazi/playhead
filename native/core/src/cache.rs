@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io;
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -19,7 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 
-use crate::artwork::write_atomically;
+use crate::artwork::write_atomically_no_sync;
 
 const CACHE_VERSION: f64 = 1.0;
 const WAVEFORM_MAGIC: &[u8] = b"PHWF1\n";
@@ -161,7 +161,42 @@ pub fn write_bpm(directory: &Path, track_id: &str, path: &str, entry: &BpmEntry)
         serde_json::to_string(&entry.analyzed_at).unwrap_or_else(|_| "\"\"".into()),
     );
     fs::create_dir_all(directory)?;
-    write_atomically(&bpm_path(directory, track_id), json.as_bytes())
+    write_atomically_no_sync(&bpm_path(directory, track_id), json.as_bytes())
+}
+
+/// Fast check whether a fresh cached BPM exists, reusing known `(size, mtime_ms)` when available
+/// to avoid extra `stat()` syscalls on large or network libraries.
+pub fn has_valid_bpm(
+    directory: &Path,
+    track_id: &str,
+    path: &str,
+    known_stats: Option<(f64, f64)>,
+) -> bool {
+    let source = match known_stats {
+        Some((size, mtime_ms)) if size > 0.0 && mtime_ms > 0.0 => SourceStats { size, mtime_ms },
+        _ => match bpm_source_stats(path) {
+            Ok(stats) => stats,
+            Err(_) => return false,
+        },
+    };
+    let Ok(raw) = fs::read_to_string(bpm_path(directory, track_id)) else {
+        return false;
+    };
+    let Ok(entry) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    let Some(bpm) = number(&entry, "bpm") else {
+        return false;
+    };
+    let Some(tempo) = number(&entry, "tempo") else {
+        return false;
+    };
+    let has_ts = matches!(entry.get("analyzedAt"), Some(Value::String(text)) if !text.is_empty());
+    has_ts
+        && number(&entry, "version") == Some(CACHE_VERSION)
+        && matches_source(&entry, source)
+        && is_valid_bpm(bpm)
+        && is_valid_bpm(tempo)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -324,6 +359,70 @@ pub fn read_waveform(directory: &Path, track_id: &str, path: &str) -> Option<Wav
     Some(entry)
 }
 
+/// Fast check whether a valid cached waveform exists without decoding all peaks or touching mtime.
+pub fn has_valid_waveform(
+    directory: &Path,
+    track_id: &str,
+    path: &str,
+    known_stats: Option<(f64, f64)>,
+) -> bool {
+    let file_path = waveform_path(directory, track_id);
+    let Ok(file) = fs::File::open(&file_path) else {
+        return false;
+    };
+    let Ok(meta) = file.metadata() else {
+        return false;
+    };
+    let file_len = meta.len() as usize;
+    let source = match known_stats {
+        Some((size, mtime_ms)) if size > 0.0 && mtime_ms > 0.0 => SourceStats { size, mtime_ms },
+        _ => match source_stats(path) {
+            Ok(stats) => stats,
+            Err(_) => return false,
+        },
+    };
+    let mut reader = BufReader::with_capacity(512, file);
+    let mut magic = Vec::with_capacity(16);
+    if reader.read_until(b'\n', &mut magic).ok() != Some(WAVEFORM_MAGIC.len())
+        || magic.as_slice() != WAVEFORM_MAGIC
+    {
+        return false;
+    }
+    let mut header_line = Vec::with_capacity(256);
+    let Ok(header_bytes) = reader.read_until(b'\n', &mut header_line) else {
+        return false;
+    };
+    if header_bytes == 0 || *header_line.last().unwrap_or(&0) != b'\n' {
+        return false;
+    }
+    let Ok(header) = serde_json::from_slice::<Value>(&header_line[..header_bytes - 1]) else {
+        return false;
+    };
+    let Some(duration) = number(&header, "duration") else {
+        return false;
+    };
+    let Some(peak_count) = number(&header, "peakCount") else {
+        return false;
+    };
+    let Some(channels) = number(&header, "channels") else {
+        return false;
+    };
+    let valid = number(&header, "version") == Some(CACHE_VERSION)
+        && channels == WAVEFORM_CHANNELS as f64
+        && number(&header, "peakRate") == Some(WAVEFORM_PEAK_RATE)
+        && number(&header, "maxPeaks") == Some(WAVEFORM_MAX_PEAKS as f64)
+        && duration.is_finite()
+        && duration > 0.0
+        && peak_count.fract() == 0.0
+        && peak_count > 0.0
+        && matches_source(&header, source);
+    if !valid {
+        return false;
+    }
+    let expected_len = WAVEFORM_MAGIC.len() + header_bytes + WAVEFORM_CHANNELS * peak_count as usize;
+    file_len == expected_len
+}
+
 pub fn write_waveform(
     directory: &Path,
     track_id: &str,
@@ -344,7 +443,7 @@ pub fn write_waveform(
         .entry(directory.to_path_buf())
         .or_insert_with(|| load_index(directory));
     fs::create_dir_all(directory)?;
-    write_atomically(&file, &bytes)?;
+    write_atomically_no_sync(&file, &bytes)?;
     index.insert(
         file,
         CachedFile {

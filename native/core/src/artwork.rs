@@ -3,14 +3,31 @@
 //! A cover is stored once as `cover-<sha1 of the embedded bytes>.png`, scaled to 512 pixels wide,
 //! which is what the Electron scanner wrote with `nativeImage`.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 
+use parking_lot::{Condvar, Mutex};
 use sha1::{Digest, Sha1};
 
 const COVER_WIDTH: u32 = 512;
+
+/// Coordinates parallel scan threads so identical album covers are decoded and PNG-encoded once.
+struct InFlightCovers {
+    keys: Mutex<HashSet<String>>,
+    done: Condvar,
+}
+
+fn in_flight() -> &'static InFlightCovers {
+    static IN_FLIGHT: OnceLock<InFlightCovers> = OnceLock::new();
+    IN_FLIGHT.get_or_init(|| InFlightCovers {
+        keys: Mutex::new(HashSet::new()),
+        done: Condvar::new(),
+    })
+}
 
 pub fn cover_key(bytes: &[u8]) -> String {
     let digest = Sha1::digest(bytes);
@@ -24,13 +41,35 @@ pub fn cover_key(bytes: &[u8]) -> String {
 
 /// Writes the cover if it is not stored yet and returns its path.
 pub fn store_cover(directory: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    let path = directory.join(format!("{}.png", cover_key(bytes)));
+    let key = cover_key(bytes);
+    let path = directory.join(format!("{key}.png"));
+    if path.is_file() {
+        return Ok(path);
+    }
+    let flight = in_flight();
+    {
+        let mut active = flight.keys.lock();
+        while !active.insert(key.clone()) {
+            flight.done.wait(&mut active);
+            if path.is_file() {
+                return Ok(path);
+            }
+        }
+    }
+    struct Guard<'a>(&'a InFlightCovers, String);
+    impl Drop for Guard<'_> {
+        fn drop(&mut self) {
+            self.0.keys.lock().remove(&self.1);
+            self.0.done.notify_all();
+        }
+    }
+    let _guard = Guard(flight, key);
     if path.is_file() {
         return Ok(path);
     }
     let encoded = normalize(bytes).unwrap_or_else(|| bytes.to_vec());
     fs::create_dir_all(directory)?;
-    write_atomically(&path, &encoded)?;
+    write_atomically_no_sync(&path, &encoded)?;
     Ok(path)
 }
 
@@ -46,7 +85,7 @@ pub fn write_artwork(directory: &Path, key: &str, bytes: &[u8]) -> std::io::Resu
     let path = directory.join(format!("{key}.png"));
     let encoded = normalize(bytes).unwrap_or_else(|| bytes.to_vec());
     fs::create_dir_all(directory)?;
-    write_atomically(&path, &encoded)?;
+    write_atomically_no_sync(&path, &encoded)?;
     Ok(path)
 }
 
@@ -76,9 +115,18 @@ fn normalize(bytes: &[u8]) -> Option<Vec<u8>> {
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Writes to a temporary file and renames it, so readers and parallel writers of the same cover
-/// never see a half-written file.
+/// Writes to a temporary file and renames it, so readers and parallel writers never see a
+/// half-written file. Calls `sync_all` for durable user-state files.
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomically_inner(path, bytes, true)
+}
+
+/// Atomic temp-file + rename without `fsync`, for recomputable caches (waveforms, BPM, thumbnails).
+pub fn write_atomically_no_sync(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomically_inner(path, bytes, false)
+}
+
+fn write_atomically_inner(path: &Path, bytes: &[u8], sync: bool) -> std::io::Result<()> {
     // A short name, not derived from the file's own: cache names can be near the length limit.
     let temp = path.with_file_name(format!(
         ".playhead-{}-{}.tmp",
@@ -88,7 +136,9 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let result = (|| {
         let mut file = fs::File::create(&temp)?;
         file.write_all(bytes)?;
-        file.sync_all()?;
+        if sync {
+            file.sync_all()?;
+        }
         fs::rename(&temp, path)
     })();
     if result.is_err() {

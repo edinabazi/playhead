@@ -89,6 +89,18 @@ impl Player {
 
     /// Loads `track` at `start` seconds and plays it once loaded when `autoplay` is set.
     pub fn load(&mut self, track: &LibraryTrack, start: f64, autoplay: bool) {
+        self.load_with_headers(track, Vec::new(), start, autoplay);
+    }
+
+    /// Loads `track` with optional HTTP headers (e.g., Basic Auth for WebDAV) or SMB mount
+    /// resolution.
+    pub fn load_with_headers(
+        &mut self,
+        track: &LibraryTrack,
+        headers: Vec<(String, String)>,
+        start: f64,
+        autoplay: bool,
+    ) {
         self.token += 1;
         self.track_id = Some(track.id.clone());
         self.autoplay = autoplay;
@@ -102,16 +114,65 @@ impl Player {
         };
         if let Some(engine) = &self.engine {
             let fallback = (track.duration > 0.0).then_some(track.duration);
-            engine.load(
-                PathBuf::from(&track.path),
-                self.token,
-                start.max(0.0),
-                fallback,
-            );
+            if playhead_core::stream::is_http_url(&track.path) {
+                let ext = track
+                    .audio_format
+                    .as_deref()
+                    .map(|f| f.to_ascii_lowercase())
+                    .filter(|f| f != "stream" && !f.contains('/'));
+                engine.load_url(
+                    track.path.clone(),
+                    headers,
+                    ext,
+                    self.token,
+                    start.max(0.0),
+                    fallback,
+                );
+            } else {
+                let resolved = if crate::network::smb::is_smb_url(&track.path) {
+                    crate::network::smb::resolve_mounted_path(&track.path)
+                        .unwrap_or_else(|| PathBuf::from(&track.path))
+                } else {
+                    PathBuf::from(&track.path)
+                };
+                engine.load(resolved, self.token, start.max(0.0), fallback);
+            }
             if autoplay {
                 engine.play();
             }
         }
+    }
+
+    /// Reloads `track` from a staged temporary local copy (mounted network drive recovery).
+    pub fn load_staged_copy(
+        &mut self,
+        track: &LibraryTrack,
+        staged_path: PathBuf,
+        start: f64,
+        autoplay: bool,
+    ) {
+        self.token += 1;
+        self.track_id = Some(track.id.clone());
+        self.autoplay = autoplay;
+        self.loading = true;
+        self.status = PlayerStatus {
+            track_id: Some(track.id.clone()),
+            position: start,
+            duration: track.duration,
+            loading: true,
+            ..Default::default()
+        };
+        if let Some(engine) = &self.engine {
+            let fallback = (track.duration > 0.0).then_some(track.duration);
+            engine.load(staged_path, self.token, start.max(0.0), fallback);
+            if autoplay {
+                engine.play();
+            }
+        }
+    }
+
+    pub fn is_autoplay(&self) -> bool {
+        self.autoplay
     }
 
     pub fn unload(&mut self) {

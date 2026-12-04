@@ -131,7 +131,8 @@ impl Player {
     }
 
     fn now_playing(&self, cx: &mut Context<Self>) -> NowPlaying {
-        let shell = self.library.read(cx).shell();
+        let library_ref = self.library.read(cx);
+        let shell = library_ref.shell();
         let track = self.playback.read(cx).track().cloned();
         let id = track
             .as_ref()
@@ -151,7 +152,7 @@ impl Player {
         let lyrics = self.lyrics.clone();
         let favorite_id = id.clone();
         NowPlaying {
-            favorite: !id.is_empty() && shell.is_favorite(&id),
+            favorite: !id.is_empty() && library_ref.is_favorite(&id),
             track,
             tags,
             sound_active,
@@ -256,7 +257,7 @@ impl Player {
                 .map(|track| format::track_info(track).join(" · "))
                 .unwrap_or_default(),
             has_track: playback.track().is_some(),
-            playing: status.playing,
+            playing: playback.is_playing(),
             loading: status.loading,
             shuffle: session.shuffle_enabled,
             repeat: session.repeat_mode,

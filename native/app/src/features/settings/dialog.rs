@@ -36,6 +36,9 @@ pub struct SettingsHooks {
     pub add_folder: CloseHandler,
     pub rescan: CloseHandler,
     pub remove_folder: Accept<String>,
+    pub add_network_source: CloseHandler,
+    pub sync_network_source: Accept<String>,
+    pub remove_network_source: Accept<String>,
     pub find_duplicates: CloseHandler,
     pub advanced: Accept<AdvancedAction>,
 }

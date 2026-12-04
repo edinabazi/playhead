@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use playhead_core::scan::{FolderWalker, FoundFile, WalkError};
@@ -148,50 +149,82 @@ fn available_artwork(existing: Option<&LibraryTrack>) -> Option<LibraryArtwork> 
         .flatten()
 }
 
+/// Compares two paths case-insensitively without allocating for ASCII paths, matching
+/// `a.to_lowercase().cmp(&b.to_lowercase()).then(a.cmp(b))`.
+fn cmp_paths_case_insensitive(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        for (&ab, &bb) in a.as_bytes().iter().zip(b.as_bytes().iter()) {
+            let ord = ab.to_ascii_lowercase().cmp(&bb.to_ascii_lowercase());
+            if ord != std::cmp::Ordering::Equal {
+                return ord;
+            }
+        }
+        return a.len().cmp(&b.len()).then_with(|| a.cmp(b));
+    }
+    a.to_lowercase()
+        .cmp(&b.to_lowercase())
+        .then_with(|| a.cmp(b))
+}
+
+type TagReadOutcome = Result<(TrackTags, Option<String>), TagReadError>;
+
 fn read_batch(
     files: &[&FoundFile],
     include_picture: &[bool],
     artwork_dir: &Path,
-) -> Vec<Result<(TrackTags, Option<String>), TagReadError>> {
+) -> Vec<TagReadOutcome> {
+    if files.len() <= 1 {
+        return files
+            .iter()
+            .zip(include_picture)
+            .map(|(file, picture)| read_one_file(file, *picture, artwork_dir))
+            .collect();
+    }
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
-        .clamp(2, 8);
-    let chunk = files.len().div_ceil(threads).max(1);
+        .clamp(2, 8)
+        .min(files.len());
+    let next_index = AtomicUsize::new(0);
+    let results: Vec<Mutex<Option<TagReadOutcome>>> =
+        (0..files.len()).map(|_| Mutex::new(None)).collect();
     std::thread::scope(|scope| {
-        let handles: Vec<_> = files
-            .chunks(chunk)
-            .zip(include_picture.chunks(chunk))
-            .map(|(files, pictures)| {
-                scope.spawn(move || {
-                    files
-                        .iter()
-                        .zip(pictures)
-                        .map(|(file, picture)| {
-                            read_track_tags(Path::new(&file.path), *picture).map(|mut tags| {
-                                let cover = tags
-                                    .picture
-                                    .take()
-                                    .and_then(|bytes| {
-                                        playhead_core::artwork::store_cover(artwork_dir, &bytes)
-                                            .ok()
-                                    })
-                                    .map(|path| path.to_string_lossy().into_owned());
-                                (tags, cover)
-                            })
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .flat_map(|handle| {
-                handle
-                    .join()
-                    .unwrap_or_else(|_| vec![Err(TagReadError::Format("reader stopped".into()))])
-            })
-            .collect()
+        for _ in 0..threads {
+            scope.spawn(|| loop {
+                let idx = next_index.fetch_add(1, Ordering::Relaxed);
+                if idx >= files.len() {
+                    break;
+                }
+                let result = read_one_file(files[idx], include_picture[idx], artwork_dir);
+                if let Ok(mut slot) = results[idx].lock() {
+                    *slot = Some(result);
+                }
+            });
+        }
+    });
+    results
+        .into_iter()
+        .map(|slot| {
+            slot.into_inner()
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| Err(TagReadError::Format("reader stopped".into())))
+        })
+        .collect()
+}
+
+fn read_one_file(
+    file: &FoundFile,
+    include_picture: bool,
+    artwork_dir: &Path,
+) -> Result<(TrackTags, Option<String>), TagReadError> {
+    read_track_tags(Path::new(&file.path), include_picture).map(|mut tags| {
+        let cover = tags
+            .picture
+            .take()
+            .and_then(|bytes| playhead_core::artwork::store_cover(artwork_dir, &bytes).ok())
+            .map(|path| path.to_string_lossy().into_owned());
+        (tags, cover)
     })
 }
 
@@ -278,12 +311,7 @@ pub fn scan_folder(
         }
     }
     walker.stop();
-    files.sort_by(|a, b| {
-        a.path
-            .to_lowercase()
-            .cmp(&b.path.to_lowercase())
-            .then(a.path.cmp(&b.path))
-    });
+    files.sort_by(|a, b| cmp_paths_case_insensitive(&a.path, &b.path));
     progress.phase = ScanPhase::Reading;
     on_progress(progress);
 

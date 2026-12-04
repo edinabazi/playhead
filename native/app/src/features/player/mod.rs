@@ -1,5 +1,6 @@
 //! The player section: now playing, waveform, transport, level meters and the Sound panel.
 
+mod cast_button;
 mod eq;
 mod error;
 mod levels;

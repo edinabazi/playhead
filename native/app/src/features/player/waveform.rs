@@ -54,7 +54,8 @@ fn paint_bars(
     let middle = f32::from(bounds.origin.y) + height / 2.0;
     let played_until = progress * width as f32;
     let at = |x: f32| x / width as f32;
-    for (column, peak) in waveform.columns(width).into_iter().enumerate() {
+    let columns = waveform.columns_cached(width);
+    for (column, &peak) in columns.iter().enumerate() {
         let passed = sweep::passed(front, at(column as f32 + 0.5));
         if passed <= 0.0 {
             break;

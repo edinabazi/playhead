@@ -187,6 +187,7 @@ impl Smoothed {
 pub struct Limiter {
     channels: usize,
     threshold_db: f64,
+    threshold_linear: f32,
     ratio: f64,
     attack_coefficient: f64,
     release_coefficient: f64,
@@ -201,9 +202,11 @@ impl Limiter {
     pub fn new(channels: usize, sample_rate: f64) -> Self {
         let channels = channels.max(1);
         let delay_frames = ((0.006 * sample_rate).round() as usize).max(1);
+        let threshold_db = -1.0;
         Self {
             channels,
-            threshold_db: -1.0,
+            threshold_db,
+            threshold_linear: db_to_gain(threshold_db) as f32,
             ratio: 20.0,
             attack_coefficient: (-1.0 / (0.001 * sample_rate)).exp(),
             release_coefficient: (-1.0 / (0.1 * sample_rate)).exp(),
@@ -229,24 +232,34 @@ impl Limiter {
         for sample in frame.iter() {
             peak = peak.max(sample.abs());
         }
-        let level_db = gain_to_db(peak as f64);
-        let target_db = if level_db > self.threshold_db {
-            let compressed = self.threshold_db + (level_db - self.threshold_db) / self.ratio;
-            compressed - level_db
+        let gain = if peak <= self.threshold_linear && self.envelope_db == 0.0 {
+            // Fast path: below threshold with settled envelope, skip log10 and powf.
+            self.reduction_db = 0.0;
+            1.0f32
         } else {
-            0.0
+            let target_db = if peak > self.threshold_linear {
+                let level_db = gain_to_db(peak as f64);
+                let compressed = self.threshold_db + (level_db - self.threshold_db) / self.ratio;
+                compressed - level_db
+            } else {
+                0.0
+            };
+            let coefficient = if target_db < self.envelope_db {
+                self.attack_coefficient
+            } else {
+                self.release_coefficient
+            };
+            self.envelope_db = target_db + (self.envelope_db - target_db) * coefficient;
+            if self.envelope_db > -1e-6 {
+                self.envelope_db = 0.0;
+            }
+            self.reduction_db = self.envelope_db;
+            if self.envelope_db == 0.0 {
+                1.0f32
+            } else {
+                db_to_gain(self.envelope_db) as f32
+            }
         };
-        let coefficient = if target_db < self.envelope_db {
-            self.attack_coefficient
-        } else {
-            self.release_coefficient
-        };
-        self.envelope_db = target_db + (self.envelope_db - target_db) * coefficient;
-        if self.envelope_db > -1e-6 {
-            self.envelope_db = 0.0;
-        }
-        self.reduction_db = self.envelope_db;
-        let gain = db_to_gain(self.envelope_db) as f32;
         let base = self.write_index * self.channels;
         for (channel, sample) in frame.iter_mut().enumerate().take(self.channels) {
             let delayed = self.delay[base + channel];

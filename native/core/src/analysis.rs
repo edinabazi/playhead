@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 
 use serde::Serialize;
 
@@ -75,6 +76,35 @@ pub fn analyze_bytes(
 fn analyze_audio(mut file: AudioFile, options: AnalysisOptions, cancel: &AtomicBool) -> Result<AnalysisResult> {
     let channels = file.channels.max(1);
     let source_rate = file.sample_rate;
+
+    // Fast path: waveform peaks only need max-magnitude mono buckets, so skip resampling entirely.
+    if options.peaks && !options.bpm && !options.key && !options.loudness {
+        let fine_bin = ((source_rate as f64 / 320.0).round() as usize).max(1);
+        let mut peaks = PeakAnalyzer::with_bin_frames(fine_bin);
+        let mut decoded = Vec::new();
+        let mut frames = 0usize;
+        while file.next_chunk(&mut decoded)?.is_some() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CoreError::Cancelled);
+            }
+            let chunk_frames = decoded.len() / channels;
+            peaks.push_interleaved(&decoded, channels);
+            frames += chunk_frames;
+        }
+        if frames == 0 {
+            return Err(CoreError::Decode("The file contains no audio".into()));
+        }
+        let duration = frames as f64 / source_rate as f64;
+        let waveform_duration = if duration > 0.0 { duration } else { options.fallback_duration };
+        return Ok(AnalysisResult {
+            duration,
+            sample_rate: source_rate,
+            channels: channels as u32,
+            peaks: Some(peaks.finish(frames, waveform_duration, source_rate)),
+            ..Default::default()
+        });
+    }
+
     let expected_frames = file
         .num_frames
         .map(|frames| frames as f64 / source_rate as f64)
@@ -82,16 +112,27 @@ fn analyze_audio(mut file: AudioFile, options: AnalysisOptions, cancel: &AtomicB
         .or((options.fallback_duration > 0.0).then_some(options.fallback_duration))
         .map(|seconds| (seconds * ANALYSIS_SAMPLE_RATE as f64).round() as usize);
 
-    let mut resampler = StreamResampler::new(source_rate, ANALYSIS_SAMPLE_RATE, channels, 1.0)?;
-    let mut analyzers = Analyzers::new(options, channels, expected_frames);
+    // Only loudness needs per-channel K-weighting; downmixing to mono before resampling halves
+    // resampling CPU work for stereo tracks when analyzing waveform, BPM, or key.
+    let downmix_before_resample = !options.loudness && channels > 1;
+    let resample_channels = if downmix_before_resample { 1 } else { channels };
+    let mut resampler =
+        StreamResampler::new_fast(source_rate, ANALYSIS_SAMPLE_RATE, resample_channels)?;
+    let mut analyzers = Analyzers::new(options, resample_channels, expected_frames);
     let mut decoded = Vec::new();
+    let mut mono_buf = Vec::new();
     let mut resampled = Vec::new();
     while file.next_chunk(&mut decoded)?.is_some() {
         if cancel.load(Ordering::Relaxed) {
             return Err(CoreError::Cancelled);
         }
         resampled.clear();
-        resampler.process(&decoded, &mut resampled)?;
+        if downmix_before_resample {
+            downmix_to_mono(&decoded, channels, &mut mono_buf);
+            resampler.process(&mono_buf, &mut resampled)?;
+        } else {
+            resampler.process(&decoded, &mut resampled)?;
+        }
         analyzers.push(&resampled);
     }
     resampled.clear();
@@ -111,7 +152,7 @@ fn analyze_audio(mut file: AudioFile, options: AnalysisOptions, cancel: &AtomicB
     };
     if let Some(peaks) = analyzers.peaks.take() {
         let waveform_duration = if duration > 0.0 { duration } else { options.fallback_duration };
-        result.peaks = Some(peaks.finish(frames, waveform_duration));
+        result.peaks = Some(peaks.finish(frames, waveform_duration, ANALYSIS_SAMPLE_RATE));
     }
     if let Some(bpm) = analyzers.bpm.take() {
         if let Some(tempo) = bpm.finish() {
@@ -129,6 +170,23 @@ fn analyze_audio(mut file: AudioFile, options: AnalysisOptions, cancel: &AtomicB
         result.loudness_db = loudness.finish(frames);
     }
     Ok(result)
+}
+
+#[inline]
+fn downmix_to_mono(interleaved: &[f32], channels: usize, out: &mut Vec<f32>) {
+    out.clear();
+    let frames = interleaved.len() / channels;
+    out.reserve(frames);
+    if channels == 2 {
+        for pair in interleaved.as_chunks::<2>().0 {
+            out.push((pair[0] + pair[1]) * 0.5);
+        }
+    } else {
+        let inv = 1.0 / channels as f32;
+        for frame in interleaved.chunks_exact(channels) {
+            out.push(frame.iter().sum::<f32>() * inv);
+        }
+    }
 }
 
 struct Analyzers {
@@ -155,10 +213,33 @@ impl Analyzers {
     fn push(&mut self, interleaved: &[f32]) {
         let channels = self.channels;
         let frames = interleaved.len() / channels;
-        for frame in 0..frames {
-            let samples = &interleaved[frame * channels..frame * channels + channels];
+        if channels == 1 {
+            for (frame, &mono) in interleaved.iter().enumerate() {
+                let index = self.frames + frame;
+                if let Some(peaks) = self.peaks.as_mut() {
+                    peaks.push(mono);
+                }
+                if let Some(bpm) = self.bpm.as_mut() {
+                    bpm.push(mono);
+                }
+                if let Some(key) = self.key.as_mut() {
+                    key.push(index, mono);
+                }
+                if let Some(loudness) = self.loudness.as_mut() {
+                    loudness.push(index, std::slice::from_ref(&mono));
+                }
+            }
+            self.frames += frames;
+            return;
+        }
+        let inv_channels = 1.0 / channels as f32;
+        for (frame, samples) in interleaved.chunks_exact(channels).enumerate() {
             let index = self.frames + frame;
-            let mono = samples.iter().sum::<f32>() / channels as f32;
+            let mono = if channels == 2 {
+                (samples[0] + samples[1]) * 0.5
+            } else {
+                samples.iter().sum::<f32>() * inv_channels
+            };
             if let Some(peaks) = self.peaks.as_mut() {
                 peaks.push(mono);
             }
@@ -178,44 +259,77 @@ impl Analyzers {
 
 /// Waveform: for each bucket, the mono sample with the largest magnitude (keeping its sign),
 /// normalised so the loudest bucket is ±1. Matches `buildWaveformCachePeaks`.
-#[derive(Default)]
 struct PeakAnalyzer {
     fine: Vec<f32>,
+    fine_bin_frames: usize,
     current: f32,
     in_bin: usize,
 }
 
+impl Default for PeakAnalyzer {
+    fn default() -> Self {
+        Self::with_bin_frames(FINE_BIN_FRAMES)
+    }
+}
+
 impl PeakAnalyzer {
+    fn with_bin_frames(fine_bin_frames: usize) -> Self {
+        Self {
+            fine: Vec::new(),
+            fine_bin_frames: fine_bin_frames.max(1),
+            current: 0.0,
+            in_bin: 0,
+        }
+    }
+
     #[inline]
     fn push(&mut self, sample: f32) {
         if sample.abs() > self.current.abs() {
             self.current = sample;
         }
         self.in_bin += 1;
-        if self.in_bin == FINE_BIN_FRAMES {
+        if self.in_bin == self.fine_bin_frames {
             self.fine.push(self.current);
             self.current = 0.0;
             self.in_bin = 0;
         }
     }
 
-    fn finish(mut self, frames: usize, duration: f64) -> Vec<f32> {
+    fn push_interleaved(&mut self, interleaved: &[f32], channels: usize) {
+        if channels == 1 {
+            for &sample in interleaved {
+                self.push(sample);
+            }
+        } else if channels == 2 {
+            for pair in interleaved.as_chunks::<2>().0 {
+                self.push((pair[0] + pair[1]) * 0.5);
+            }
+        } else {
+            let inv = 1.0 / channels as f32;
+            for frame in interleaved.chunks_exact(channels) {
+                self.push(frame.iter().sum::<f32>() * inv);
+            }
+        }
+    }
+
+    fn finish(mut self, frames: usize, duration: f64, sample_rate: u32) -> Vec<f32> {
         if self.in_bin > 0 {
             self.fine.push(self.current);
         }
         let peak_count = expected_peak_count(duration);
         let sample_length = if duration.is_finite() && duration > 0.0 {
-            frames.min(((duration * ANALYSIS_SAMPLE_RATE as f64).round() as usize).max(1))
+            frames.min(((duration * sample_rate as f64).round() as usize).max(1))
         } else {
             frames
         };
         let mut peaks = Vec::with_capacity(peak_count);
         let mut largest = 0.0f32;
+        let bin_frames = self.fine_bin_frames;
         for index in 0..peak_count {
             let start = index * sample_length / peak_count;
             let end = ((index + 1) * sample_length / peak_count).max(start + 1).min(sample_length);
-            let first_bin = start / FINE_BIN_FRAMES;
-            let last_bin = end.saturating_sub(1) / FINE_BIN_FRAMES;
+            let first_bin = start / bin_frames;
+            let last_bin = end.saturating_sub(1) / bin_frames;
             let mut strongest = 0.0f32;
             let last = last_bin.min(self.fine.len().saturating_sub(1));
             if first_bin <= last {
@@ -229,8 +343,9 @@ impl PeakAnalyzer {
             peaks.push(strongest);
         }
         if largest > 0.0 {
+            let inv = 1.0 / largest;
             for peak in peaks.iter_mut() {
-                *peak /= largest;
+                *peak *= inv;
             }
         }
         peaks
@@ -290,13 +405,17 @@ impl TempoAnalyzer {
 
 fn peaks_at_threshold(samples: &[i16], threshold: f64, sample_rate: f64) -> Vec<usize> {
     let mut peaks = Vec::new();
+    let scaled = threshold * TEMPO_SCALE as f64;
+    if scaled >= f64::from(i16::MAX) {
+        return peaks;
+    }
+    let threshold_i16 = scaled.floor().max(f64::from(i16::MIN)) as i16;
     let mut last_above = false;
     let skip = (sample_rate / 4.0 - 1.0) as usize;
     let mut index = 0usize;
     let length = samples.len();
     while index < length {
-        let value = samples[index] as f64 / TEMPO_SCALE as f64;
-        if value > threshold {
+        if samples[index] > threshold_i16 {
             last_above = true;
         } else if last_above {
             last_above = false;
@@ -339,6 +458,7 @@ struct TempoBucket {
     tempo: f64,
     score: f64,
     peaks: usize,
+    order: usize,
 }
 
 fn group_neighbors_by_tempo(
@@ -347,7 +467,8 @@ fn group_neighbors_by_tempo(
     min_tempo: f64,
     max_tempo: f64,
 ) -> Vec<TempoBucket> {
-    let mut tempo_buckets: Vec<TempoBucket> = Vec::new();
+    let mut by_tempo: HashMap<u64, usize> = HashMap::with_capacity(intervals.len());
+    let mut tempo_buckets: Vec<TempoBucket> = Vec::with_capacity(intervals.len());
     for bucket in intervals {
         if bucket.interval == 0 {
             continue;
@@ -362,24 +483,46 @@ fn group_neighbors_by_tempo(
         if theoretical < min_tempo {
             continue;
         }
-        let mut found = false;
-        let mut score = bucket.count as f64;
-        for tempo_bucket in tempo_buckets.iter_mut() {
-            if tempo_bucket.tempo == theoretical {
-                tempo_bucket.score += bucket.count as f64;
-                tempo_bucket.peaks += bucket.count;
-                found = true;
+        match by_tempo.get(&theoretical.to_bits()) {
+            Some(&idx) => {
+                tempo_buckets[idx].peaks += bucket.count;
             }
-            if tempo_bucket.tempo > theoretical - 0.5 && tempo_bucket.tempo < theoretical + 0.5 {
-                let difference = (tempo_bucket.tempo - theoretical).abs() * 2.0;
-                score += (1.0 - difference) * tempo_bucket.peaks as f64;
-                tempo_bucket.score += (1.0 - difference) * bucket.count as f64;
+            None => {
+                let order = tempo_buckets.len();
+                by_tempo.insert(theoretical.to_bits(), order);
+                tempo_buckets.push(TempoBucket {
+                    tempo: theoretical,
+                    score: 0.0,
+                    peaks: bucket.count,
+                    order,
+                });
             }
-        }
-        if !found {
-            tempo_buckets.push(TempoBucket { tempo: theoretical, score, peaks: bucket.count });
         }
     }
+    // Sort by tempo so ±0.5 BPM neighbors form a contiguous window: O(M log M) instead of O(M²).
+    tempo_buckets.sort_by(|a, b| a.tempo.total_cmp(&b.tempo));
+    for bucket in tempo_buckets.iter_mut() {
+        bucket.score = bucket.peaks as f64;
+    }
+    let len = tempo_buckets.len();
+    for i in 0..len {
+        let tempo_i = tempo_buckets[i].tempo;
+        let peaks_i = tempo_buckets[i].peaks as f64;
+        let mut j = i + 1;
+        while j < len {
+            let diff_bpm = tempo_buckets[j].tempo - tempo_i;
+            if diff_bpm >= 0.5 {
+                break;
+            }
+            let weight = 1.0 - diff_bpm * 2.0;
+            let peaks_j = tempo_buckets[j].peaks as f64;
+            tempo_buckets[i].score += weight * peaks_j;
+            tempo_buckets[j].score += weight * peaks_i;
+            j += 1;
+        }
+    }
+    // Restore original insertion order so stable sort ties match the original algorithm.
+    tempo_buckets.sort_by_key(|b| b.order);
     tempo_buckets
 }
 
@@ -388,8 +531,11 @@ fn group_neighbors_by_tempo(
 struct KeyAnalyzer {
     expected_frames: Option<usize>,
     window: Option<(usize, usize)>,
+    /// Used when `expected_frames` is unknown so we can pick the middle window at finish.
     mono: Vec<f32>,
-    /// Without a known length, keep the whole track and pick the window at the end.
+    /// Streaming 2-frame buffer when `window` is known (avoids holding 7.6 MB in RAM).
+    pair_buf: Vec<f32>,
+    chroma: [f64; 12],
     keep_all: bool,
 }
 
@@ -400,6 +546,67 @@ const MINOR_PROFILE: [f64; 12] = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75,
 const CAMELOT_MAJOR: [u32; 12] = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1];
 const CAMELOT_MINOR: [u32; 12] = [5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10];
 
+struct KeyFftPlan {
+    hann: [f64; KEY_FRAME_SIZE],
+    bit_rev: [u16; KEY_FRAME_SIZE],
+    /// Precomputed twiddle (cos, sin) per butterfly stage.
+    twiddles: Vec<(f64, f64)>,
+    bin_pitch_16k: [i8; KEY_FRAME_SIZE / 2],
+}
+
+fn key_fft_plan() -> &'static KeyFftPlan {
+    static PLAN: OnceLock<KeyFftPlan> = OnceLock::new();
+    PLAN.get_or_init(|| {
+        let mut hann = [0.0f64; KEY_FRAME_SIZE];
+        for (i, w) in hann.iter_mut().enumerate() {
+            *w = 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / KEY_FRAME_SIZE as f64).cos();
+        }
+        let mut bit_rev = [0u16; KEY_FRAME_SIZE];
+        let mut j = 0usize;
+        for slot in bit_rev.iter_mut() {
+            *slot = j as u16;
+            let mut bit = KEY_FRAME_SIZE >> 1;
+            while j & bit != 0 {
+                j ^= bit;
+                bit >>= 1;
+            }
+            j ^= bit;
+        }
+        // Total twiddle entries across stages 2, 4, ..., N: 1 + 2 + ... + N/2 = N - 1.
+        let mut twiddles = Vec::with_capacity(KEY_FRAME_SIZE - 1);
+        let mut size = 2;
+        while size <= KEY_FRAME_SIZE {
+            let half = size / 2;
+            let step = -2.0 * std::f64::consts::PI / size as f64;
+            for k in 0..half {
+                let (sin, cos) = (step * k as f64).sin_cos();
+                twiddles.push((cos, sin));
+            }
+            size <<= 1;
+        }
+        let bin_pitch_16k = compute_bin_pitch(ANALYSIS_SAMPLE_RATE as f64);
+        KeyFftPlan {
+            hann,
+            bit_rev,
+            twiddles,
+            bin_pitch_16k,
+        }
+    })
+}
+
+fn compute_bin_pitch(sample_rate: f64) -> [i8; KEY_FRAME_SIZE / 2] {
+    let mut bin_pitch = [-1i8; KEY_FRAME_SIZE / 2];
+    for (bin, pitch) in bin_pitch.iter_mut().enumerate().skip(1) {
+        let frequency = bin as f64 * sample_rate / KEY_FRAME_SIZE as f64;
+        if !(55.0..=1760.0).contains(&frequency) {
+            continue;
+        }
+        let midi = (12.0 * (frequency / 440.0).log2() + 69.0).round() as i64;
+        *pitch = (((midi % 12) + 12) % 12) as i8;
+    }
+    bin_pitch
+}
+
 impl KeyAnalyzer {
     fn new(expected_frames: Option<usize>) -> Self {
         let analysis_length = (KEY_MAX_SECONDS * ANALYSIS_SAMPLE_RATE as f64) as usize;
@@ -408,11 +615,18 @@ impl KeyAnalyzer {
             let offset = (length - length_used) / 2;
             (offset, offset + length_used)
         });
+        let keep_all = expected_frames.is_none();
         Self {
             expected_frames,
             window,
-            mono: Vec::with_capacity(window.map(|(start, end)| end - start).unwrap_or(0)),
-            keep_all: expected_frames.is_none(),
+            mono: Vec::new(),
+            pair_buf: if keep_all {
+                Vec::new()
+            } else {
+                Vec::with_capacity(KEY_FRAME_SIZE * 2)
+            },
+            chroma: [0.0; 12],
+            keep_all,
         }
     }
 
@@ -424,20 +638,49 @@ impl KeyAnalyzer {
         }
         if let Some((start, end)) = self.window {
             if index >= start && index < end {
-                self.mono.push(sample);
+                self.pair_buf.push(sample);
+                if self.pair_buf.len() == KEY_FRAME_SIZE * 2 {
+                    let plan = key_fft_plan();
+                    let mut real = [0.0f64; KEY_FRAME_SIZE];
+                    let mut imag = [0.0f64; KEY_FRAME_SIZE];
+                    accumulate_two_frames(
+                        &self.pair_buf[..KEY_FRAME_SIZE],
+                        &self.pair_buf[KEY_FRAME_SIZE..],
+                        plan,
+                        &plan.bin_pitch_16k,
+                        &mut real,
+                        &mut imag,
+                        &mut self.chroma,
+                    );
+                    self.pair_buf.clear();
+                }
             }
         }
     }
 
-    fn finish(self, frames: usize) -> Option<MusicalKey> {
-        let samples: &[f32] = if self.keep_all || self.expected_frames.is_none() {
-            let analysis_length = frames.min((KEY_MAX_SECONDS * ANALYSIS_SAMPLE_RATE as f64) as usize);
+    fn finish(mut self, frames: usize) -> Option<MusicalKey> {
+        if self.keep_all || self.expected_frames.is_none() {
+            let analysis_length =
+                frames.min((KEY_MAX_SECONDS * ANALYSIS_SAMPLE_RATE as f64) as usize);
             let offset = (frames - analysis_length) / 2;
-            &self.mono[offset.min(self.mono.len())..(offset + analysis_length).min(self.mono.len())]
-        } else {
-            &self.mono[..]
-        };
-        key_from_chroma(&chromagram(samples, ANALYSIS_SAMPLE_RATE as f64))
+            let samples =
+                &self.mono[offset.min(self.mono.len())..(offset + analysis_length).min(self.mono.len())];
+            return key_from_chroma(&chromagram(samples, ANALYSIS_SAMPLE_RATE as f64));
+        }
+        if self.pair_buf.len() >= KEY_FRAME_SIZE {
+            let plan = key_fft_plan();
+            let mut real = [0.0f64; KEY_FRAME_SIZE];
+            let mut imag = [0.0f64; KEY_FRAME_SIZE];
+            accumulate_one_frame(
+                &self.pair_buf[..KEY_FRAME_SIZE],
+                plan,
+                &plan.bin_pitch_16k,
+                &mut real,
+                &mut imag,
+                &mut self.chroma,
+            );
+        }
+        key_from_chroma(&self.chroma)
     }
 }
 
@@ -455,78 +698,131 @@ pub fn describe_key(tonic: usize, minor: bool) -> MusicalKey {
     }
 }
 
-fn fft(real: &mut [f64], imag: &mut [f64]) {
-    let n = real.len();
-    let mut j = 0usize;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while j & bit != 0 {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j ^= bit;
+fn fft_with_plan(real: &mut [f64; KEY_FRAME_SIZE], imag: &mut [f64; KEY_FRAME_SIZE], plan: &KeyFftPlan) {
+    let n = KEY_FRAME_SIZE;
+    for (i, &rev) in plan.bit_rev.iter().enumerate() {
+        let j = rev as usize;
         if i < j {
             real.swap(i, j);
             imag.swap(i, j);
         }
     }
     let mut size = 2;
+    let mut tw_offset = 0usize;
     while size <= n {
-        let angle = -2.0 * std::f64::consts::PI / size as f64;
-        let (step_imag, step_real) = angle.sin_cos();
+        let half = size / 2;
+        let stage_tw = &plan.twiddles[tw_offset..tw_offset + half];
         let mut start = 0;
         while start < n {
-            let mut w_real = 1.0;
-            let mut w_imag = 0.0;
-            for k in 0..size / 2 {
+            for (k, &(w_real, w_imag)) in stage_tw.iter().enumerate() {
                 let even = start + k;
-                let odd = even + size / 2;
-                let t_real = real[odd] * w_real - imag[odd] * w_imag;
-                let t_imag = real[odd] * w_imag + imag[odd] * w_real;
+                let odd = even + half;
+                let r_odd = real[odd];
+                let i_odd = imag[odd];
+                let t_real = r_odd * w_real - i_odd * w_imag;
+                let t_imag = r_odd * w_imag + i_odd * w_real;
                 real[odd] = real[even] - t_real;
                 imag[odd] = imag[even] - t_imag;
                 real[even] += t_real;
                 imag[even] += t_imag;
-                let next_real = w_real * step_real - w_imag * step_imag;
-                w_imag = w_real * step_imag + w_imag * step_real;
-                w_real = next_real;
             }
             start += size;
         }
+        tw_offset += half;
         size <<= 1;
     }
 }
 
-pub fn chromagram(samples: &[f32], sample_rate: f64) -> [f64; 12] {
-    let mut chroma = [0.0f64; 12];
-    let window: Vec<f64> = (0..KEY_FRAME_SIZE)
-        .map(|i| 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / KEY_FRAME_SIZE as f64).cos())
-        .collect();
-    let mut bin_pitch = vec![-1i8; KEY_FRAME_SIZE / 2];
-    for (bin, pitch) in bin_pitch.iter_mut().enumerate().skip(1) {
-        let frequency = bin as f64 * sample_rate / KEY_FRAME_SIZE as f64;
-        if !(55.0..=1760.0).contains(&frequency) {
-            continue;
-        }
-        let midi = (12.0 * (frequency / 440.0).log2() + 69.0).round() as i64;
-        *pitch = (((midi % 12) + 12) % 12) as i8;
+/// Packs two real frames into one complex FFT (`z = a + i*b`) and unpacks both spectra exactly.
+fn accumulate_two_frames(
+    frame_a: &[f32],
+    frame_b: &[f32],
+    plan: &KeyFftPlan,
+    bin_pitch: &[i8; KEY_FRAME_SIZE / 2],
+    real: &mut [f64; KEY_FRAME_SIZE],
+    imag: &mut [f64; KEY_FRAME_SIZE],
+    chroma: &mut [f64; 12],
+) {
+    for i in 0..KEY_FRAME_SIZE {
+        let w = plan.hann[i];
+        real[i] = frame_a[i] as f64 * w;
+        imag[i] = frame_b[i] as f64 * w;
     }
-    let mut real = vec![0.0f64; KEY_FRAME_SIZE];
-    let mut imag = vec![0.0f64; KEY_FRAME_SIZE];
+    fft_with_plan(real, imag, plan);
+    for bin in 1..KEY_FRAME_SIZE / 2 {
+        let pitch = bin_pitch[bin];
+        if pitch >= 0 {
+            let mirror = KEY_FRAME_SIZE - bin;
+            let zr_k = real[bin];
+            let zi_k = imag[bin];
+            let zr_m = real[mirror];
+            let zi_m = imag[mirror];
+            let ar = 0.5 * (zr_k + zr_m);
+            let ai = 0.5 * (zi_k - zi_m);
+            let br = 0.5 * (zi_k + zi_m);
+            let bi = 0.5 * (zr_m - zr_k);
+            chroma[pitch as usize] += (ar * ar + ai * ai).sqrt() + (br * br + bi * bi).sqrt();
+        }
+    }
+}
+
+fn accumulate_one_frame(
+    frame: &[f32],
+    plan: &KeyFftPlan,
+    bin_pitch: &[i8; KEY_FRAME_SIZE / 2],
+    real: &mut [f64; KEY_FRAME_SIZE],
+    imag: &mut [f64; KEY_FRAME_SIZE],
+    chroma: &mut [f64; 12],
+) {
+    for i in 0..KEY_FRAME_SIZE {
+        real[i] = frame[i] as f64 * plan.hann[i];
+        imag[i] = 0.0;
+    }
+    fft_with_plan(real, imag, plan);
+    for bin in 1..KEY_FRAME_SIZE / 2 {
+        let pitch = bin_pitch[bin];
+        if pitch >= 0 {
+            let r = real[bin];
+            let im = imag[bin];
+            chroma[pitch as usize] += (r * r + im * im).sqrt();
+        }
+    }
+}
+
+pub fn chromagram(samples: &[f32], sample_rate: f64) -> [f64; 12] {
+    let plan = key_fft_plan();
+    let custom_pitch;
+    let bin_pitch = if (sample_rate - ANALYSIS_SAMPLE_RATE as f64).abs() < 1e-6 {
+        &plan.bin_pitch_16k
+    } else {
+        custom_pitch = compute_bin_pitch(sample_rate);
+        &custom_pitch
+    };
+    let mut chroma = [0.0f64; 12];
+    let mut real = [0.0f64; KEY_FRAME_SIZE];
+    let mut imag = [0.0f64; KEY_FRAME_SIZE];
     let mut start = 0;
-    while start + KEY_FRAME_SIZE <= samples.len() {
-        for i in 0..KEY_FRAME_SIZE {
-            real[i] = samples[start + i] as f64 * window[i];
-            imag[i] = 0.0;
-        }
-        fft(&mut real, &mut imag);
-        for bin in 1..KEY_FRAME_SIZE / 2 {
-            let pitch = bin_pitch[bin];
-            if pitch >= 0 {
-                chroma[pitch as usize] += real[bin].hypot(imag[bin]);
-            }
-        }
-        start += KEY_FRAME_SIZE;
+    while start + KEY_FRAME_SIZE * 2 <= samples.len() {
+        accumulate_two_frames(
+            &samples[start..start + KEY_FRAME_SIZE],
+            &samples[start + KEY_FRAME_SIZE..start + KEY_FRAME_SIZE * 2],
+            plan,
+            bin_pitch,
+            &mut real,
+            &mut imag,
+            &mut chroma,
+        );
+        start += KEY_FRAME_SIZE * 2;
+    }
+    if start + KEY_FRAME_SIZE <= samples.len() {
+        accumulate_one_frame(
+            &samples[start..start + KEY_FRAME_SIZE],
+            plan,
+            bin_pitch,
+            &mut real,
+            &mut imag,
+            &mut chroma,
+        );
     }
     chroma
 }
@@ -683,7 +979,7 @@ mod tests {
         for index in 0..16_000 {
             analyzer.push(if index == 8000 { -0.5 } else { 0.1 });
         }
-        let peaks = analyzer.finish(16_000, 1.0);
+        let peaks = analyzer.finish(16_000, 1.0, ANALYSIS_SAMPLE_RATE);
         assert_eq!(peaks.len(), 20);
         assert!(peaks.iter().any(|peak| (*peak + 1.0).abs() < 1e-6));
     }

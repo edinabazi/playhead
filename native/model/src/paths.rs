@@ -73,6 +73,11 @@ impl DataPaths {
     pub fn library_runtime(&self) -> PathBuf {
         self.root.join("library-runtime.json")
     }
+
+    /// Configured network music servers (Subsonic, Jellyfin, WebDAV, SMB, Direct URLs).
+    pub fn network_servers(&self) -> PathBuf {
+        self.root.join("network-servers.json")
+    }
 }
 
 #[cfg(test)]

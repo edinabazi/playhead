@@ -13,12 +13,16 @@ use playhead_core::library::TrackQuery;
 use playhead_model::actions::Tone;
 use playhead_model::analysis::{self, Analysed, CacheDirs, Wanted};
 use playhead_model::records::{LibraryTrack, SourceType};
-use playhead_model::store::Store;
 
+use super::super::SearchDb;
 use super::AnalysisQueue;
 
-/// Electron's `runWithConcurrency(tracksToAnalyze, 2, ...)`.
-const WORKERS: usize = 2;
+/// Scale native batch analysis workers to half the host cores (2..=4) to keep UI and playback smooth.
+fn worker_count() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| (n.get() / 2).clamp(2, 4))
+        .unwrap_or(2)
+}
 /// Tracks read from SQLite at a time while looking for candidates.
 const CHUNK: usize = 1000;
 
@@ -56,16 +60,17 @@ impl BatchProgress {
     }
 }
 
-/// Local tracks that still need a waveform or a BPM. Blocking.
-fn candidates(store: &Store, dirs: &CacheDirs) -> playhead_model::Result<Vec<LibraryTrack>> {
+/// Local tracks that still need a waveform or a BPM. Releases the DB lock between chunks so
+/// search and list prefetching remain responsive while scanning a 100k-track library.
+fn candidates(db: &SearchDb, dirs: &CacheDirs) -> playhead_model::Result<Vec<LibraryTrack>> {
     let query = TrackQuery {
         source_type: SourceType::LibraryTracks.as_str().to_string(),
         ..Default::default()
     };
-    let ids = store.query_track_ids(&query)?;
+    let ids = db.read(|store| store.query_track_ids(&query))?;
     let mut found = Vec::new();
     for chunk in ids.chunks(CHUNK) {
-        let tracks = store.tracks_by_ids(chunk)?;
+        let tracks = db.read(|store| store.tracks_by_ids(chunk))?;
         found.extend(
             tracks
                 .into_iter()
@@ -104,7 +109,7 @@ impl AnalysisQueue {
                 .background_executor()
                 .spawn({
                     let dirs = dirs.clone();
-                    async move { db.read(|store| candidates(store, &dirs)) }
+                    async move { candidates(&db, &dirs) }
                 })
                 .await;
             let tracks = match found {
@@ -140,7 +145,7 @@ impl AnalysisQueue {
 
             let work = Arc::new(Mutex::new(VecDeque::from(tracks)));
             let (sender, mut results) = unbounded::<(LibraryTrack, Result<Analysed, String>)>();
-            let workers: Vec<_> = (0..WORKERS)
+            let workers: Vec<_> = (0..worker_count())
                 .map(|_| {
                     let (work, sender, dirs) = (work.clone(), sender.clone(), dirs.clone());
                     cx.background_executor().spawn(async move {

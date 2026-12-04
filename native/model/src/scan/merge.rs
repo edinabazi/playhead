@@ -41,14 +41,17 @@ pub fn merge_scanned_folder(
 
     let upserts: Vec<LibraryTrack> = tracks
         .into_iter()
-        .map(|mut track| {
+        .filter_map(|mut track| {
             if let Some(existing) = previous.get(&track.id) {
                 if track.bpm.is_none() && existing.bpm_source.as_deref() == Some("analysis") {
                     track.bpm = existing.bpm;
                     track.bpm_source = Some("analysis".into());
                 }
+                if existing == &track {
+                    return None;
+                }
             }
-            track
+            Some(track)
         })
         .collect();
 

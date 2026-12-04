@@ -1,9 +1,9 @@
 //! One 56 px track row: the number or the playing bars, the columns, the heart and the "…" menu.
 //! The playing track's title is medium weight; selection and hover tint the see-through card.
 
-use std::rc::Rc;
-
 use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::{
     div, prelude::*, px, AnimationExt, AnyElement, App, Bounds, ClickEvent, ElementId, Entity,
@@ -51,6 +51,7 @@ pub struct TrackRow {
     pub selected: bool,
     pub favorite: bool,
     pub list: Entity<TrackList>,
+    pub drag_ids: Arc<[String]>,
     pub menu: RowMenuState,
 }
 
@@ -186,7 +187,7 @@ impl RenderOnce for TrackRow {
         let menu_list = self.list.clone();
         let menu_state = self.menu.clone();
         let cells = self.layout.columns.clone();
-        let dragged = DraggedTracks::new(self.menu.track_ids.clone(), self.track.display_title());
+        let dragged = DraggedTracks::new(self.drag_ids.clone(), self.track.display_title());
         let reorder_list = self.reorderable.then(|| self.list.clone());
         let row = div()
             .id(SharedString::from(format!("track-{}", self.track.id)))

@@ -8,7 +8,7 @@ use playhead_model::actions::Tone;
 use playhead_model::settings::{AdvancedAction, SessionSettings};
 
 use super::PlayheadApp;
-use crate::features::dialogs::ConfirmDialog;
+use crate::features::dialogs::{ConfirmDialog, NetworkSourceDialog};
 use crate::features::settings::{SettingsDialog, SettingsHooks};
 use crate::stores::ToastStore;
 
@@ -53,6 +53,27 @@ impl PlayheadApp {
                         this.remove_folder_dialog(&folder_id, window, cx)
                     })
                     .ok();
+                }
+            }),
+            add_network_source: Rc::new({
+                let app = app.clone();
+                move |window, cx| {
+                    app.update(cx, |this, cx| this.open_network_source_dialog(window, cx))
+                        .ok();
+                }
+            }),
+            sync_network_source: Rc::new({
+                let app = app.clone();
+                move |server_id, _, cx| {
+                    app.update(cx, |this, cx| this.sync_network_source(&server_id, cx))
+                        .ok();
+                }
+            }),
+            remove_network_source: Rc::new({
+                let app = app.clone();
+                move |server_id, _, cx| {
+                    app.update(cx, |this, cx| this.remove_network_source(&server_id, cx))
+                        .ok();
                 }
             }),
             find_duplicates: Rc::new({
@@ -141,5 +162,92 @@ impl PlayheadApp {
             AdvancedAction::ExportLibraryBackup => self.export_backup(window, cx),
             AdvancedAction::ImportLibraryBackup => self.import_backup(window, cx),
         }
+    }
+
+    fn open_network_source_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let app = cx.entity().downgrade();
+        let on_accept = Rc::new(
+            move |server: playhead_model::network::NetworkServer, _: &mut Window, cx: &mut App| {
+                app.update(cx, |this, cx| {
+                    let Ok(views) = &this.views else { return };
+                    let id = server.id.clone();
+                    views
+                        .library
+                        .update(cx, |lib, cx| lib.add_network_server(server, cx));
+                    this.sync_network_source(&id, cx);
+                })
+                .ok();
+            },
+        );
+        let dialog = cx.new(|cx| NetworkSourceDialog::new(on_accept, window, cx));
+        self.show_dialog(dialog, window, cx);
+    }
+
+    fn sync_network_source(&mut self, server_id: &str, cx: &mut Context<Self>) {
+        let Ok(views) = &self.views else { return };
+        let library = views.library.clone();
+        let toasts = views.toasts.clone();
+        let (server, extensions, artwork_dir) = {
+            let lib = library.read(cx);
+            let Some(server) = lib
+                .network_servers()
+                .iter()
+                .find(|s| s.id == server_id)
+                .cloned()
+            else {
+                return;
+            };
+            let extensions = lib
+                .shell()
+                .settings
+                .library
+                .enabled_audio_extensions
+                .clone();
+            (server, extensions, lib.paths().artwork())
+        };
+        let name = server.name.clone();
+        toast(&toasts, format!("Syncing {name}…"), Tone::Info, cx);
+        let task = cx
+            .background_executor()
+            .spawn(async move { playhead_model::network::sync_server(&server, &extensions, &artwork_dir) });
+        cx.spawn(async move |_, cx| {
+            let result = task.await;
+            cx.update(|cx| match result {
+                Ok(scanned) => {
+                    let count = scanned.tracks.len();
+                    library.update(cx, |lib, cx| {
+                        lib.apply_scan(scanned, &Default::default(), true, cx)
+                    });
+                    toast(
+                        &toasts,
+                        format!("Synced {name} ({count} tracks)."),
+                        Tone::Success,
+                        cx,
+                    );
+                }
+                Err(error) => {
+                    toast(
+                        &toasts,
+                        format!("Could not sync {name}: {error}"),
+                        Tone::Error,
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn remove_network_source(&mut self, server_id: &str, cx: &mut Context<Self>) {
+        let Ok(views) = &self.views else { return };
+        let removed = views
+            .library
+            .update(cx, |lib, cx| lib.remove_network_server(server_id, cx));
+        if !removed.is_empty() {
+            views
+                .playback
+                .update(cx, |playback, cx| playback.forget(&removed, cx));
+        }
+        toast(&views.toasts, "Network source removed.", Tone::Info, cx);
     }
 }

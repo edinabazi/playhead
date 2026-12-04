@@ -161,6 +161,16 @@ impl LibraryTrack {
         self.soundcloud.is_some() || self.source.as_deref() == Some("soundcloud")
     }
 
+    /// True for HTTP/HTTPS network streams (Subsonic, Jellyfin, WebDAV, direct URLs).
+    pub fn is_network_stream(&self) -> bool {
+        playhead_core::stream::is_http_url(&self.path)
+    }
+
+    /// True for tracks backed by a remote URL rather than a local filesystem path.
+    pub fn is_remote(&self) -> bool {
+        self.is_soundcloud() || self.is_network_stream()
+    }
+
     /// The local artwork file, decoded from its `playhead-artwork://` URL.
     pub fn artwork_file(&self) -> Option<String> {
         crate::ids::artwork_file(self.artwork.as_ref()?.src.as_deref()?)

@@ -19,6 +19,7 @@ pub struct StreamResampler {
     channels: usize,
     ratio: f64,
     pending: Vec<f32>,
+    pending_offset: usize,
     scratch: Vec<f32>,
     delay_to_trim: usize,
     input_frames_total: u64,
@@ -29,6 +30,50 @@ impl StreamResampler {
     /// `max_relative` is how far `set_ratio` may later move the ratio (1.0 for fixed ratios).
     pub fn new(input_rate: u32, output_rate: u32, channels: usize, max_relative: f64) -> Result<Self> {
         Self::with_ratio(output_rate as f64 / input_rate as f64, channels, max_relative)
+    }
+
+    /// Lighter sinc settings for offline audio analysis (waveform, BPM, key, loudness), where
+    /// audiophile playback stopband attenuation is unnecessary and throughput matters.
+    pub fn new_fast(input_rate: u32, output_rate: u32, channels: usize) -> Result<Self> {
+        let ratio = output_rate as f64 / input_rate as f64;
+        if !ratio.is_finite() || ratio <= 0.0 {
+            return Err(CoreError::Other(format!("Invalid resampling ratio {ratio}")));
+        }
+        let channels = channels.max(1);
+        let inner = if (ratio - 1.0).abs() < 1e-12 {
+            None
+        } else {
+            let parameters = SincInterpolationParameters {
+                sinc_len: 24,
+                f_cutoff: Some(0.90),
+                interpolation: SincInterpolationType::Linear,
+                oversampling_factor: 64,
+                window: WindowFunction::Hann,
+            };
+            Some(
+                Async::<f32>::new_sinc(
+                    ratio,
+                    1.0,
+                    &parameters,
+                    CHUNK_FRAMES,
+                    channels,
+                    FixedAsync::Input,
+                )
+                .map_err(|error| CoreError::Other(error.to_string()))?,
+            )
+        };
+        let delay_to_trim = inner.as_ref().map(|resampler| resampler.output_delay()).unwrap_or(0);
+        Ok(Self {
+            inner,
+            channels,
+            ratio,
+            pending: Vec::with_capacity(CHUNK_FRAMES * channels * 2),
+            pending_offset: 0,
+            scratch: Vec::new(),
+            delay_to_trim,
+            input_frames_total: 0,
+            output_frames_total: 0,
+        })
     }
 
     /// Like `new`, with an arbitrary ratio (output frames per input frame).
@@ -65,6 +110,7 @@ impl StreamResampler {
             channels,
             ratio,
             pending: Vec::with_capacity(CHUNK_FRAMES * channels * 2),
+            pending_offset: 0,
             scratch: Vec::new(),
             delay_to_trim,
             input_frames_total: 0,
@@ -92,35 +138,56 @@ impl StreamResampler {
 
     /// Frames waiting in the resampler that have not produced output yet.
     pub fn pending_frames(&self) -> usize {
-        self.pending.len() / self.channels
+        (self.pending.len() - self.pending_offset) / self.channels
+    }
+
+    fn compact_pending(&mut self) {
+        if self.pending_offset == 0 {
+            return;
+        }
+        if self.pending_offset >= self.pending.len() {
+            self.pending.clear();
+            self.pending_offset = 0;
+        } else if self.pending_offset >= CHUNK_FRAMES * self.channels * 2 {
+            self.pending.copy_within(self.pending_offset.., 0);
+            self.pending.truncate(self.pending.len() - self.pending_offset);
+            self.pending_offset = 0;
+        }
     }
 
     pub fn process(&mut self, input: &[f32], output: &mut Vec<f32>) -> Result<()> {
         self.input_frames_total += (input.len() / self.channels) as u64;
-        let Some(inner) = self.inner.as_mut() else {
+        if self.inner.is_none() {
             output.extend_from_slice(input);
             self.output_frames_total += (input.len() / self.channels) as u64;
             return Ok(());
-        };
-        self.pending.extend_from_slice(input);
-        loop {
-            let needed = inner.input_frames_next();
-            if self.pending.len() / self.channels < needed {
-                break;
-            }
-            Self::run(
-                inner,
-                self.channels,
-                &self.pending[..needed * self.channels],
-                needed,
-                None,
-                &mut self.scratch,
-                output,
-                &mut self.delay_to_trim,
-                &mut self.output_frames_total,
-            )?;
-            self.pending.drain(..needed * self.channels);
         }
+        self.compact_pending();
+        self.pending.extend_from_slice(input);
+        if let Some(inner) = self.inner.as_mut() {
+            loop {
+                let needed = inner.input_frames_next();
+                let available = (self.pending.len() - self.pending_offset) / self.channels;
+                if available < needed {
+                    break;
+                }
+                let start = self.pending_offset;
+                let end = start + needed * self.channels;
+                Self::run(
+                    inner,
+                    self.channels,
+                    &self.pending[start..end],
+                    needed,
+                    None,
+                    &mut self.scratch,
+                    output,
+                    &mut self.delay_to_trim,
+                    &mut self.output_frames_total,
+                )?;
+                self.pending_offset = end;
+            }
+        }
+        self.compact_pending();
         Ok(())
     }
 
@@ -135,11 +202,13 @@ impl StreamResampler {
         while self.output_frames_total < expected_total && guard < 64 {
             guard += 1;
             let needed = inner.input_frames_next();
-            let available = (self.pending.len() / self.channels).min(needed);
+            let remaining = (self.pending.len() - self.pending_offset) / self.channels;
+            let available = remaining.min(needed);
             let mut chunk = vec![0.0f32; needed * self.channels];
+            let start = self.pending_offset;
             chunk[..available * self.channels]
-                .copy_from_slice(&self.pending[..available * self.channels]);
-            self.pending.drain(..available * self.channels);
+                .copy_from_slice(&self.pending[start..start + available * self.channels]);
+            self.pending_offset += available * self.channels;
             let before = output.len();
             Self::run(
                 inner,
@@ -159,12 +228,15 @@ impl StreamResampler {
                 self.output_frames_total = expected_total;
             }
         }
+        self.pending.clear();
+        self.pending_offset = 0;
         Ok(())
     }
 
     /// Clears buffered audio, e.g. after a seek.
     pub fn reset(&mut self) {
         self.pending.clear();
+        self.pending_offset = 0;
         if let Some(inner) = self.inner.as_mut() {
             inner.reset();
             self.delay_to_trim = inner.output_delay();

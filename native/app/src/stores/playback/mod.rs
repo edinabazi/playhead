@@ -2,10 +2,13 @@
 //! playback half of `App.tsx` (`selectTrack`, previous/next, on-end) on top of `playhead-model`.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Entity, EventEmitter, Subscription, Task};
+use playhead_core::cast::{CastDevice, CastSession};
+use playhead_core::playback_copy::PlaybackCopies;
 use playhead_model::navigation::{self, NextTrack};
 use playhead_model::playback_loop::PlaybackLoop;
 use playhead_model::player::{Player, PlayerStatus};
@@ -22,11 +25,13 @@ use super::library::LibraryStore;
 mod analysis;
 mod controls;
 mod events;
+mod network;
 mod queue_edits;
 
 pub use queue_edits::QueuePosition;
 
-const POLL: Duration = Duration::from_millis(33);
+const POLL_ACTIVE: Duration = Duration::from_millis(33);
+const POLL_IDLE: Duration = Duration::from_millis(250);
 const POSITION_SAVE: Duration = Duration::from_secs(5);
 /// The LIM badge lights while the limiter takes off more than this, and for a moment after.
 const LIMITER_ACTIVE_DB: f32 = -0.5;
@@ -53,6 +58,7 @@ pub struct PlaybackStore {
     /// The repeating section; it belongs to the track it was drawn on.
     section: Option<PlaybackLoop>,
     last_position_save: Instant,
+    waveform_cancel: Option<Arc<AtomicBool>>,
     _waveform_task: Option<Task<()>>,
     /// Measured loudness per track this session, for volume normalisation.
     loudness: HashMap<String, f64>,
@@ -60,9 +66,25 @@ pub struct PlaybackStore {
     normalization_settings: (bool, bool),
     /// Whether Settings offers the equalizer, to notice it being turned on or off.
     equalizer_tool: bool,
+    loudness_cancel: Option<Arc<AtomicBool>>,
     _loudness_task: Option<Task<()>>,
     _settings: Subscription,
-    _poll: Task<()>,
+    /// Adaptive poll task: 33 ms while active, 250 ms while decaying, stopped completely at rest.
+    poll: Option<Task<()>>,
+    idle_quiet_ticks: u8,
+    /// Disk-backed staging copies for network/external drive playback fallback.
+    copies: Arc<PlaybackCopies>,
+    copy_attempted: bool,
+    copy_cancel: Option<Arc<AtomicBool>>,
+    _copy_task: Option<Task<()>>,
+    /// Active DLNA / AirPlay casting session and discovered LAN speakers.
+    cast_session: Arc<Mutex<CastSession>>,
+    cast_devices: Vec<CastDevice>,
+    cast_device: Option<CastDevice>,
+    cast_discovering: bool,
+    cast_playing: bool,
+    _cast_discover_task: Option<Task<()>>,
+    _cast_cmd_task: Option<Task<()>>,
 }
 
 impl EventEmitter<PlaybackEvent> for PlaybackStore {}
@@ -76,12 +98,6 @@ impl PlaybackStore {
         player.set_volume(runtime.volume, &settings);
         player.set_muted(runtime.muted, &settings);
         player.set_rate(settings.playback_rate, settings.preserve_pitch);
-        let poll = cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(POLL).await;
-            if this.update(cx, |this, cx| this.tick(cx)).is_err() {
-                break;
-            }
-        });
         let settings_observer = cx.observe(&library, |this, _, cx| {
             this.normalization_changed(cx);
             this.tools_changed(cx);
@@ -98,16 +114,49 @@ impl PlaybackStore {
             limiter_at: None,
             section: None,
             last_position_save: Instant::now(),
+            waveform_cancel: None,
             _waveform_task: None,
             loudness: HashMap::new(),
             normalization_settings: (settings.normalize_volume, settings.volume_boost_enabled),
             equalizer_tool,
+            loudness_cancel: None,
             _loudness_task: None,
             _settings: settings_observer,
-            _poll: poll,
+            poll: None,
+            idle_quiet_ticks: 0,
+            copies: Arc::new(PlaybackCopies::new(std::env::temp_dir())),
+            copy_attempted: false,
+            copy_cancel: None,
+            _copy_task: None,
+            cast_session: Arc::new(Mutex::new(CastSession::default())),
+            cast_devices: Vec::new(),
+            cast_device: None,
+            cast_discovering: false,
+            cast_playing: false,
+            _cast_discover_task: None,
+            _cast_cmd_task: None,
         };
         this.restore_session(cx);
         this
+    }
+
+    /// Starts or wakes the adaptive polling loop so idle playback uses zero timers/CPU.
+    pub(super) fn wake_poll(&mut self, cx: &mut Context<Self>) {
+        self.idle_quiet_ticks = 0;
+        if self.poll.is_some() {
+            return;
+        }
+        self.poll = Some(cx.spawn(async move |this, cx| loop {
+            let delay = this
+                .update(cx, |this, cx| this.tick(cx))
+                .ok()
+                .flatten();
+            let Some(delay) = delay else {
+                let _ = this.update(cx, |this, _| this.poll = None);
+                break;
+            };
+            cx.background_executor().timer(delay).await;
+        }));
     }
 
     pub fn status(&self) -> &PlayerStatus {
@@ -163,6 +212,9 @@ impl PlaybackStore {
 
     pub fn set_sleep_timer(&mut self, timer: Option<SleepTimer>, cx: &mut Context<Self>) {
         self.sleep = timer;
+        if self.sleep.is_some() {
+            self.wake_poll(cx);
+        }
         cx.notify();
     }
 
@@ -241,7 +293,21 @@ impl PlaybackStore {
         let start = start.unwrap_or(resume);
         self.error = None;
         self.section = None;
-        self.player.load(&track, start, autoplay);
+        self.copy_attempted = false;
+        if let Some(prev) = self.copy_cancel.take() {
+            prev.store(true, Ordering::Relaxed);
+        }
+        let headers = self.library.read(cx).auth_headers_for_url(&track.path);
+        if self.cast_device.is_some() {
+            self.player.unload();
+            if autoplay {
+                self.cast_current_track(&track, start, cx);
+            }
+        } else {
+            self.player
+                .load_with_headers(&track, headers, start, autoplay);
+        }
+        self.wake_poll(cx);
         let id = track.id.clone();
         self.library.update(cx, |library, cx| {
             library.update_session(cx, |shell| {
@@ -292,7 +358,17 @@ impl PlaybackStore {
 
     pub fn retry(&mut self, cx: &mut Context<Self>) {
         if let Some(track) = self.track.clone() {
-            self.load(track, true, cx);
+            let resume = self.player.status().position;
+            let autoplay = self.player.is_autoplay() || !self.player.status().playing;
+            self.load_at(track, autoplay, Some(resume), cx);
+        }
+    }
+
+    pub fn is_playing(&self) -> bool {
+        if self.cast_device.is_some() {
+            self.cast_playing
+        } else {
+            self.player.status().playing
         }
     }
 
@@ -300,16 +376,31 @@ impl PlaybackStore {
         if self.track.is_none() {
             return;
         }
+        if self.cast_device.is_some() {
+            self.cast_toggle(cx);
+            return;
+        }
         self.player.toggle();
+        self.wake_poll(cx);
         self.remember_position(cx);
         cx.notify();
     }
 
     /// Seeks to a fraction of the track.
     pub fn seek_fraction(&mut self, fraction: f64, cx: &mut Context<Self>) {
-        let duration = self.player.status().duration;
+        let duration = self
+            .player
+            .status()
+            .duration
+            .max(self.track.as_ref().map_or(0.0, |t| t.duration));
         if duration > 0.0 {
-            self.player.seek(fraction.clamp(0.0, 1.0) * duration);
+            let target = fraction.clamp(0.0, 1.0) * duration;
+            if self.cast_device.is_some() {
+                self.cast_seek(target, cx);
+            } else {
+                self.player.seek(target);
+            }
+            self.wake_poll(cx);
             cx.notify();
         }
     }
@@ -317,7 +408,13 @@ impl PlaybackStore {
     /// Seeks to `seconds` (Now Playing's scrubber).
     pub fn seek_to(&mut self, seconds: f64, cx: &mut Context<Self>) {
         if self.track.is_some() {
-            self.player.seek(seconds.max(0.0));
+            let target = seconds.max(0.0);
+            if self.cast_device.is_some() {
+                self.cast_seek(target, cx);
+            } else {
+                self.player.seek(target);
+            }
+            self.wake_poll(cx);
             cx.notify();
         }
     }
@@ -335,6 +432,7 @@ impl PlaybackStore {
     pub fn seek_by(&mut self, seconds: f64, cx: &mut Context<Self>) {
         let position = self.player.status().position;
         self.player.seek(position + seconds);
+        self.wake_poll(cx);
         cx.notify();
     }
 
@@ -367,11 +465,13 @@ impl PlaybackStore {
             NextTrack::Restart => {
                 self.player.seek(0.0);
                 self.player.play();
+                self.wake_poll(cx);
                 return;
             }
             NextTrack::Stop => {
                 self.player.pause();
                 self.player.seek(0.0);
+                self.wake_poll(cx);
                 cx.notify();
                 return;
             }

@@ -22,6 +22,8 @@ use crate::widgets::now_playing::{bars_time, BarsTicker};
 
 /// The empty queue's drop box, at least.
 const EMPTY_HEIGHT: f32 = 180.0;
+/// Cap in-memory queue track metadata so a 100k-item queue stays light in RAM.
+const MAX_CACHED_TRACKS: usize = 512;
 
 pub struct QueuePanel {
     library: Entity<LibraryStore>,
@@ -50,11 +52,11 @@ impl QueuePanel {
         let observe = cx.observe(&library, |this, _, cx| {
             if !this.is_open(cx) {
                 this.shown = None;
+                this.tracks.clear();
             }
-            this.load_tracks(cx);
             cx.notify();
         });
-        let mut panel = Self {
+        Self {
             library,
             playback,
             tracks: HashMap::new(),
@@ -66,38 +68,22 @@ impl QueuePanel {
             mounts: 0,
             mounted_at: 0.0,
             _observe: observe,
-        };
-        panel.load_tracks(cx);
-        panel
-    }
-
-    fn items(&self, cx: &Context<Self>) -> (Vec<QueueItem>, Option<String>) {
-        let session = &self.library.read(cx).shell().settings.session;
-        let items = queue::visible_items(&session.queue, session.shuffle_enabled).to_vec();
-        (items, session.queue.active_item_id.clone())
-    }
-
-    /// Fetches the tracks of queue items it has not seen yet.
-    fn load_tracks(&mut self, cx: &mut Context<Self>) {
-        if !self
-            .library
-            .read(cx)
-            .shell()
-            .settings
-            .session
-            .queue
-            .panel_open
-        {
-            return;
         }
-        let (items, _) = self.items(cx);
-        let missing: Vec<String> = items
+    }
+
+    /// Fetches only the requested track ids that are missing from the bounded local cache.
+    fn ensure_tracks(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        let missing: Vec<String> = ids
             .iter()
-            .filter(|item| !self.tracks.contains_key(&item.track_id))
-            .map(|item| item.track_id.clone())
+            .filter(|id| !self.tracks.contains_key(id.as_str()))
+            .cloned()
             .collect();
         if missing.is_empty() {
             return;
+        }
+        if self.tracks.len() + missing.len() > MAX_CACHED_TRACKS {
+            // Keep cache bounded when scrolling far into a 100k queue.
+            self.tracks.clear();
         }
         match self.library.read(cx).store().tracks_by_ids(&missing) {
             Ok(tracks) => self
@@ -143,19 +129,41 @@ impl QueuePanel {
             .child(text)
     }
 
-    fn upcoming(&self, upcoming: Vec<QueueItem>, cx: &mut Context<Self>) -> AnyElement {
+    /// Renders only the visible slice of upcoming queue items without cloning the full queue.
+    fn upcoming(
+        &self,
+        upcoming_start: usize,
+        upcoming_len: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (mounts, delay) = (self.mounts, self.delay(motion::UP_NEXT_DELAY));
-        if upcoming.is_empty() {
+        if upcoming_len == 0 {
             let empty = Self::dashed("Nothing up next").py(px(theme::SPACE_7));
             return motion::item_rise(empty, "queue-no-upcoming", mounts, delay, cx);
         }
         uniform_list(
             "queue-upcoming",
-            upcoming.len(),
+            upcoming_len,
             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .filter_map(|index| {
-                        let item = upcoming.get(index)?;
+                let slice_items: Vec<QueueItem> = {
+                    let session = &this.library.read(cx).shell().settings.session;
+                    let visible = queue::visible_items(&session.queue, session.shuffle_enabled);
+                    let start = upcoming_start + range.start;
+                    let end = (upcoming_start + range.end).min(visible.len());
+                    if start < end {
+                        visible[start..end].to_vec()
+                    } else {
+                        Vec::new()
+                    }
+                };
+                let ids: Vec<String> = slice_items
+                    .iter()
+                    .map(|item| item.track_id.clone())
+                    .collect();
+                this.ensure_tracks(&ids, cx);
+                slice_items
+                    .iter()
+                    .filter_map(|item| {
                         let track = this.tracks.get(&item.track_id)?.clone();
                         let row = div().child(this.row(item, &track, false, cx));
                         let name = format!("queue-row-{}", item.id);
@@ -196,16 +204,27 @@ impl Render for QueuePanel {
             self.dragging = None;
             self.drop = None;
         }
-        let (items, active) = self.items(cx);
-        let valid: Vec<QueueItem> = items
-            .into_iter()
-            .filter(|item| self.tracks.contains_key(&item.track_id))
-            .collect();
-        let last = valid.last().map(|item| item.id.clone());
-        let parts = queue::now_and_next(&valid, active.as_deref());
-        self.mount(parts.is_some());
+        // Compute current item and upcoming slice bounds in O(1) without cloning 100k items.
+        let (current_item, upcoming_start, upcoming_len, last) = {
+            let session = &self.library.read(cx).shell().settings.session;
+            let items = queue::visible_items(&session.queue, session.shuffle_enabled);
+            let last = items.last().map(|item| item.id.clone());
+            match queue::now_and_next(items, session.queue.active_item_id.as_deref()) {
+                None => (None, 0, 0, last),
+                Some((current, next)) => {
+                    let start = items.len().saturating_sub(next.len());
+                    (Some(current.clone()), start, next.len(), last)
+                }
+            }
+        };
+        if let Some(current) = &current_item {
+            self.ensure_tracks(std::slice::from_ref(&current.track_id), cx);
+        }
+        let current_with_track = current_item
+            .and_then(|item| self.tracks.get(&item.track_id).cloned().map(|t| (item, t)));
+        self.mount(current_with_track.is_some());
         let mounts = self.mounts;
-        let body = match parts {
+        let body = match current_with_track {
             None => motion::empty(
                 Self::dashed("Drop tracks here to queue them")
                     .h_full()
@@ -213,16 +232,15 @@ impl Render for QueuePanel {
                 mounts,
                 cx,
             ),
-            Some((current, next)) => {
-                let track = self.tracks[&current.track_id].clone();
+            Some((current, track)) => {
                 let now = motion::item_rise(
-                    div().child(self.row(current, &track, true, cx)),
+                    div().child(self.row(&current, &track, true, cx)),
                     &format!("queue-row-{}", current.id),
                     mounts,
                     self.delay(motion::NOW_PLAYING_DELAY),
                     cx,
                 );
-                let upcoming = self.upcoming(next.to_vec(), cx);
+                let upcoming = self.upcoming(upcoming_start, upcoming_len, cx);
                 let content = div()
                     .flex()
                     .flex_col()

@@ -503,7 +503,15 @@ impl LibraryDb {
     }
 
     pub fn apply(&mut self, patch: &LibraryPatch) -> Result<()> {
+        let bulk_fts_rebuild = patch.replace_tracks && patch.upserts.len() > 1_000;
         let transaction = self.connection.transaction()?;
+        if bulk_fts_rebuild {
+            transaction.execute_batch(
+                "DROP TRIGGER IF EXISTS tracks_fts_ai;
+                 DROP TRIGGER IF EXISTS tracks_fts_ad;
+                 DROP TRIGGER IF EXISTS tracks_fts_au;",
+            )?;
+        }
         if patch.replace_tracks {
             transaction.execute("DELETE FROM tracks", [])?;
         }
@@ -580,16 +588,43 @@ impl LibraryDb {
             for id in &patch.deletes {
                 delete.execute(params![id])?;
             }
+            let mut read_state =
+                transaction.prepare_cached("SELECT json FROM state WHERE key = ?1")?;
             let mut state = transaction.prepare_cached(
                 "INSERT INTO state (key, json) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET json = excluded.json",
             )?;
             for (key, json) in &patch.state {
-                if key != "tracks" {
-                    state.execute(params![key, json])?;
-                    sync_state_index(&transaction, key, json)?;
+                if key == "tracks" {
+                    continue;
                 }
+                let unchanged = read_state
+                    .query_row(params![key], |row| {
+                        Ok(row.get_ref(0)?.as_str().ok() == Some(json.as_str()))
+                    })
+                    .optional()?
+                    .unwrap_or(false);
+                if unchanged && !patch.replace_tracks {
+                    continue;
+                }
+                state.execute(params![key, json])?;
+                sync_state_index(&transaction, key, json)?;
             }
+        }
+        if bulk_fts_rebuild {
+            transaction.execute_batch(
+                "INSERT INTO tracks_fts(tracks_fts) VALUES ('rebuild');
+                 CREATE TRIGGER IF NOT EXISTS tracks_fts_ai AFTER INSERT ON tracks BEGIN
+                     INSERT INTO tracks_fts(rowid, search_text) VALUES (new.rowid, new.search_text);
+                 END;
+                 CREATE TRIGGER IF NOT EXISTS tracks_fts_ad AFTER DELETE ON tracks BEGIN
+                     INSERT INTO tracks_fts(tracks_fts, rowid, search_text) VALUES ('delete', old.rowid, old.search_text);
+                 END;
+                 CREATE TRIGGER IF NOT EXISTS tracks_fts_au AFTER UPDATE OF search_text ON tracks BEGIN
+                     INSERT INTO tracks_fts(tracks_fts, rowid, search_text) VALUES ('delete', old.rowid, old.search_text);
+                     INSERT INTO tracks_fts(rowid, search_text) VALUES (new.rowid, new.search_text);
+                 END;",
+            )?;
         }
         if patch.replace_tracks {
             transaction.execute(
@@ -666,7 +701,7 @@ impl LibraryDb {
             page_params.len() - 1,
             page_params.len()
         );
-        let mut stmt = self.connection.prepare(&page_sql)?;
+        let mut stmt = self.connection.prepare_cached(&page_sql)?;
         let rows = stmt.query_map(params_from_iter(page_params.iter()), |row| {
             row.get::<_, String>(0)
         })?;
@@ -690,7 +725,7 @@ impl LibraryDb {
             "SELECT t.id {} {} {}",
             built.from_clause, built.where_clause, built.order_clause
         );
-        let mut stmt = self.connection.prepare(&sql)?;
+        let mut stmt = self.connection.prepare_cached(&sql)?;
         let rows = stmt.query_map(params_from_iter(built.params.iter()), |row| {
             row.get::<_, String>(0)
         })?;
@@ -994,18 +1029,12 @@ impl LibraryDb {
         }
         let folders: Vec<FolderHeader> = serde_json::from_str(&folders_json).unwrap_or_default();
         let mut trees: Vec<FolderTreeNodeOut> = Vec::with_capacity(folders.len());
-        let mut stmt = self.connection.prepare(
+        let mut stmt = self.connection.prepare_cached(
             "SELECT t.path FROM folder_tracks ft JOIN tracks t ON t.id = ft.track_id WHERE ft.folder_id = ?1",
         )?;
         for folder in folders {
             let base = folder.path.trim_end_matches(['/', '\\']);
-            let mut root = FolderTreeNodeOut {
-                path: folder.path.clone(),
-                name: folder.name,
-                track_count: 0,
-                direct_track_count: 0,
-                children: Vec::new(),
-            };
+            let mut builder = FolderNodeBuilder::new(folder.path.clone(), folder.name);
             let mut rows = stmt.query(params![folder.id])?;
             while let Some(row) = rows.next()? {
                 let track_path = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
@@ -1017,19 +1046,12 @@ impl LibraryDb {
                     continue;
                 };
                 let after_sep = &rest[sep.len_utf8()..];
-                let segments: Vec<&str> = after_sep
-                    .split(['/', '\\'])
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                if segments.is_empty() {
+                if after_sep.is_empty() {
                     continue;
                 }
-                let dir_names = &segments[..segments.len() - 1];
-                root.track_count += 1;
-                insert_folder_path(&mut root, base, sep, dir_names);
+                builder.insert(after_sep, sep);
             }
-            sort_folder_tree(&mut root);
-            trees.push(root);
+            trees.push(builder.into_sorted_out());
         }
         Ok(serde_json::to_string(&trees).unwrap_or_else(|_| "[]".to_string()))
     }
@@ -1037,38 +1059,34 @@ impl LibraryDb {
     /// Finds duplicate local tracks (matching `duplicates.ts`: normalized artist+title and
     /// duration within 3 s). Returns groups of raw track JSON strings, largest groups first.
     pub fn find_duplicate_groups(&self) -> Result<Vec<Vec<String>>> {
-        let mut stmt = self.connection.prepare(
-            "SELECT title, artist, duration, json FROM tracks WHERE title != ''",
+        let mut stmt = self.connection.prepare_cached(
+            "SELECT id, title, artist, duration, path FROM tracks WHERE title != ''",
         )?;
         let mut by_name: HashMap<String, Vec<(f64, String, String)>> = HashMap::new();
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
-            let json = row.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
-            if json.contains("\"soundcloud\"") {
-                // Skip remote SoundCloud tracks (matches duplicates.ts).
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(json) {
-                    if v.get("soundcloud").is_some_and(|s| !s.is_null())
-                        || v.get("source").and_then(|s| s.as_str()) == Some("soundcloud")
-                    {
-                        continue;
-                    }
-                }
+            let path = row.get_ref(4)?.as_str().map_err(rusqlite::Error::from)?;
+            if path.starts_with("soundcloud:") {
+                continue;
             }
-            let title: String = row.get(0)?;
-            let norm_title = normalize_dup_text(&title);
+            let title = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+            let norm_title = normalize_dup_text(title);
             if norm_title.is_empty() {
                 continue;
             }
-            let artist: String = row.get(1)?;
-            let key = format!("{}|{norm_title}", normalize_dup_text(&artist));
-            let duration: f64 = row.get(2)?;
+            let artist = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+            let key = format!("{}|{norm_title}", normalize_dup_text(artist));
+            let id: String = row.get(0)?;
+            let duration: f64 = row.get(3)?;
             by_name
                 .entry(key)
                 .or_default()
-                .push((duration, title, json.to_string()));
+                .push((duration, title.to_string(), id));
         }
 
-        let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+        // First collect only candidate duplicate runs by ID so we never load JSON for singletons.
+        let mut id_groups: Vec<(String, Vec<String>)> = Vec::new();
+        let mut needed_ids: Vec<String> = Vec::new();
         for mut candidates in by_name.into_values() {
             if candidates.len() < 2 {
                 continue;
@@ -1081,14 +1099,60 @@ impl LibraryDb {
                 } else {
                     if run.len() > 1 {
                         let first_title = run[0].1.to_lowercase();
-                        groups.push((first_title, run.into_iter().map(|r| r.2).collect()));
+                        let ids: Vec<String> = run.into_iter().map(|r| r.2).collect();
+                        needed_ids.extend(ids.iter().cloned());
+                        id_groups.push((first_title, ids));
                     }
                     run = vec![item];
                 }
             }
             if run.len() > 1 {
                 let first_title = run[0].1.to_lowercase();
-                groups.push((first_title, run.into_iter().map(|r| r.2).collect()));
+                let ids: Vec<String> = run.into_iter().map(|r| r.2).collect();
+                needed_ids.extend(ids.iter().cloned());
+                id_groups.push((first_title, ids));
+            }
+        }
+        if id_groups.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Fetch raw JSON only for candidate duplicate tracks.
+        let mut json_by_id: HashMap<String, String> = HashMap::with_capacity(needed_ids.len());
+        for chunk in needed_ids.chunks(500) {
+            let placeholders: Vec<String> = (1..=chunk.len()).map(|i| format!("?{i}")).collect();
+            let sql = format!(
+                "SELECT id, json FROM tracks WHERE id IN ({})",
+                placeholders.join(",")
+            );
+            let mut json_stmt = self.connection.prepare(&sql)?;
+            let json_rows = json_stmt.query_map(
+                params_from_iter(chunk.iter().map(|s| SqlValue::Text(s.clone()))),
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )?;
+            for row in json_rows {
+                let (id, json) = row?;
+                if json.contains("\"soundcloud\"") {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&json) {
+                        if v.get("soundcloud").is_some_and(|s| !s.is_null())
+                            || v.get("source").and_then(|s| s.as_str()) == Some("soundcloud")
+                        {
+                            continue;
+                        }
+                    }
+                }
+                json_by_id.insert(id, json);
+            }
+        }
+
+        let mut groups: Vec<(String, Vec<String>)> = Vec::with_capacity(id_groups.len());
+        for (first_title, ids) in id_groups {
+            let jsons: Vec<String> = ids
+                .into_iter()
+                .filter_map(|id| json_by_id.get(&id).cloned())
+                .collect();
+            if jsons.len() > 1 {
+                groups.push((first_title, jsons));
             }
         }
         groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
@@ -1181,28 +1245,46 @@ impl LibraryDb {
                 };
                 params_vec.push(SqlValue::Text(id.clone()));
                 conditions.push(format!("ft.folder_id = ?{}", params_vec.len()));
+                let mut has_subfolder = false;
                 if let Some(subfolder) = query.subfolder_path.as_deref() {
                     let base = subfolder.trim_end_matches(['/', '\\']);
                     if !base.is_empty() {
+                        has_subfolder = true;
                         let include_sub = query.include_subfolders.unwrap_or(true);
-                        params_vec.push(SqlValue::Text(base.to_string()));
-                        let idx = params_vec.len();
-                        let prefix = format!(
-                            "(substr(t.path, 1, length(?{idx})) = ?{idx} AND substr(t.path, length(?{idx}) + 1, 1) IN ('/', '\\'))"
-                        );
-                        if include_sub {
-                            conditions.push(prefix);
+                        // Use B-tree index range bounds on `idx_tracks_path`:
+                        // `'/' + 1 == '0'` (0x2F -> 0x30), `'\\' + 1 == ']'` (0x5C -> 0x5D).
+                        let sep = if base.contains('\\') && !base.contains('/') {
+                            '\\'
                         } else {
+                            '/'
+                        };
+                        let next_char = if sep == '\\' { ']' } else { '0' };
+                        let lo = format!("{base}{sep}");
+                        let hi = format!("{base}{next_char}");
+                        params_vec.push(SqlValue::Text(lo));
+                        let lo_idx = params_vec.len();
+                        params_vec.push(SqlValue::Text(hi));
+                        let hi_idx = params_vec.len();
+                        let range = format!("(t.path >= ?{lo_idx} AND t.path < ?{hi_idx})");
+                        if include_sub {
+                            conditions.push(range);
+                        } else {
+                            let prefix_len = base.chars().count() as i64 + 2;
+                            params_vec.push(SqlValue::Integer(prefix_len));
+                            let len_idx = params_vec.len();
                             conditions.push(format!(
-                                "({prefix} AND instr(substr(t.path, length(?{idx}) + 2), '/') = 0 AND instr(substr(t.path, length(?{idx}) + 2), '\\') = 0)"
+                                "({range} AND instr(substr(t.path, ?{len_idx}), '/') = 0 AND instr(substr(t.path, ?{len_idx}), '\\') = 0)"
                             ));
                         }
                     }
                 }
-                (
-                    format!("FROM folder_tracks ft JOIN tracks t ON t.id = ft.track_id{key_join}"),
-                    "ft.position ASC".to_string(),
-                )
+                let from = if has_subfolder {
+                    // Drive from `tracks.path` B-tree range scan instead of scanning every row in `folder_tracks`.
+                    format!("FROM tracks t CROSS JOIN folder_tracks ft ON ft.track_id = t.id{key_join}")
+                } else {
+                    format!("FROM folder_tracks ft JOIN tracks t ON t.id = ft.track_id{key_join}")
+                };
+                (from, "ft.position ASC".to_string())
             }
             "smart-playlist" => {
                 let Some(id) = query.source_id.as_deref() else {
@@ -1494,7 +1576,8 @@ fn create_indexes(connection: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS idx_tracks_modified ON tracks(file_modified_at);
          CREATE INDEX IF NOT EXISTS idx_tag_tracks_track ON tag_tracks(track_id, tag_id);
          CREATE INDEX IF NOT EXISTS idx_playlist_tracks_track ON playlist_tracks(track_id);
-         CREATE INDEX IF NOT EXISTS idx_folder_tracks_track ON folder_tracks(track_id);",
+         CREATE INDEX IF NOT EXISTS idx_folder_tracks_track ON folder_tracks(track_id);
+         CREATE INDEX IF NOT EXISTS idx_folder_tracks_track_pos ON folder_tracks(track_id, folder_id, position);",
     )?;
     Ok(())
 }
@@ -1700,34 +1783,75 @@ struct FolderTreeNodeOut {
     children: Vec<FolderTreeNodeOut>,
 }
 
-fn insert_folder_path(node: &mut FolderTreeNodeOut, base: &str, sep: char, dirs: &[&str]) {
-    let mut current = node;
-    let mut path = base.to_string();
-    for dir in dirs {
-        path.push(sep);
-        path.push_str(dir);
-        let next_idx = if let Some(idx) = current.children.iter().position(|c| c.path == path) {
-            idx
-        } else {
-            current.children.push(FolderTreeNodeOut {
-                path: path.clone(),
-                name: (*dir).to_string(),
-                track_count: 0,
-                direct_track_count: 0,
-                children: Vec::new(),
-            });
-            current.children.len() - 1
-        };
-        current = &mut current.children[next_idx];
-        current.track_count += 1;
-    }
-    current.direct_track_count += 1;
+/// O(1) child-indexed tree builder for `get_folder_trees_json` (avoids O(dirs) linear scans and
+/// per-track path allocations on 100k+ track libraries).
+struct FolderNodeBuilder {
+    path: String,
+    name: String,
+    track_count: u64,
+    direct_track_count: u64,
+    child_index: HashMap<String, usize>,
+    children: Vec<FolderNodeBuilder>,
 }
 
-fn sort_folder_tree(node: &mut FolderTreeNodeOut) {
-    node.children.sort_by_key(|a| a.name.to_lowercase());
-    for child in &mut node.children {
-        sort_folder_tree(child);
+impl FolderNodeBuilder {
+    fn new(path: String, name: String) -> Self {
+        Self {
+            path,
+            name,
+            track_count: 0,
+            direct_track_count: 0,
+            child_index: HashMap::new(),
+            children: Vec::new(),
+        }
+    }
+
+    fn insert(&mut self, relative_path: &str, sep: char) {
+        // Walk every non-empty component except the last (the file name), with zero Vec allocs.
+        let mut iter = relative_path.split(['/', '\\']).filter(|s| !s.is_empty());
+        let Some(mut prev) = iter.next() else {
+            return;
+        };
+        self.track_count += 1;
+        let mut current = self;
+        for next in iter {
+            let dir = prev;
+            let idx = if let Some(&existing) = current.child_index.get(dir) {
+                existing
+            } else {
+                let base = current.path.trim_end_matches(['/', '\\']);
+                let mut child_path = String::with_capacity(base.len() + 1 + dir.len());
+                child_path.push_str(base);
+                child_path.push(sep);
+                child_path.push_str(dir);
+                let new_idx = current.children.len();
+                current.child_index.insert(dir.to_string(), new_idx);
+                current
+                    .children
+                    .push(FolderNodeBuilder::new(child_path, dir.to_string()));
+                new_idx
+            };
+            current = &mut current.children[idx];
+            current.track_count += 1;
+            prev = next;
+        }
+        current.direct_track_count += 1;
+    }
+
+    fn into_sorted_out(self) -> FolderTreeNodeOut {
+        let mut children: Vec<FolderTreeNodeOut> = self
+            .children
+            .into_iter()
+            .map(FolderNodeBuilder::into_sorted_out)
+            .collect();
+        children.sort_by_cached_key(|a| a.name.to_lowercase());
+        FolderTreeNodeOut {
+            path: self.path,
+            name: self.name,
+            track_count: self.track_count,
+            direct_track_count: self.direct_track_count,
+            children,
+        }
     }
 }
 

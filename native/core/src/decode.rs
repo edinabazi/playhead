@@ -59,6 +59,17 @@ impl AudioFile {
         Self::open_source(Box::new(Cursor::new(bytes)), extension)
     }
 
+    /// Opens an HTTP or HTTPS audio stream (seekable via Range or live sequential stream).
+    pub fn open_url(
+        url: &str,
+        headers: Vec<(String, String)>,
+        extension: Option<&str>,
+    ) -> Result<Self> {
+        let source = crate::stream::HttpMediaSource::open(url.to_string(), headers)?;
+        let inferred = extension.or_else(|| extension_from_url(url));
+        Self::open_source(Box::new(source), inferred)
+    }
+
     fn open_source(source: Box<dyn MediaSource>, extension: Option<&str>) -> Result<Self> {
         let mss = MediaSourceStream::new(
             source,
@@ -253,6 +264,19 @@ fn remix_in_place(samples: &mut Vec<f32>, from: usize, to: usize) {
         }
     }
     *samples = remixed;
+}
+
+/// Extracts a file extension hint from an HTTP(S) URL path (ignoring query strings).
+fn extension_from_url(url: &str) -> Option<&str> {
+    let without_query = url.split(['?', '#']).next()?;
+    let last_segment = without_query.rsplit('/').next()?;
+    let dot = last_segment.rfind('.')?;
+    let ext = &last_segment[dot + 1..];
+    if (1..=6).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+        Some(ext)
+    } else {
+        None
+    }
 }
 
 /// Decodes `path` from start to end, handing each chunk to `on_chunk`. Used by analysis.

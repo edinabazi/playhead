@@ -298,7 +298,9 @@ fn read_directory(
     };
     let mut files = Vec::new();
     let mut subdirectories = Vec::new();
-    for entry in fs::read_dir(directory).map_err(|error| io(error, directory))? {
+    let entries = retry_transient_io(&shared.stop, || fs::read_dir(directory))
+        .map_err(|error| io(error, directory))?;
+    for entry in entries {
         if shared.stop.load(Ordering::Relaxed) {
             return Err(WalkError::Cancelled);
         }
@@ -331,7 +333,8 @@ fn read_directory(
         if !shared.extensions.contains(&extension) {
             continue;
         }
-        let metadata = entry.metadata().map_err(|error| io(error, &path))?;
+        let metadata = retry_transient_io(&shared.stop, || entry.metadata())
+            .map_err(|error| io(error, &path))?;
         files.push(FoundFile {
             path: path.to_string_lossy().into_owned(),
             size: metadata.len(),
@@ -345,6 +348,23 @@ fn read_directory(
         });
     }
     Ok((files, subdirectories))
+}
+
+/// Retries transient SMB/NFS filesystem errors once after a short pause.
+fn retry_transient_io<T>(
+    stop: &AtomicBool,
+    mut op: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    match op() {
+        Ok(value) => Ok(value),
+        Err(error)
+            if !stop.load(Ordering::Relaxed) && crate::playback_copy::is_retryable_io(&error) =>
+        {
+            thread::sleep(Duration::from_millis(150));
+            op()
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Node's `extname(...).toLowerCase()`: the last dot onwards, except for dotfiles such as ".mp3".

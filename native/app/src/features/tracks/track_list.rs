@@ -293,6 +293,17 @@ impl TrackList {
     pub fn note_title_width(&mut self, width: f32) {
         self.title_width = Some(width);
     }
+
+    /// Track ids acted on by a row menu: the current selection if the row is part of it,
+    /// otherwise just the row itself. Read lazily when the menu opens.
+    pub(super) fn selection_for(&self, track_id: &str, cx: &gpui_kit::App) -> Vec<String> {
+        let store = self.store.read(cx);
+        if store.is_selected(track_id) && store.selected().len() > 1 {
+            store.selected().to_vec()
+        } else {
+            vec![track_id.to_string()]
+        }
+    }
 }
 
 impl Render for TrackList {
@@ -332,20 +343,22 @@ impl Render for TrackList {
                         .update(cx, |store, cx| store.ensure_range(range.clone(), cx));
                     let list = cx.entity();
                     let store = this.store.read(cx);
-                    let shell = this.library.read(cx).shell();
-                    let selection = store.selected();
+                    let library = this.library.read(cx);
+                    let shell = library.shell();
+                    let selection_arc = store.selected_arc();
                     range
                         .filter_map(|index| {
                             let track = store.track_at(index)?.clone();
                             let selected = store.is_selected(&track.id);
+                            let drag_ids: std::sync::Arc<[String]> =
+                                if selected && selection_arc.len() > 1 {
+                                    selection_arc.clone()
+                                } else {
+                                    std::sync::Arc::from([track.id.clone()])
+                                };
                             let mut menu = base_menu.clone();
-                            menu.track_ids = if selected && selection.len() > 1 {
-                                selection.to_vec()
-                            } else {
-                                vec![track.id.clone()]
-                            };
                             menu.track_id = track.id.clone();
-                            menu.file_actions = !track.is_soundcloud();
+                            menu.file_actions = !track.is_remote();
                             let drop_edge = this
                                 .drop_target
                                 .as_ref()
@@ -360,10 +373,11 @@ impl Render for TrackList {
                                 playing: this.playing,
                                 bars_time,
                                 selected,
-                                favorite: shell.is_favorite(&track.id),
+                                favorite: library.is_favorite(&track.id),
                                 musical_key: shell.track_keys.get(&track.id).cloned(),
                                 layout: layout.clone(),
                                 list: list.clone(),
+                                drag_ids,
                                 menu,
                                 track,
                             })

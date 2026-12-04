@@ -1,22 +1,29 @@
 //! What the playback store does on each poll: engine events, loops, the limiter badge, the
 //! sleep timer and saving the position, and moving on when a track ends.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui_kit::Context;
 use playhead_model::navigation;
 use playhead_model::player::PlayerEvent;
 use playhead_model::sleep::SleepTimer;
 
-use super::{PlaybackEvent, PlaybackStore, LIMITER_ACTIVE_DB, POSITION_SAVE};
+use super::{
+    PlaybackEvent, PlaybackStore, LIMITER_ACTIVE_DB, POLL_ACTIVE, POLL_IDLE, POSITION_SAVE,
+};
 
 impl PlaybackStore {
-    pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
+    /// Polls the audio engine and returns the next poll delay, or `None` to go completely idle.
+    pub(super) fn tick(&mut self, cx: &mut Context<Self>) -> Option<Duration> {
         let before = self.player.status().clone();
         for event in self.player.poll() {
             match event {
                 PlayerEvent::Ended { track_id } => self.on_end(&track_id, cx),
-                PlayerEvent::Failed { message, .. } => self.error = Some(message),
+                PlayerEvent::Failed { track_id, message } => {
+                    if !self.try_staged_copy_recovery(&track_id, message.clone(), cx) {
+                        self.error = Some(message);
+                    }
+                }
                 PlayerEvent::OutputFailed(message) => {
                     self.error = Some(format!("No audio output: {message}"))
                 }
@@ -42,9 +49,28 @@ impl PlaybackStore {
         if self.player.status().playing && self.last_position_save.elapsed() >= POSITION_SAVE {
             self.remember_position(cx);
         }
-        if *self.player.status() != before {
+        let status = self.player.status();
+        if *status != before {
             cx.notify();
         }
+        if status.playing || status.loading || status.buffering || self.limiter_active() {
+            self.idle_quiet_ticks = 0;
+            return Some(POLL_ACTIVE);
+        }
+        if self.sleep.is_some() {
+            return Some(POLL_IDLE);
+        }
+        let has_meters =
+            status.peak_left > 0.0 || status.peak_right > 0.0 || status.limiter_reduction_db < 0.0;
+        if has_meters || self.idle_quiet_ticks < 2 {
+            self.idle_quiet_ticks = if has_meters {
+                0
+            } else {
+                self.idle_quiet_ticks.saturating_add(1)
+            };
+            return Some(POLL_IDLE);
+        }
+        None
     }
 
     fn stop_for_sleep(&mut self, cx: &mut Context<Self>) {

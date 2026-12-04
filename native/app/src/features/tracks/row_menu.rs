@@ -8,12 +8,10 @@ use super::track_list::{RowAction, TrackList};
 use crate::widgets::menu::{MenuItem, MenuSpec};
 use crate::widgets::Icon;
 
-/// What the menu needs to know about the row, captured at render time. Playlists and tags are
-/// read when the menu draws, so their checks follow edits while it is open.
+/// What the menu needs to know about the row, captured at render time. Playlists, tags, and
+/// multi-row selections are read lazily when the menu actually opens.
 #[derive(Clone)]
 pub struct RowMenuState {
-    /// The selection when the row is part of it, otherwise just the row.
-    pub track_ids: Vec<String>,
     pub track_id: String,
     pub in_playlist: Option<String>,
     pub in_tag: Option<String>,
@@ -51,7 +49,7 @@ fn collections(
 }
 
 pub fn spec(list: &Entity<TrackList>, state: &RowMenuState, cx: &App) -> MenuSpec {
-    let ids = state.track_ids.clone();
+    let ids = list.read(cx).selection_for(&state.track_id, cx);
     let shell = list.read(cx).library.read(cx).shell();
     let (playlists, tags) = (shell.playlists.clone(), shell.tags.clone());
     let mut menu = MenuSpec::new(224.0)
@@ -103,7 +101,7 @@ pub fn spec(list: &Entity<TrackList>, state: &RowMenuState, cx: &App) -> MenuSpe
         let action = RowAction::RemoveFromTag(ids.clone(), tag.clone());
         menu = menu.item(item(list, Icon::X, "Remove from Tag", action));
     }
-    if state.track_ids.len() <= 1 && state.file_actions {
+    if ids.len() <= 1 && state.file_actions {
         let id = state.track_id.clone();
         menu = menu.separator();
         if state.library_mode {
@@ -155,7 +153,6 @@ impl TrackList {
                 .and_then(|source| source.id.clone())
         };
         RowMenuState {
-            track_ids: Vec::new(),
             track_id: String::new(),
             in_playlist: in_kind(SourceType::Playlist),
             in_tag: in_kind(SourceType::Tag),

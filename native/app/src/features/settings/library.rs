@@ -133,12 +133,67 @@ fn watched_folders(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> A
     section("Watched folders", rows).into_any_element()
 }
 
+fn network_sources(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
+    let servers = this.library.read(cx).network_servers().to_vec();
+    let add = this.hooks.add_network_source.clone();
+    let count = match servers.len() {
+        0 => "No network sources yet".to_string(),
+        1 => "1 network source".to_string(),
+        n => format!("{n} network sources"),
+    };
+    let add_button = Button::new("add-network-source", "Add source")
+        .variant(ButtonVariant::Secondary)
+        .leading(Icon::Globe)
+        .on_click(move |_, window, cx| add(window, cx));
+    let mut rows = vec![row(
+        text(
+            count,
+            "Subsonic, Navidrome, Jellyfin, WebDAV, SMB, or direct stream URLs",
+        ),
+        Some(add_button.into_any_element()),
+    )
+    .into_any_element()];
+    rows.extend(servers.into_iter().map(|server| {
+        let sync = this.hooks.sync_network_source.clone();
+        let remove = this.hooks.remove_network_source.clone();
+        let sync_id = server.id.clone();
+        let remove_id = server.id.clone();
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_2))
+            .child(
+                Button::new(SharedString::from(format!("sync-net-{}", server.id)), "Sync")
+                    .variant(ButtonVariant::Secondary)
+                    .on_click(move |_, window, cx| sync(sync_id.clone(), window, cx)),
+            )
+            .child(
+                Button::new(
+                    SharedString::from(format!("remove-net-{}", server.id)),
+                    "Remove",
+                )
+                .variant(ButtonVariant::Danger)
+                .on_click(move |_, window, cx| remove(remove_id.clone(), window, cx)),
+            );
+        row(
+            text(
+                server.name.clone(),
+                format!("{} · {}", server.kind.label(), server.url),
+            ),
+            Some(controls.into_any_element()),
+        )
+        .into_any_element()
+    }));
+    section("Network sources", rows).into_any_element()
+}
+
 pub fn pane_view(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
     let changed = this.draft.library_changed(this.saved(cx));
     let sections = vec![
         display(this, cx),
         files(this, cx),
         watched_folders(this, cx),
+        network_sources(this, cx),
     ];
     pane(
         body("library-pane", sections),

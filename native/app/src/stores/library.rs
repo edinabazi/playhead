@@ -1,6 +1,6 @@
 //! The open library: the SQLite store, the in-memory shell and the sidebar's counts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui_kit::{Context, EventEmitter, Task};
@@ -9,6 +9,7 @@ use playhead_model::actions::{self, Change, Toast, Tone};
 use playhead_model::analysis;
 use playhead_model::backup::ImportedBackup;
 use playhead_model::library_runtime;
+use playhead_model::network::{NetworkServer, NetworkServerList};
 use playhead_model::paths::DataPaths;
 use playhead_model::records::{LibraryTrack, SelectedSource, SourceType};
 use playhead_model::scan::{merge_scanned_folder, ScannedFolder};
@@ -29,6 +30,8 @@ pub enum LibraryEvent {
     SourceChanged,
     /// Tracks were added, removed or edited; lists and counts reload.
     TracksChanged,
+    /// Non-structural metadata (analysed BPM/key) changed; cached list rows can update in place.
+    TrackMetadataUpdated(Vec<LibraryTrack>),
     /// The selected playlist or tag gained, lost or reordered tracks; the track list reloads.
     ListChanged,
 }
@@ -36,6 +39,9 @@ pub enum LibraryEvent {
 pub struct LibraryStore {
     store: Store,
     shell: LibraryShell,
+    /// O(1) mirror of `shell.favorite_track_ids` for track-row and player renders.
+    favorite_set: HashSet<String>,
+    network_servers: NetworkServerList,
     summary: LibrarySummary,
     folder_trees: Vec<FolderTreeNode>,
     paths: DataPaths,
@@ -45,6 +51,7 @@ pub struct LibraryStore {
     /// Settings changed in memory and not yet written.
     session_dirty: bool,
     session_save: Option<Task<()>>,
+    runtime_write: Option<Task<()>>,
 }
 
 /// SQLite page cache per connection. The core opens with 32 MB, which at 100k tracks fills
@@ -65,9 +72,13 @@ impl LibraryStore {
         }
         let summary = store.summary()?;
         let folder_trees = store.folder_trees()?;
+        let favorite_set = shell.favorite_track_ids.iter().cloned().collect();
+        let network_servers = NetworkServerList::load(&paths.network_servers());
         Ok(Self {
             store,
             shell,
+            favorite_set,
+            network_servers,
             summary,
             folder_trees,
             search_db: SearchDb::new(paths.library_db()),
@@ -75,7 +86,58 @@ impl LibraryStore {
             scanning: false,
             session_dirty: false,
             session_save: None,
+            runtime_write: None,
         })
+    }
+
+    pub fn network_servers(&self) -> &[NetworkServer] {
+        &self.network_servers.servers
+    }
+
+    pub fn auth_headers_for_url(&self, url: &str) -> Vec<(String, String)> {
+        self.network_servers.auth_headers_for_url(url)
+    }
+
+    pub fn add_network_server(&mut self, server: NetworkServer, cx: &mut Context<Self>) {
+        self.network_servers.servers.retain(|s| s.id != server.id);
+        self.network_servers.servers.push(server);
+        if let Err(error) = self.network_servers.save(&self.paths.network_servers()) {
+            self.toast_error(format!("Could not save network sources: {error}"), cx);
+        }
+        cx.notify();
+    }
+
+    pub fn remove_network_server(
+        &mut self,
+        server_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Vec<String> {
+        let folder_id = self
+            .network_servers
+            .servers
+            .iter()
+            .find(|s| s.id == server_id)
+            .map(NetworkServer::folder_id);
+        self.network_servers.servers.retain(|s| s.id != server_id);
+        if let Err(error) = self.network_servers.save(&self.paths.network_servers()) {
+            self.toast_error(format!("Could not save network sources: {error}"), cx);
+        }
+        let removed = match folder_id {
+            Some(fid) if self.shell.folder(&fid).is_some() => self.remove_folder(&fid, cx),
+            _ => Vec::new(),
+        };
+        cx.notify();
+        removed
+    }
+
+    pub fn is_favorite(&self, track_id: &str) -> bool {
+        self.favorite_set.contains(track_id)
+    }
+
+    fn sync_favorites(&mut self) {
+        self.favorite_set.clear();
+        self.favorite_set
+            .extend(self.shell.favorite_track_ids.iter().cloned());
     }
 
     pub fn shell(&self) -> &LibraryShell {
@@ -127,6 +189,9 @@ impl LibraryStore {
             }
             self.save(&keys, cx);
         }
+        if change.keys.contains(&ShellKey::FavoriteTrackIds) {
+            self.sync_favorites();
+        }
         if change
             .keys
             .iter()
@@ -159,17 +224,15 @@ impl LibraryStore {
     /// Removes a folder and its tracks from Playhead (never the files). Returns the removed
     /// track ids so playback can let go of one that was playing.
     pub fn remove_folder(&mut self, folder_id: &str, cx: &mut Context<Self>) -> Vec<String> {
-        let mut removed = Vec::new();
-        self.update(cx, |shell| {
-            let (change, ids) = actions::remove_folder(shell, folder_id);
-            removed = ids;
-            change
-        });
+        let before = self.shell.selected_source.clone();
+        let (change, removed) = actions::remove_folder(&mut self.shell, folder_id);
         if let Err(error) = self.store.save_tracks(&[], &removed) {
             self.toast_error(format!("Could not remove the folder's tracks: {error}"), cx);
         }
-        self.refresh_counts();
-        cx.emit(LibraryEvent::TracksChanged);
+        self.commit(change, cx);
+        if self.shell.selected_source != before {
+            cx.emit(LibraryEvent::SourceChanged);
+        }
         removed
     }
 
@@ -192,23 +255,6 @@ impl LibraryStore {
         cx.notify();
     }
 
-    /// The stored tracks of the folder at `path`, if Playhead has it already.
-    pub fn folder_tracks(&self, path: &str) -> HashMap<String, LibraryTrack> {
-        let Some(folder) = self.shell.folders.iter().find(|folder| folder.path == path) else {
-            return HashMap::new();
-        };
-        match self.store.tracks_by_ids(&folder.track_ids) {
-            Ok(tracks) => tracks
-                .into_iter()
-                .map(|track| (track.id.clone(), track))
-                .collect(),
-            Err(error) => {
-                log::warn!("could not read {path}'s tracks before scanning: {error}");
-                HashMap::new()
-            }
-        }
-    }
-
     /// Puts a finished folder scan into the library. `select` shows the folder (or the whole
     /// library in library mode), as adding a folder does in Electron.
     pub fn apply_scan(
@@ -227,11 +273,16 @@ impl LibraryStore {
             self.shell.selected_source = Some(SelectedSource::new(SourceType::LibraryTracks, None));
             change.keys.push(ShellKey::SelectedSource);
         }
-        if let Err(error) = self.store.save_tracks(&merged.upserts, &merged.deletes) {
-            self.toast_error(format!("Could not save the scanned tracks: {error}"), cx);
+        if !merged.upserts.is_empty() || !merged.deletes.is_empty() {
+            if let Err(error) = self.store.save_tracks(&merged.upserts, &merged.deletes) {
+                self.toast_error(format!("Could not save the scanned tracks: {error}"), cx);
+            }
         }
+        let emitted_tracks = change.keys.contains(&ShellKey::Folders);
         self.commit(change, cx);
-        cx.emit(LibraryEvent::TracksChanged);
+        if !emitted_tracks {
+            cx.emit(LibraryEvent::TracksChanged);
+        }
         if self.shell.selected_source != before {
             cx.emit(LibraryEvent::SourceChanged);
         }
@@ -253,26 +304,29 @@ impl LibraryStore {
         self.commit(Change::keys(&[ShellKey::Settings]), cx);
     }
 
-    /// Saves BPMs and keys found by background analysis, then reloads the lists once.
+    /// Saves BPMs and keys found by background analysis, then patches visible lists in place.
     pub fn apply_analysis(
         &mut self,
         bpms: &[(String, u32)],
         keys: Vec<(String, String)>,
         cx: &mut Context<Self>,
     ) {
-        let mut changed = false;
+        let mut updated_tracks = Vec::new();
         if !bpms.is_empty() {
-            let ids: Vec<String> = bpms.iter().map(|(id, _)| id.clone()).collect();
+            let mut bpm_map: HashMap<&str, u32> = HashMap::with_capacity(bpms.len());
+            for (id, bpm) in bpms {
+                bpm_map.insert(id.as_str(), *bpm);
+            }
+            let ids: Vec<String> = bpm_map.keys().map(|id| (*id).to_string()).collect();
             let mut tracks = self.store.tracks_by_ids(&ids).unwrap_or_default();
             tracks.retain_mut(|track| {
-                bpms.iter()
-                    .rev()
-                    .find(|(id, _)| *id == track.id)
-                    .is_some_and(|(_, bpm)| analysis::apply_bpm(track, *bpm))
+                bpm_map
+                    .get(track.id.as_str())
+                    .is_some_and(|&bpm| analysis::apply_bpm(track, bpm))
             });
             if !tracks.is_empty() {
                 match self.store.save_tracks(&tracks, &[]) {
-                    Ok(()) => changed = true,
+                    Ok(()) => updated_tracks = tracks,
                     Err(error) => self.toast_error(format!("Could not save the BPM: {error}"), cx),
                 }
             }
@@ -283,10 +337,9 @@ impl LibraryStore {
         }
         if keys_changed {
             self.save(&[ShellKey::TrackKeys], cx);
-            changed = true;
         }
-        if changed {
-            cx.emit(LibraryEvent::TracksChanged);
+        if !updated_tracks.is_empty() || keys_changed {
+            cx.emit(LibraryEvent::TrackMetadataUpdated(updated_tracks));
             cx.notify();
         }
     }
@@ -301,6 +354,7 @@ impl LibraryStore {
         self.session_dirty = false;
         self.store.replace_all(&backup)?;
         self.shell = backup.shell;
+        self.sync_favorites();
         if source::normalize_for_mode(&mut self.shell) {
             self.store.save(&self.shell, &[ShellKey::SelectedSource])?;
         }
@@ -321,13 +375,38 @@ impl LibraryStore {
             cx.background_executor().timer(SESSION_SAVE_DELAY).await;
             let _ = this.update(cx, |this, cx| {
                 this.session_save = None;
-                this.flush(cx);
+                this.flush_async(cx);
             });
         }));
     }
 
-    /// Writes session changes that are still waiting; called on quit.
+    /// Writes deferred session changes with the runtime JSON file offloaded to a background thread.
+    fn flush_async(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.session_dirty) {
+            return;
+        }
+        if let Err(error) = self.store.save(&self.shell, &[ShellKey::Settings]) {
+            self.toast_error(format!("Could not save the library: {error}"), cx);
+            return;
+        }
+        let runtime_path = self.paths.library_runtime();
+        let selected_source = self.shell.selected_source.clone();
+        let session = self.shell.settings.session.clone();
+        self.runtime_write = Some(cx.background_executor().spawn(async move {
+            let mut snapshot = LibraryShell {
+                selected_source,
+                ..Default::default()
+            };
+            snapshot.settings.session = session;
+            if let Err(error) = library_runtime::write(&runtime_path, &snapshot) {
+                log::warn!("could not write library-runtime.json: {error}");
+            }
+        }));
+    }
+
+    /// Writes session changes that are still waiting synchronously; called on quit.
     pub fn flush(&mut self, cx: &mut Context<Self>) {
+        self.runtime_write = None;
         if !std::mem::take(&mut self.session_dirty) {
             return;
         }

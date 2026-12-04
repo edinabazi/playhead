@@ -11,7 +11,7 @@ use gpui_kit::{Context, Entity, EventEmitter, Task};
 use playhead_model::records::LibraryTrack;
 use playhead_model::scan::{scan_folder, ScanError, ScannedFolder};
 
-use super::LibraryStore;
+use super::{LibraryStore, SearchDb};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScanKind {
@@ -44,8 +44,9 @@ pub enum ScanEvent {
 
 struct Job {
     path: String,
-    /// The folder's stored tracks, so unchanged files are reused and analysed BPMs kept.
-    existing: HashMap<String, LibraryTrack>,
+    /// Track ids currently in this folder, loaded from SQLite on the background thread so starting
+    /// a scan never blocks the UI thread on 100k-track folders.
+    existing_ids: Vec<String>,
 }
 
 type FolderResult = Result<(ScannedFolder, HashMap<String, LibraryTrack>), ScanError>;
@@ -86,13 +87,19 @@ impl ScanStore {
         if unique.is_empty() {
             return false;
         }
-        let (jobs, extensions, artwork) = {
+        let (jobs, extensions, artwork, search_db) = {
             let library = self.library.read(cx);
             let jobs: Vec<Job> = unique
                 .into_iter()
-                .map(|path| Job {
-                    existing: library.folder_tracks(&path),
-                    path,
+                .map(|path| {
+                    let existing_ids = library
+                        .shell()
+                        .folders
+                        .iter()
+                        .find(|folder| folder.path == path)
+                        .map(|folder| folder.track_ids.clone())
+                        .unwrap_or_default();
+                    Job { path, existing_ids }
                 })
                 .collect();
             let extensions = library
@@ -101,7 +108,12 @@ impl ScanStore {
                 .library
                 .enabled_audio_extensions
                 .clone();
-            (jobs, extensions, library.paths().artwork())
+            (
+                jobs,
+                extensions,
+                library.paths().artwork(),
+                library.search_db().clone(),
+            )
         };
         self.library
             .update(cx, |library, cx| library.set_scanning(true, cx));
@@ -110,8 +122,15 @@ impl ScanStore {
         self.task = Some(cx.spawn(async move |this, cx| {
             let total = jobs.len();
             for (index, job) in jobs.into_iter().enumerate() {
-                let result =
-                    read_folder(job, extensions.clone(), artwork.clone(), cancel.clone(), cx).await;
+                let result = read_folder(
+                    job,
+                    extensions.clone(),
+                    artwork.clone(),
+                    search_db.clone(),
+                    cancel.clone(),
+                    cx,
+                )
+                .await;
                 let last = index + 1 == total;
                 let go_on = this
                     .update(cx, |this, cx| this.finish_folder(result, kind, last, cx))
@@ -176,12 +195,26 @@ async fn read_folder(
     job: Job,
     extensions: Vec<String>,
     artwork: PathBuf,
+    search_db: SearchDb,
     cancel: Arc<AtomicBool>,
     cx: &mut gpui_kit::AsyncApp,
 ) -> FolderResult {
     cx.background_executor()
         .spawn(async move {
-            let Job { path, existing } = job;
+            let Job { path, existing_ids } = job;
+            let existing: HashMap<String, LibraryTrack> = if existing_ids.is_empty() {
+                HashMap::new()
+            } else {
+                search_db
+                    .read(|store| store.tracks_by_ids(&existing_ids))
+                    .unwrap_or_else(|error| {
+                        log::warn!("could not read {path}'s tracks before scanning: {error}");
+                        Vec::new()
+                    })
+                    .into_iter()
+                    .map(|track| (track.id.clone(), track))
+                    .collect()
+            };
             scan_folder(&path, &extensions, &existing, &artwork, &cancel, |_| {})
                 .map(|scanned| (scanned, existing))
         })

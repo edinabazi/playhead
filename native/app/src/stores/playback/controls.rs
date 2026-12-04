@@ -68,6 +68,7 @@ impl PlaybackStore {
         if self.player.is_muted() && volume > 0.0 {
             self.player.set_muted(false, &settings);
         }
+        self.cast_set_volume(self.player.volume().clamp(0.0, 1.0), cx);
         self.save_runtime(cx);
         cx.notify();
     }
@@ -76,6 +77,7 @@ impl PlaybackStore {
         let settings = self.shell(cx).settings.sound();
         let muted = !self.player.is_muted();
         self.player.set_muted(muted, &settings);
+        self.cast_set_mute(muted, cx);
         self.save_runtime(cx);
         cx.notify();
     }

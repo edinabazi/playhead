@@ -1,7 +1,8 @@
 //! Tracks of the selected source, paged in from SQLite as rows scroll into view, plus the row
 //! selection. Mirrors `use-paged-library.ts`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use gpui_kit::{Context, Entity, Subscription, Task};
 use playhead_core::library::TrackQuery;
@@ -25,6 +26,9 @@ pub struct TrackListStore {
     all_ids: Option<Vec<String>>,
     load_ids: Option<Task<()>>,
     selected: Vec<String>,
+    /// O(1) mirror of `selected` so rendering rows with large multi-selections stays instant.
+    selected_set: HashSet<String>,
+    selected_arc: Arc<[String]>,
     anchor: Option<usize>,
     _subscription: Subscription,
 }
@@ -33,11 +37,14 @@ impl TrackListStore {
     pub fn new(library: Entity<LibraryStore>, cx: &mut Context<Self>) -> Self {
         let subscription = cx.subscribe(&library, |this, _, event, cx| match event {
             LibraryEvent::SourceChanged => {
-                this.selected.clear();
+                this.set_selected(Vec::new());
                 this.anchor = None;
                 this.reload(cx);
             }
             LibraryEvent::TracksChanged | LibraryEvent::ListChanged => this.reload(cx),
+            LibraryEvent::TrackMetadataUpdated(updated) => {
+                this.patch_metadata(updated, cx);
+            }
             LibraryEvent::Toast(_) => {}
         });
         let selected = library
@@ -47,6 +54,8 @@ impl TrackListStore {
             .session
             .selected_track_ids
             .clone();
+        let selected_set = selected.iter().cloned().collect();
+        let selected_arc = Arc::from(selected.as_slice());
         let mut this = Self {
             library,
             query: None,
@@ -57,11 +66,44 @@ impl TrackListStore {
             all_ids: None,
             load_ids: None,
             selected,
+            selected_set,
+            selected_arc,
             anchor: None,
             _subscription: subscription,
         };
         this.reload(cx);
         this
+    }
+
+    fn set_selected(&mut self, next: Vec<String>) {
+        self.selected_set.clear();
+        self.selected_set.extend(next.iter().cloned());
+        self.selected_arc = Arc::from(next.as_slice());
+        self.selected = next;
+    }
+
+    /// Patches cached pages in place when background analysis writes BPM or key, avoiding a full
+    /// 100k-row reload every second unless the list is actively sorted by BPM or key.
+    fn patch_metadata(&mut self, updated: &[LibraryTrack], cx: &mut Context<Self>) {
+        let sorted_by_analysis = self.query.as_ref().is_some_and(|q| {
+            matches!(q.sort_column.as_deref(), Some("bpm" | "key"))
+        });
+        if sorted_by_analysis {
+            self.reload(cx);
+            return;
+        }
+        if !updated.is_empty() {
+            let by_id: HashMap<&str, &LibraryTrack> =
+                updated.iter().map(|t| (t.id.as_str(), t)).collect();
+            for page in self.pages.values_mut() {
+                for track in page.iter_mut() {
+                    if let Some(&replacement) = by_id.get(track.id.as_str()) {
+                        *track = replacement.clone();
+                    }
+                }
+            }
+        }
+        cx.notify();
     }
 
     /// Re-runs the query for the selected source and sort.
@@ -197,11 +239,15 @@ impl TrackListStore {
     }
 
     pub fn is_selected(&self, track_id: &str) -> bool {
-        self.selected.iter().any(|id| id == track_id)
+        self.selected_set.contains(track_id)
     }
 
     pub fn selected(&self) -> &[String] {
         &self.selected
+    }
+
+    pub fn selected_arc(&self) -> Arc<[String]> {
+        self.selected_arc.clone()
     }
 
     /// Click, ⌘-click and ⇧-click selection.
@@ -217,19 +263,22 @@ impl TrackListStore {
             let anchor = self.anchor.unwrap_or(index);
             let (start, end) = (anchor.min(index), anchor.max(index));
             let ids = self.all_ids(cx);
-            self.selected = ids
+            let next = ids
                 .get(start..=end.min(ids.len().saturating_sub(1)))
                 .map(<[String]>::to_vec)
                 .unwrap_or_default();
+            self.set_selected(next);
         } else if toggle {
-            if self.is_selected(track_id) {
-                self.selected.retain(|id| id != track_id);
+            let mut next = self.selected.clone();
+            if self.selected_set.contains(track_id) {
+                next.retain(|id| id != track_id);
             } else {
-                self.selected.push(track_id.to_string());
+                next.push(track_id.to_string());
             }
+            self.set_selected(next);
             self.anchor = Some(index);
         } else {
-            self.selected = vec![track_id.to_string()];
+            self.set_selected(vec![track_id.to_string()]);
             self.anchor = Some(index);
         }
         self.save_selection(cx);
@@ -242,7 +291,7 @@ impl TrackListStore {
         if self.selected.len() == 1 && self.selected[0] == track_id {
             return index;
         }
-        self.selected = vec![track_id.to_string()];
+        self.set_selected(vec![track_id.to_string()]);
         self.anchor = index;
         self.save_selection(cx);
         cx.notify();
