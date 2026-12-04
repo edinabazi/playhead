@@ -20,7 +20,7 @@ use super::waveform_motion;
 use crate::stores::PlaybackStore;
 use crate::theme;
 
-pub const WAVEFORM_HEIGHT: f32 = 74.0;
+pub const WAVEFORM_HEIGHT: f32 = 60.0;
 
 #[derive(IntoElement)]
 pub struct WaveformStrip {

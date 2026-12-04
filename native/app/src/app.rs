@@ -254,13 +254,13 @@ impl PlayheadApp {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .pt(px(theme::SPACE_8))
+                    .pt(px(theme::SPACE_7))
                     .px(px(theme::SPACE_8))
                     .child(views.player.clone())
                     // Space, not a box, between the player and the list.
                     .when(
                         views.playback.read(cx).status().track_id.is_some(),
-                        |column| column.child(div().flex_none().h(px(theme::SPACE_9))),
+                        |column| column.child(div().flex_none().h(px(theme::SPACE_8))),
                     )
                     // Lists, lyrics and the browser are `no-drag` in Electron.
                     .child(

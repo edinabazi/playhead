@@ -206,7 +206,7 @@ impl Player {
         frame::no_drag(div())
             .flex()
             .flex_col()
-            .mt(px(16.0))
+            .mt(px(theme::SPACE_2))
             .child(
                 div()
                     .relative()
@@ -280,8 +280,8 @@ impl Render for Player {
             self.levels.update(cx, |levels, _| levels.reset());
         }
         // The panel hangs 8 px under the Sound button (`top-full mt-2`). The button is centred on
-        // the 64 px cover, so in this layer (16 px into the window) its bottom is at 67.
-        let sound_top = 67.0
+        // the 64 px cover at the top of this layer, so its bottom is at 51.
+        let sound_top = 51.0
             + 8.0
             + if strip.shown {
                 strip.height + 10.0 + strip.margin
@@ -331,8 +331,6 @@ impl Render for Player {
             .flex_col()
             .flex_none()
             .gap(px(10.0))
-            .px(px(16.0))
-            .pt(px(16.0))
             .when(strip.shown, |section| {
                 section.child(
                     div()
@@ -357,6 +355,6 @@ fn sound_layer(panel: Entity<SoundPanel>, top: f32) -> gpui_kit::Div {
         .top(px(top))
         // Its right edge meets the Sound button's: past Levels and Lyrics (36 px, gap 8) and
         // the 28 px heart, with the heart 1 px in from the column's edge.
-        .right(px(16.0 + 125.0))
+        .right(px(125.0))
         .child(panel)
 }
