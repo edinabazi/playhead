@@ -219,7 +219,6 @@ impl Player {
         frame::no_drag(div())
             .flex()
             .flex_col()
-            .mt(px(theme::SPACE_2))
             .child(
                 div()
                     .relative()
@@ -330,7 +329,8 @@ impl Render for Player {
             .flex()
             .flex_col()
             .flex_none()
-            .gap(px(10.0))
+            // One rhythm between the title row, the waveform and the transport.
+            .gap(px(PLAYER_GAP))
             .child(
                 canvas(move |bounds, _, _| section.set(bounds), |_, _, _, _| {})
                     .absolute()
@@ -353,6 +353,9 @@ impl Render for Player {
             .children(sound)
     }
 }
+
+/// The space between the player's rows, and from the player to the page below it.
+pub const PLAYER_GAP: f32 = theme::SPACE_6;
 
 fn sound_layer(panel: Entity<SoundPanel>, top: f32, right: f32) -> gpui_kit::Div {
     div().absolute().top(px(top)).right(px(right)).child(panel)

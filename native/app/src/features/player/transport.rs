@@ -164,7 +164,6 @@ impl RenderOnce for Transport {
         div()
             .flex()
             .items_center()
-            .py(px(theme::SPACE_2))
             .child(
                 div()
                     .flex()

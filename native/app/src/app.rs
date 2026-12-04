@@ -257,10 +257,12 @@ impl PlayheadApp {
                     .pt(px(theme::SPACE_7))
                     .px(px(theme::SPACE_8))
                     .child(views.player.clone())
-                    // Space, not a box, between the player and the list.
+                    // Space, not a box, between the player and the list. With the list's
+                    // own top margin and its header's half-height, the header's words sit
+                    // the player's row gap (`SPACE_6`) below it.
                     .when(
                         views.playback.read(cx).status().track_id.is_some(),
-                        |column| column.child(div().flex_none().h(px(theme::SPACE_8))),
+                        |column| column.child(div().flex_none().h(px(theme::SPACE_3))),
                     )
                     // Lists, lyrics and the browser are `no-drag` in Electron.
                     .child(
