@@ -213,12 +213,17 @@ impl RenderOnce for SidebarGroup {
                             .children(actions),
                     ),
             )
-            // The rows sit flush: the pill travels between them without a seam.
-            .children(self.disclosure.render(
-                group_id,
-                !self.collapsed,
-                div().flex().flex_col().children(self.children),
-                cx,
-            ))
+            .children(
+                self.disclosure.render(
+                    group_id,
+                    !self.collapsed,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme::SPACE_1))
+                        .children(self.children),
+                    cx,
+                ),
+            )
     }
 }

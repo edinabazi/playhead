@@ -1,7 +1,7 @@
 //! The folder tree in folder mode: one root per added folder, subfolders when "Show subfolders" is
 //! on, expanded per path like Electron's `expandedFolderPaths`.
 
-use gpui_kit::{div, AnyElement, Context, IntoElement, ParentElement, SharedString, Styled};
+use gpui_kit::{div, px, AnyElement, Context, IntoElement, ParentElement, SharedString, Styled};
 use playhead_model::records::{LibraryFolder, SelectedSource, SourceType};
 use playhead_model::store::FolderTreeNode;
 
@@ -9,6 +9,7 @@ use super::groups::GroupContext;
 use super::item::SidebarItem;
 use super::menus;
 use super::view::Sidebar;
+use crate::theme;
 use crate::widgets::Icon;
 
 struct TreeState<'a> {
@@ -102,7 +103,7 @@ fn node(
     } else {
         item.into_any_element()
     };
-    let mut column = div().flex().flex_col().child(row);
+    let mut column = div().flex().flex_col().gap(px(theme::SPACE_1)).child(row);
     if has_children && expanded {
         column = column.children(
             tree.children
