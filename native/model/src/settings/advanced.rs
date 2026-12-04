@@ -67,12 +67,12 @@ impl AdvancedAction {
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::OpenDataFolder => "Playhead's app data on this computer.",
-            Self::ClearWaveformCache => "Remove generated waveforms so they can be rebuilt.",
-            Self::RebuildLibraryIndex => "Rescan every folder and drop tracks that are gone.",
-            Self::ResetAppState => "Clear saved playback and session state. Your library stays.",
-            Self::ExportLibraryBackup => "Save your library and settings as JSON.",
-            Self::ImportLibraryBackup => "Restore an exported Playhead backup.",
+            Self::OpenDataFolder => "Playhead's app data on this computer",
+            Self::ClearWaveformCache => "They're drawn again when needed",
+            Self::RebuildLibraryIndex => "Rescans every folder and drops missing tracks",
+            Self::ResetAppState => "Playback and session state. Your library stays",
+            Self::ExportLibraryBackup => "Your library and settings as JSON",
+            Self::ImportLibraryBackup => "From an exported Playhead backup",
         }
     }
 

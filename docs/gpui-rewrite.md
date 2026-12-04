@@ -401,10 +401,12 @@ and a commit.
   list, and GPUI cannot blur what lies behind an element in the window (only a whole window's
   backdrop); without the blur it was not worth a second layout. The Layout setting went with it;
   a settings file that names one keeps it as an unknown key.
-- **DS5. Settings.** Every pane as headed sections of floating rows; one filled Save.
-  An 880 × 680 dialog: a `frame` nav with a travelling pill, a Title header, and panes that
-  rise in 12 px late as they swap. Rows are a body title over a footnote description (360 px
-  at most) with the control on the right, 56 px at least. New shared widgets: `Segmented`
+- **DS5. Settings.** Every pane as sections of rows on a `card` with hairline dividers, under
+  a muted footnote heading; one filled Save. Floating rows proved hard to scan, so the cards
+  went in after review. An 880 × 680 dialog: a `frame` nav with a travelling pill, a Title
+  header, and panes that rise in 12 px late as they swap. Rows are a body title over a short
+  caption fragment (360 px at most) with the control on the right, 48 px at least; the title
+  is the only bright text. New shared widgets: `Segmented`
   (a thumb that glides between equal segments), `Chip` and `keycap`, `glide` (one keyed
   `Animated` per value), the pill moved to `widgets/`, and a 32 × 18 `Switch` whose knob
   glides on `settle`. `Button` took the design system's look everywhere: fully round, ink

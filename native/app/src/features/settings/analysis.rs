@@ -9,8 +9,7 @@ use crate::stores::analysis::BatchStatus;
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::{Button, ButtonVariant};
 
-const IDLE_DESCRIPTION: &str =
-    "Generate missing waveforms and BPM estimates. This can take a while.";
+const IDLE_DESCRIPTION: &str = "Waveforms and BPM for tracks without them";
 const BAR_HEIGHT: f32 = 3.0;
 
 pub fn analysis_row(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {

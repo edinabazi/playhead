@@ -53,7 +53,7 @@ pub fn playback(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyE
         segmented_row(
             "seek-step",
             "Seek step",
-            "How far the left and right arrows jump.",
+            "Left and right arrows",
             SEEK_STEPS.map(|(label, _)| label),
             index_of(&SEEK_STEPS, playback.seek_step_seconds),
             STEP_WIDTH,
@@ -62,7 +62,7 @@ pub fn playback(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyE
         segmented_row(
             "volume-step",
             "Volume step",
-            "How much the up and down arrows change volume.",
+            "Up and down arrows",
             VOLUME_STEPS.map(|(label, _)| label),
             index_of(&VOLUME_STEPS, playback.volume_step_percent),
             STEP_WIDTH,
@@ -73,28 +73,28 @@ pub fn playback(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyE
         switch_row(
             "normalize-volume",
             "Normalise volume",
-            "Keep loudness even from one track to the next.",
+            "Even loudness across tracks",
             playback.normalize_volume,
             toggle(|p| &mut p.normalize_volume, cx),
         ),
         switch_row(
             "remember-positions",
             "Remember playback position",
-            "Resume tracks where you left off.",
+            "",
             playback.remember_track_positions,
             toggle(|p| &mut p.remember_track_positions, cx),
         ),
         switch_row(
             "restore-session",
             "Restore last session",
-            "Reopen the last track, paused where you stopped.",
+            "Reopens paused where you stopped",
             playback.restore_last_session,
             toggle(|p| &mut p.restore_last_session, cx),
         ),
         switch_row(
             "skip-unavailable",
             "Skip unavailable tracks",
-            "Play the next track when a file can't be loaded.",
+            "When a file can't be loaded",
             playback.skip_unavailable_tracks,
             toggle(|p| &mut p.skip_unavailable_tracks, cx),
         ),
@@ -168,11 +168,8 @@ pub fn appearance(
             .into_any_element()
     };
     let transparency = row(
-        text(
-            "Transparency",
-            "How much of the desktop shows through Playhead.",
-        )
-        .when(previewing, |text| text.opacity(0.0)),
+        text("Transparency", "How much of the desktop shows through")
+            .when(previewing, |text| text.opacity(0.0)),
         Some(super::transparency::slider(this, window, cx)),
     )
     .into_any_element();
@@ -180,7 +177,7 @@ pub fn appearance(
         hide(segmented_row(
             "theme",
             "Theme",
-            "Follow your computer, or keep one.",
+            "Auto follows your computer",
             ThemePreference::ALL.map(ThemePreference::label),
             theme_choice,
             THEME_WIDTH,
@@ -190,7 +187,7 @@ pub fn appearance(
         hide(switch_row(
             "reduce-motion",
             "Reduce motion",
-            "Swap movement for short fades.",
+            "Short fades instead of movement",
             this.draft.appearance.reduce_motion,
             reduce_motion,
         )),
@@ -200,7 +197,7 @@ pub fn appearance(
             this,
             "tool-lyrics",
             "Lyrics",
-            "Show the Lyrics button in the player.",
+            "A Lyrics button in the player",
             |tools| &mut tools.lyrics,
             cx,
         ),
@@ -208,7 +205,7 @@ pub fn appearance(
             this,
             "tool-equalizer",
             "Equalizer",
-            "Offer the equalizer in the Sound panel. Off, it stops shaping the sound.",
+            "In the Sound panel. Off leaves the sound untouched",
             |tools| &mut tools.equalizer,
             cx,
         ),
@@ -216,7 +213,7 @@ pub fn appearance(
             this,
             "tool-levels",
             "Level meters",
-            "Show the Levels button in the player.",
+            "A Levels button in the player",
             |tools| &mut tools.level_meters,
             cx,
         ),
@@ -298,11 +295,11 @@ pub fn integrations(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> 
         section(
             "Last.fm",
             vec![
-                status("Account", "Not connected. Connect to start scrobbling."),
+                status("Account", "Not connected"),
                 switch_row(
                     "lastfm-scrobble",
                     "Scrobble plays",
-                    "Add finished plays to your listening history.",
+                    "Send finished plays to Last.fm",
                     settings.lastfm.scrobbling_enabled,
                     save(|settings, on| settings.lastfm.scrobbling_enabled = on),
                 ),
@@ -314,7 +311,7 @@ pub fn integrations(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> 
             vec![switch_row(
                 "discord",
                 "Show in Discord",
-                "Show what you're playing as your Discord status.",
+                "What you're playing, as your status",
                 settings.discord.enabled,
                 save(|settings, on| settings.discord.enabled = on),
             )],
@@ -323,14 +320,11 @@ pub fn integrations(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> 
         section(
             "SoundCloud",
             vec![
-                status(
-                    "Account",
-                    "Not connected. Connect to stream your collections.",
-                ),
+                status("Account", "Not connected"),
                 switch_row(
                     "soundcloud-enabled",
                     "Show SoundCloud in the sidebar",
-                    "Browse and play SoundCloud from Playhead.",
+                    "Your SoundCloud collections",
                     settings.soundcloud.enabled,
                     save(|settings, on| settings.soundcloud.enabled = on),
                 ),

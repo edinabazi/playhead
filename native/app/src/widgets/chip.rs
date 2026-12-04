@@ -51,7 +51,7 @@ impl RenderOnce for Chip {
             } else {
                 theme::SPACE_4
             }))
-            .pr(px(theme::SPACE_4))
+            .pr(px(theme::SPACE_3))
             .flex()
             .items_center()
             .gap(px(theme::SPACE_1))

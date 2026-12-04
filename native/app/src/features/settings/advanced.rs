@@ -16,7 +16,7 @@ pub fn pane_view(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Any
     let rescan = switch_row(
         "rescan-on-launch",
         "Rescan on launch",
-        "Refresh watched folders each time Playhead opens.",
+        "Each time Playhead opens",
         this.draft.library.rescan_on_launch,
         move |checked: &bool, _: &mut Window, cx: &mut App| {
             let checked = *checked;
@@ -29,8 +29,7 @@ pub fn pane_view(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Any
     let telemetry = switch_row(
         "telemetry",
         "Share anonymous usage",
-        "App opens and feature use only. Never file paths, track names, artists, artwork or \
-         anything in your library.",
+        "App opens and feature use. Nothing from your library",
         this.draft.telemetry.enabled,
         move |checked: &bool, _: &mut Window, cx: &mut App| {
             let checked = *checked;

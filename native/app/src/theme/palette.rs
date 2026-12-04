@@ -35,6 +35,8 @@ pub struct Palette {
     /// is translucent): ink at a low alpha, which tints what is behind instead of covering it.
     pub wash_tint: Hsla,
     pub hover_tint: Hsla,
+    /// A settings section's card: a step off `ground`, edged with `hairline`.
+    pub card: Hsla,
     /// A segmented control's track and the pill on its chosen option (`frame` and `wash` in
     /// dark; `wash` and `ground` in light, where the pill also casts `shadow_raised`).
     pub segment_track: Hsla,
@@ -77,6 +79,7 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
     hover: hex(0x262626),
     wash_tint: hexa(0xffff_ff17),
     hover_tint: hexa(0xffff_ff0d),
+    card: hex(0x212121),
     segment_track: hex(0x131313),
     segment_thumb: hex(0x2d2d2d),
     shadow_raised: hexa(0x0000_0000),
@@ -106,6 +109,7 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     hover: hex(0xf6f6f6),
     wash_tint: hexa(0x0000_0012),
     hover_tint: hexa(0x0000_000a),
+    card: hex(0xfafafa),
     segment_track: hex(0xefefef),
     segment_thumb: hex(0xffffff),
     shadow_raised: hexa(0x0000_001f),
@@ -180,6 +184,9 @@ pub fn wash_tint() -> Hsla {
 }
 pub fn hover_tint() -> Hsla {
     palette().hover_tint
+}
+pub fn card() -> Hsla {
+    palette().card
 }
 pub fn segment_track() -> Hsla {
     palette().segment_track

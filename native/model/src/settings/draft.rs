@@ -213,12 +213,12 @@ fn number(value: f64) -> String {
 /// The Shortcuts pane, with the saved seek and volume steps in its details.
 pub fn shortcuts(playback: &PlaybackSettings, modifier: &str) -> Vec<ShortcutRow> {
     let seek = format!(
-        "{} seconds. Hold Shift for {} seconds.",
+        "{} seconds, or {} with Shift",
         number(playback.seek_step_seconds),
         number(playback.seek_step_seconds * 2.0)
     );
     let volume = format!(
-        "{}%. Hold Shift for {}%.",
+        "{}%, or {}% with Shift",
         number(playback.volume_step_percent),
         number(playback.volume_step_percent * 2.0)
     );
@@ -250,24 +250,24 @@ pub fn shortcuts(playback: &PlaybackSettings, modifier: &str) -> Vec<ShortcutRow
         row(
             "Select previous track",
             &["↑"],
-            Some("Hold Shift to jump 10 tracks.".into()),
+            Some("10 tracks with Shift".into()),
         ),
         row(
             "Select next track",
             &["↓"],
-            Some("Hold Shift to jump 10 tracks.".into()),
+            Some("10 tracks with Shift".into()),
         ),
         row("Play selected track", &["Enter"], None),
         row("Love selected track", &["L"], None),
         row(
             "Add marker",
             &["M"],
-            Some("Drops a marker at the playhead. Click a marker's name to rename it.".into()),
+            Some("At the playhead. Click its name to rename it".into()),
         ),
         row(
             "Loop a section",
             &["Shift Drag"],
-            Some("Drag across the waveform while holding Shift.".into()),
+            Some("Across the waveform".into()),
         ),
         ShortcutRow {
             action: "Volume up",
@@ -389,7 +389,7 @@ mod tests {
         let seek = rows.iter().find(|row| row.action == "Seek forward");
         assert_eq!(
             seek.and_then(|row| row.detail.clone()).as_deref(),
-            Some("10 seconds. Hold Shift for 20 seconds.")
+            Some("10 seconds, or 20 with Shift")
         );
         assert_eq!(rows[1].keys, vec!["⌘ K", "⌘ F"]);
     }

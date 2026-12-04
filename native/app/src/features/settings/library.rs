@@ -30,7 +30,7 @@ fn display(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElemen
     let mode = segmented_row(
         "display-mode",
         "Display mode",
-        "Choose how Playhead shows your music.",
+        "How the sidebar lists your music",
         MODES.map(|(_, label)| label),
         current,
         MODE_WIDTH,
@@ -54,15 +54,11 @@ fn formats(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElemen
         }))
     });
     row(
-        text(
-            "File formats",
-            "Choose which audio files Playhead scans and shows.",
-        )
-        .child(
+        text("File formats", "Which audio files Playhead scans").child(
             div()
                 .flex()
                 .flex_wrap()
-                .gap(px(theme::SPACE_3 - theme::SPACE_1))
+                .gap(px(theme::SPACE_2))
                 .mt(px(theme::SPACE_4))
                 .children(chips),
         ),
@@ -78,7 +74,7 @@ fn files(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement 
         rows.push(switch_row(
             "show-subfolders",
             "Show subfolders",
-            "Show a subfolder tree under each watched folder.",
+            "A folder tree under each watched folder",
             this.draft.library.show_subfolders,
             move |checked: &bool, _: &mut Window, cx: &mut App| {
                 let checked = *checked;
@@ -92,7 +88,7 @@ fn files(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement 
     rows.push(button_row(
         "find-duplicates",
         "Find duplicate tracks",
-        "List tracks with the same artist, title and length.",
+        "Same artist, title and length",
         "Find",
         ButtonVariant::Secondary,
         Box::new(move |_, window, cx| duplicates(window, cx)),
@@ -114,7 +110,7 @@ fn watched_folders(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> A
         .leading(Icon::FolderPlus)
         .on_click(move |_, window, cx| add(window, cx));
     let mut rows = vec![row(
-        text(count, "Playhead scans these in both modes."),
+        text(count, "Scanned in both display modes"),
         Some(add_button.into_any_element()),
     )
     .into_any_element()];
