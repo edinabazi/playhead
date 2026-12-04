@@ -1,0 +1,71 @@
+//! Where Playhead keeps its data.
+
+use std::path::PathBuf;
+
+/// Environment variable that points both apps at another data folder (used for scratch copies).
+pub const USER_DATA_ENV: &str = "PLAYHEAD_USER_DATA_DIR";
+
+/// Electron's `app.getPath("userData")` is `<appData>/<productName>`, and `appData` is the
+/// platform config folder: `~/Library/Application Support` on macOS, `%APPDATA%` on Windows and
+/// `~/.config` on Linux. `dirs::config_dir` returns the same folders.
+pub fn user_data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os(USER_DATA_ENV).filter(|value| !value.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("Playhead")
+}
+
+/// Paths inside the data folder that both apps share.
+#[derive(Clone, Debug)]
+pub struct DataPaths {
+    pub root: PathBuf,
+}
+
+impl DataPaths {
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    pub fn resolve() -> Self {
+        Self::new(user_data_dir())
+    }
+
+    pub fn library_db(&self) -> PathBuf {
+        self.root.join("library.sqlite")
+    }
+
+    pub fn window_state(&self) -> PathBuf {
+        self.root.join("window-state.json")
+    }
+
+    pub fn waveforms(&self) -> PathBuf {
+        self.root.join("waveforms")
+    }
+
+    pub fn bpm(&self) -> PathBuf {
+        self.root.join("bpm")
+    }
+
+    pub fn artwork(&self) -> PathBuf {
+        self.root.join("artwork")
+    }
+
+    pub fn runtime_state(&self) -> PathBuf {
+        self.root.join("library-runtime.json")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn data_paths_match_electron_file_names() {
+        let paths = DataPaths::new(PathBuf::from("/data"));
+        assert_eq!(paths.library_db(), PathBuf::from("/data/library.sqlite"));
+        assert_eq!(paths.window_state(), PathBuf::from("/data/window-state.json"));
+        assert_eq!(paths.waveforms(), PathBuf::from("/data/waveforms"));
+    }
+}

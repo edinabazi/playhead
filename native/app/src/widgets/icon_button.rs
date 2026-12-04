@@ -1,0 +1,122 @@
+//! Round icon buttons: the sidebar header's queue, search and settings buttons and the player's
+//! smaller controls.
+
+use gpui_kit::{
+    div, prelude::*, px, App, ClickEvent, ElementId, Hsla, IntoElement, ParentElement, RenderOnce,
+    SharedString, Styled, Window,
+};
+
+use super::icon::{icon, Icon};
+use crate::theme;
+
+type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+#[derive(IntoElement)]
+pub struct IconButton {
+    id: ElementId,
+    icon: Icon,
+    size: f32,
+    icon_size: f32,
+    active: bool,
+    color: Option<Hsla>,
+    tooltip: Option<SharedString>,
+    on_click: Option<ClickHandler>,
+}
+
+#[allow(dead_code)]
+impl IconButton {
+    pub fn new(id: impl Into<ElementId>, icon: Icon) -> Self {
+        Self {
+            id: id.into(),
+            icon,
+            size: theme::ICON_BUTTON,
+            icon_size: 16.0,
+            active: false,
+            color: None,
+            tooltip: None,
+            on_click: None,
+        }
+    }
+
+    pub fn size(mut self, size: f32) -> Self {
+        self.size = size;
+        self
+    }
+
+    pub fn icon_size(mut self, size: f32) -> Self {
+        self.icon_size = size;
+        self
+    }
+
+    /// Shown pressed in the brand colour, like the queue button while the queue is open.
+    pub fn active(mut self, active: bool) -> Self {
+        self.active = active;
+        self
+    }
+
+    pub fn color(mut self, color: Hsla) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
+        self
+    }
+
+    pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for IconButton {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let (color, background, hover_background) = if self.active {
+            (
+                theme::primary(),
+                theme::primary_alpha(0.15),
+                theme::primary_alpha(0.2),
+            )
+        } else {
+            (
+                self.color.unwrap_or_else(theme::text_secondary),
+                theme::white(0.0),
+                theme::white(0.1),
+            )
+        };
+        let hover_color = if self.active {
+            theme::primary()
+        } else {
+            theme::foreground()
+        };
+        let mut button = div()
+            .id(self.id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(self.size))
+            .rounded_full()
+            .bg(background)
+            .text_color(color)
+            .hover(move |style| style.bg(hover_background))
+            .group("icon-button")
+            .child(
+                icon(self.icon, self.icon_size, color)
+                    .group_hover("icon-button", move |style| style.text_color(hover_color)),
+            );
+        if let Some(tooltip) = self.tooltip {
+            button = button.tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+            });
+        }
+        if let Some(handler) = self.on_click {
+            button = button.on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                handler(event, window, cx);
+            });
+        }
+        button
+    }
+}

@@ -197,7 +197,23 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
 - **Text inputs and menus.** The Kit components may not match the Electron look closely; restyle
   them through `widgets/` rather than in each view.
 
+## Progress
+
+- **M0 done (4 Dec 2026).** `native/model` and `native/app` in the workspace; native frame with
+  blur, traffic lights at Electron's inset, saved frame shared through `window-state.json`; theme
+  tokens from `index.css`; system UI font on macOS, Inter and Geist Mono bundled (converted from
+  the `@fontsource` WOFF files already in `node_modules`, OFL licences alongside); Lucide icons
+  bundled under `native/app/assets/icons` with the stroke thinned to 1.7 to match the renderer.
+
 ## Parity list
 
 Differences from Electron that are known and not yet fixed go here, one line each, with the
 screen and what differs.
+
+- Window: macOS draws its native shadow and border; Electron had `hasShadow: false` and its own
+  1 px border. Native by design.
+- Window: panels use a fixed 16 px radius instead of following the custom window radius.
+- Window: the shell is the flat tint Electron uses in native-backdrop mode; the sheen, grain and
+  noise layers of the non-native mode are not drawn.
+- Icons: GPUI tints SVGs as a mask, so stroke width is fixed per file (1.7) instead of the
+  per-use 1.6 to 1.9 the renderer passes.
