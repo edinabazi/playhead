@@ -39,7 +39,10 @@ impl SearchDb {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let store = match slot.take() {
             Some(store) => slot.insert(store),
-            None => slot.insert(Store::open(&self.path)?),
+            None => slot.insert(Store::open_with_cache(
+                &self.path,
+                super::library::PAGE_CACHE_KIB,
+            )?),
         };
         read(store)
     }

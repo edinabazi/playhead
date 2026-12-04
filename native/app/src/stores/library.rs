@@ -45,11 +45,15 @@ pub struct LibraryStore {
     session_save: Option<Task<()>>,
 }
 
+/// SQLite page cache per connection. The core opens with 32 MB, which at 100k tracks fills
+/// with pages the OS already caches through mmap; two connections held 64 MB of it.
+pub const PAGE_CACHE_KIB: u32 = 8 * 1024;
+
 impl EventEmitter<LibraryEvent> for LibraryStore {}
 
 impl LibraryStore {
     pub fn open(paths: DataPaths) -> playhead_model::Result<Self> {
-        let mut store = Store::open(&paths.library_db())?;
+        let mut store = Store::open_with_cache(&paths.library_db(), PAGE_CACHE_KIB)?;
         let mut shell = store.load_shell()?;
         // Electron keeps the session beside the database and prefers that copy.
         library_runtime::apply(&paths.library_runtime(), &mut shell);

@@ -303,6 +303,13 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   pointer and the target row tinted; the drop runs the same `add_to_collection` as the row menu.
   In the scratch library, one row and then a two-row selection added 1 and 2 tracks with the
   "Added to playlist" toast.
+  Memory at 100k tracks (`malloc_history -highWaterMark`): each SQLite connection filled the
+  core's 32 MB page cache (the folder-tree query at launch reads the whole table, and search
+  opens a second connection), so the native app now opens both with 8 MB through a small
+  additive `LibraryDb::set_cache_size_kib` in the core. Footprint after launch went from 357 MB
+  to 305 MB and live heap from 86 MB to 57 MB; after a search it stays at 292 MB, where the
+  second connection used to add 32 MB. Sorting the 99,850-track folder still redraws within
+  0.4 s and search still answers while typing.
 
 ## Parity list
 
@@ -369,8 +376,8 @@ screen and what differs.
   "Unsupported playlist file format." on import.
 - Import: like Electron, importing a playlist whose name exists creates a second one with the
   same name.
-- Performance: at 100k tracks the heap is about 270 MB larger than with 268 tracks (515 MB vs
-  245 MB footprint, release); not profiled yet. Likely the parsed session queue and the
-  folders' track id lists.
+- Performance: at 100k tracks the footprint is about 57 MB above a 268-track library (305 MB vs
+  248 MB, release, just after launch). Most of it is the folders' track ids in the session
+  (about 10 MB), the 8 MB SQLite page cache and malloc pages kept after startup.
 - Performance: double-clicking a row in a 100k list loads every id in list order on the UI
   thread (about 120 ms, once per list); it could move to a background thread.

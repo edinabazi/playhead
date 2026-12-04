@@ -44,6 +44,13 @@ impl Store {
         })
     }
 
+    /// Opens the database with a page cache of `cache_kib` KiB instead of the core's 32 MB.
+    pub fn open_with_cache(path: &Path, cache_kib: u32) -> Result<Self> {
+        let store = Self::open(path)?;
+        store.db.set_cache_size_kib(cache_kib)?;
+        Ok(store)
+    }
+
     pub fn load_shell(&self) -> Result<LibraryShell> {
         Ok(LibraryShell::parse(&self.db.load_shell_json()?)?)
     }

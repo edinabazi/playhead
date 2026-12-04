@@ -617,6 +617,14 @@ impl LibraryDb {
         Ok(())
     }
 
+    /// Caps this connection's page cache at `kib` KiB (`PRAGMA cache_size`). `open` sets 32 MB,
+    /// which suits one long-lived connection; callers with several can keep less each.
+    pub fn set_cache_size_kib(&self, kib: u32) -> Result<()> {
+        self.connection
+            .execute_batch(&format!("PRAGMA cache_size = -{kib};"))?;
+        Ok(())
+    }
+
     // -----------------------------------------------------------------------------------------
     // Indexed queries (for paged / 100k+ track UIs)
     // -----------------------------------------------------------------------------------------
