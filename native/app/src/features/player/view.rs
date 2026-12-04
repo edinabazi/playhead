@@ -1,0 +1,267 @@
+//! The player section above the track list (`Player.tsx`): level meters, now playing, the
+//! waveform with its time row, and the transport. It reads the playback and library stores and
+//! sends every action back to them.
+
+use gpui_kit::{
+    deferred, div, prelude::*, px, AnyElement, Context, Entity, FontWeight, IntoElement,
+    ParentElement, Render, Styled, Window,
+};
+use playhead_model::actions::toggle_favorite;
+use std::time::{Duration, Instant};
+
+use playhead_model::{failure, format, levels};
+
+use super::error::PlaybackError;
+use super::levels::LevelsMeter;
+use super::loop_region::DragState;
+use super::now_playing::{NowPlaying, NowPlayingActions};
+use super::sound::{SoundEvent, SoundPanel};
+use super::transport::Transport;
+use super::waveform::WaveformStrip;
+use crate::stores::{LibraryStore, PlaybackStore};
+use crate::theme;
+use crate::window as frame;
+
+const REOPEN_GUARD: Duration = Duration::from_millis(300);
+
+pub struct Player {
+    library: Entity<LibraryStore>,
+    playback: Entity<PlaybackStore>,
+    levels: Entity<LevelsMeter>,
+    sound: Option<Entity<SoundPanel>>,
+    loop_drag: DragState,
+    /// When the Sound panel last closed from a click outside it; the same click on the Sound
+    /// button must not open it again.
+    sound_closed_at: Option<Instant>,
+}
+
+impl Player {
+    pub fn new(
+        library: Entity<LibraryStore>,
+        playback: Entity<PlaybackStore>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        let levels = cx.new(|cx| LevelsMeter::new(playback.clone(), cx));
+        Self {
+            library,
+            playback,
+            levels,
+            sound: None,
+            loop_drag: DragState::default(),
+            sound_closed_at: None,
+        }
+    }
+
+    pub fn toggle_sound(&mut self, cx: &mut Context<Self>) {
+        if self.sound.take().is_none() {
+            if self
+                .sound_closed_at
+                .is_some_and(|at| at.elapsed() < REOPEN_GUARD)
+            {
+                return;
+            }
+            let panel =
+                cx.new(|cx| SoundPanel::new(self.library.clone(), self.playback.clone(), cx));
+            cx.subscribe(&panel, |this, _, SoundEvent::Close, cx| {
+                this.sound = None;
+                this.sound_closed_at = Some(Instant::now());
+                cx.notify();
+            })
+            .detach();
+            self.sound = Some(panel);
+        }
+        cx.notify();
+    }
+
+    fn now_playing(&self, cx: &mut Context<Self>) -> NowPlaying {
+        let shell = self.library.read(cx).shell();
+        let track = self.playback.read(cx).track().cloned();
+        let id = track
+            .as_ref()
+            .map(|track| track.id.clone())
+            .unwrap_or_default();
+        let tags = shell
+            .tags
+            .iter()
+            .filter(|tag| tag.track_ids.contains(&id))
+            .map(|tag| tag.name.clone())
+            .collect();
+        let equalizer = &shell.settings.playback.equalizer;
+        let sound_active = self.sound.is_some()
+            || equalizer.enabled
+            || (shell.settings.playback.playback_rate - 1.0).abs() > f64::EPSILON;
+        let (library, playback, this) = (self.library.clone(), self.playback.clone(), cx.entity());
+        let favorite_id = id.clone();
+        NowPlaying {
+            favorite: !id.is_empty() && shell.is_favorite(&id),
+            track,
+            tags,
+            sound_active,
+            levels_open: shell.settings.session.level_meters.open,
+            lyrics_open: false,
+            actions: NowPlayingActions {
+                sound: Box::new(move |_, _, cx| {
+                    this.update(cx, |player, cx| player.toggle_sound(cx))
+                }),
+                levels: Box::new(move |_, _, cx| {
+                    playback.update(cx, |playback, cx| playback.toggle_levels(cx))
+                }),
+                // The lyrics panel arrives with M4.
+                lyrics: Box::new(|_, _, _| log::info!("lyrics panel not wired yet")),
+                favorite: Box::new(move |_, _, cx| {
+                    if favorite_id.is_empty() {
+                        return;
+                    }
+                    let id = favorite_id.clone();
+                    library.update(cx, |library, cx| {
+                        library.update(cx, |shell| toggle_favorite(shell, &id))
+                    });
+                }),
+            },
+        }
+    }
+
+    fn waveform(&self, cx: &mut Context<Self>) -> AnyElement {
+        let playback = self.playback.read(cx);
+        let status = playback.status().clone();
+        let track = playback.track().cloned();
+        let markers = track
+            .as_ref()
+            .map(|track| self.library.read(cx).shell().markers(&track.id).to_vec())
+            .unwrap_or_default();
+        let duration = if status.duration > 0.0 {
+            status.duration
+        } else {
+            track.as_ref().map_or(0.0, |track| track.duration)
+        };
+        let progress = if duration > 0.0 {
+            (status.position / duration).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        let error = playback.error().map(failure::classify);
+        let strip = WaveformStrip {
+            waveform: if error.is_some() {
+                None
+            } else {
+                playback.waveform().cloned()
+            },
+            progress,
+            markers,
+            duration,
+            loading: status.loading || playback.waveform().is_none(),
+            has_track: track.is_some(),
+            section: playback.section(),
+            drag: self.loop_drag.clone(),
+            playback: self.playback.clone(),
+        };
+        let retry = self.playback.clone();
+        div()
+            .flex()
+            .flex_col()
+            .mt(px(16.0))
+            .child(
+                div()
+                    .relative()
+                    .child(strip)
+                    .children(error.map(|failure| PlaybackError {
+                        failure,
+                        on_retry: Box::new(move |_, _, cx| {
+                            retry.update(cx, |playback, cx| playback.retry(cx))
+                        }),
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .pt(px(4.0))
+                    .text_size(px(10.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .line_height(px(10.0))
+                    .text_color(theme::text_secondary())
+                    .child(format::duration(status.position))
+                    .child(format::duration(duration)),
+            )
+            .into_any_element()
+    }
+
+    fn transport(&self, cx: &mut Context<Self>) -> Transport {
+        let playback = self.playback.read(cx);
+        let shell = self.library.read(cx).shell();
+        let status = playback.status();
+        let session = &shell.settings.session;
+        Transport {
+            info: playback
+                .track()
+                .map(|track| format::track_info(track).join(" · "))
+                .unwrap_or_default(),
+            has_track: playback.track().is_some(),
+            playing: status.playing,
+            loading: status.loading,
+            shuffle: session.shuffle_enabled,
+            repeat: session.repeat_mode,
+            sleep: playback.sleep_timer(),
+            limiter: playback.limiter_active(),
+            boost: shell.settings.playback.volume_boost_enabled,
+            volume: playback.volume(),
+            muted: playback.is_muted(),
+            playback: self.playback.clone(),
+        }
+    }
+}
+
+impl Render for Player {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let levels_open = self
+            .library
+            .read(cx)
+            .shell()
+            .settings
+            .session
+            .level_meters
+            .open;
+        if levels_open {
+            self.levels
+                .update(cx, |levels, cx| levels.ensure_running(cx));
+        } else {
+            self.levels.update(cx, |levels, _| levels.reset());
+        }
+        // The panel hangs under the Sound button, the first of four 36 px buttons (gap 8).
+        let sound_top = 16.0
+            + 64.0
+            + 8.0
+            + if levels_open {
+                levels::METER_HEIGHT + 10.0
+            } else {
+                0.0
+            };
+        let sound = self.sound.clone().map(|panel| {
+            // Deferred so it paints above the track list below the player.
+            deferred(
+                div()
+                    .absolute()
+                    .top(px(sound_top))
+                    .right(px(16.0 + 3.0 * 44.0))
+                    .child(panel),
+            )
+            .with_priority(1)
+        });
+        frame::drag_region(div())
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(10.0))
+            .px(px(16.0))
+            .pt(px(16.0))
+            .when(levels_open, |section| section.child(self.levels.clone()))
+            .child(self.now_playing(cx))
+            .child(self.waveform(cx))
+            .child(self.transport(cx))
+            .children(sound)
+    }
+}

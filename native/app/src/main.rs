@@ -20,6 +20,7 @@ fn main() {
             if let Err(error) = theme::register(cx) {
                 eprintln!("could not load bundled fonts: {error}");
             }
+            app::bind_keys(cx);
             let options = window::window_options(&paths, cx);
             let paths = paths.clone();
             cx.open_window(options, |window, cx| {

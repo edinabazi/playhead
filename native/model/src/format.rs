@@ -37,3 +37,53 @@ mod tests {
         assert_eq!(count(1, "track", "tracks"), "1 track");
     }
 }
+
+/// The player's info line (`Player.tsx`): format, bit rate and BPM, e.g. `WAV · 1411 kbps · 140 BPM`.
+pub fn track_info(track: &crate::records::LibraryTrack) -> Vec<String> {
+    let mut parts = Vec::new();
+    if track.is_soundcloud() {
+        if track.bpm.is_none_or(|bpm| bpm == 0.0) {
+            parts.push("Sourced from SoundCloud".to_string());
+        }
+    } else {
+        let extension = track
+            .file_name
+            .rsplit_once('.')
+            .map(|(_, ext)| ext)
+            .unwrap_or("");
+        let format = if extension.is_empty() {
+            track.audio_format.as_deref().unwrap_or("")
+        } else {
+            extension
+        };
+        if !format.is_empty() {
+            parts.push(format.to_uppercase());
+        }
+    }
+    if let Some(rate) = track.bit_rate.filter(|rate| *rate > 0.0) {
+        parts.push(format!("{} kbps", (rate / 1000.0).round()));
+    }
+    if let Some(bpm) = track.bpm.filter(|bpm| *bpm > 0.0) {
+        parts.push(format!("{} BPM", bpm.round()));
+    }
+    parts
+}
+
+#[cfg(test)]
+mod info_tests {
+    use crate::records::LibraryTrack;
+
+    #[test]
+    fn info_line_matches_electron() {
+        let track = LibraryTrack {
+            file_name: "Turbo.wav".into(),
+            bit_rate: Some(1_411_200.0),
+            bpm: Some(140.2),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::track_info(&track).join(" · "),
+            "WAV · 1411 kbps · 140 BPM"
+        );
+    }
+}

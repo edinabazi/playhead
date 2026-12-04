@@ -1,0 +1,131 @@
+//! The playback store's controls that change settings rather than what plays: shuffle, repeat,
+//! volume, mute, level meters, the Sound panel's settings and markers.
+
+use gpui_kit::Context;
+use playhead_model::queue;
+use playhead_model::settings::{EqualizerSettings, PlaybackSettings, RepeatMode};
+
+use super::PlaybackStore;
+
+impl PlaybackStore {
+    /// ⌘↑/⌘↓: by `offset` (0–1, up to 2 with boost).
+    pub fn change_volume_by(&mut self, offset: f64, cx: &mut Context<Self>) {
+        let volume = self.player.volume() + offset;
+        self.set_volume(volume, cx);
+    }
+
+    /// M: a marker at the playhead, with its toast.
+    pub fn add_marker(&mut self, cx: &mut Context<Self>) {
+        let Some(track) = &self.track else { return };
+        let status = self.player.status();
+        if status.duration <= 0.0 {
+            return;
+        }
+        let (id, time) = (track.id.clone(), status.position);
+        self.library.update(cx, |library, cx| {
+            library.update(cx, |shell| {
+                playhead_model::actions::add_marker(shell, &id, time)
+            })
+        });
+    }
+
+    pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
+        let library = self.library.read(cx);
+        let session = &library.shell().settings.session;
+        let shuffle = !session.shuffle_enabled;
+        let ids: Vec<String> = session
+            .queue
+            .items
+            .iter()
+            .map(|item| item.track_id.clone())
+            .collect();
+        let keys = queue::shuffle_keys(
+            library
+                .store()
+                .tracks_by_ids(&ids)
+                .unwrap_or_default()
+                .iter(),
+        );
+        self.library.update(cx, |library, cx| {
+            library.update_session(cx, |shell| {
+                shell.settings.session.shuffle_enabled = shuffle;
+                queue::set_shuffle(&mut shell.settings.session.queue, shuffle, &keys);
+            })
+        });
+    }
+
+    pub fn cycle_repeat(&mut self, cx: &mut Context<Self>) {
+        self.library.update(cx, |library, cx| {
+            library.update_session(cx, |shell| {
+                let mode: RepeatMode = shell.settings.session.repeat_mode;
+                shell.settings.session.repeat_mode = mode.next();
+            })
+        });
+    }
+
+    pub fn set_volume(&mut self, volume: f64, cx: &mut Context<Self>) {
+        let settings = self.shell(cx).settings.playback.clone();
+        self.player.set_volume(volume, &settings);
+        if self.player.is_muted() && volume > 0.0 {
+            self.player.set_muted(false, &settings);
+        }
+        self.save_runtime(cx);
+        cx.notify();
+    }
+
+    pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        let settings = self.shell(cx).settings.playback.clone();
+        let muted = !self.player.is_muted();
+        self.player.set_muted(muted, &settings);
+        self.save_runtime(cx);
+        cx.notify();
+    }
+
+    pub fn toggle_levels(&mut self, cx: &mut Context<Self>) {
+        self.library.update(cx, |library, cx| {
+            library.update_session(cx, |shell| {
+                let meters = &mut shell.settings.session.level_meters;
+                meters.open = !meters.open;
+            })
+        });
+    }
+
+    /// Saves a change to the playback settings (equalizer, boost, speed) and applies it.
+    pub fn edit_settings(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut PlaybackSettings),
+    ) {
+        self.library.update(cx, |library, cx| {
+            library.update_session(cx, |shell| edit(&mut shell.settings.playback))
+        });
+        self.apply_settings(cx);
+    }
+
+    /// Applies an equalizer while a slider is dragged, without saving it.
+    pub fn preview_equalizer(&mut self, equalizer: EqualizerSettings, cx: &mut Context<Self>) {
+        let mut settings = self.shell(cx).settings.playback.clone();
+        settings.equalizer = equalizer;
+        self.player.apply_dsp(&settings);
+    }
+
+    /// Re-sends rate, volume and equalizer after the playback settings changed.
+    pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
+        let settings = self.shell(cx).settings.playback.clone();
+        self.player.apply_dsp(&settings);
+        self.player
+            .set_rate(settings.playback_rate, settings.preserve_pitch);
+        cx.notify();
+    }
+
+    fn save_runtime(&mut self, cx: &mut Context<Self>) {
+        self.runtime.volume = self.player.volume();
+        self.runtime.muted = self.player.is_muted();
+        if let Err(error) = self
+            .runtime
+            .save(&self.library.read(cx).paths().runtime_state())
+        {
+            log::warn!("could not save the native runtime state: {error}");
+        }
+    }
+}

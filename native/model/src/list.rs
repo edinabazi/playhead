@@ -46,9 +46,40 @@ pub fn move_before_or_after<T: Clone + Eq + Hash>(
     remaining
 }
 
+/// The row ↑/↓ moves to in a library list (`selectAdjacentTrackInList`, paged sources): one step
+/// from the playing track, else the selected one, wrapping at the ends; the first or last row
+/// when neither is in the list.
+pub fn adjacent(
+    ids: &[String],
+    active: Option<&str>,
+    selected: Option<&str>,
+    direction: i32,
+) -> Option<usize> {
+    if ids.is_empty() {
+        return None;
+    }
+    let find =
+        |id: Option<&str>| id.and_then(|id| ids.iter().position(|candidate| candidate == id));
+    let len = ids.len() as i64;
+    Some(match find(active).or_else(|| find(selected)) {
+        Some(current) => (current as i64 + direction.signum() as i64).rem_euclid(len) as usize,
+        None if direction < 0 => ids.len() - 1,
+        None => 0,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adjacent_wraps_from_the_playing_track() {
+        let ids: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+        assert_eq!(adjacent(&ids, Some("c"), None, 1), Some(0));
+        assert_eq!(adjacent(&ids, Some("x"), Some("b"), -1), Some(0));
+        assert_eq!(adjacent(&ids, None, None, -1), Some(2));
+        assert_eq!(adjacent(&[], None, None, 1), None);
+    }
 
     #[test]
     fn moves_items_after_target() {

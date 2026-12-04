@@ -41,7 +41,11 @@ pub enum RowAction {
 
 /// What the list hands to the app: playback, the queue and the metadata editor.
 pub enum TrackListEvent {
-    Play(String),
+    /// Play this track, with the list in its current order as the queue.
+    Play {
+        id: String,
+        list: Vec<String>,
+    },
     PlayNext(Vec<String>),
     PlayLater(Vec<String>),
     Metadata(String),
@@ -75,6 +79,39 @@ impl TrackList {
         }
     }
 
+    /// The list in order and the first selected track, for the keyboard.
+    pub fn ids_and_selection(&mut self, cx: &mut Context<Self>) -> (Vec<String>, Option<String>) {
+        self.store.update(cx, |store, cx| {
+            let selected = store.selected().first().cloned();
+            (store.all_ids(cx).to_vec(), selected)
+        })
+    }
+
+    /// The playing track gets the bars in place of its number.
+    pub fn set_playback(
+        &mut self,
+        active_track_id: Option<String>,
+        playing: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_track_id != active_track_id || self.playing != playing {
+            self.active_track_id = active_track_id;
+            self.playing = playing;
+            cx.notify();
+        }
+    }
+
+    /// Selects the track that started playing; `scroll` also brings it into view (⌘J).
+    pub fn reveal(&mut self, track_id: &str, scroll: bool, cx: &mut Context<Self>) {
+        let index = self
+            .store
+            .update(cx, |store, cx| store.select_only(track_id, cx));
+        if let Some(index) = index.filter(|_| scroll) {
+            self.scroll
+                .scroll_to_item(index, gpui_kit::ScrollStrategy::Center);
+        }
+    }
+
     pub fn select(
         &mut self,
         index: usize,
@@ -98,7 +135,12 @@ impl TrackList {
         };
         let artist = matches!(action, RowAction::ViewArtist(_));
         match action {
-            RowAction::Play(id) => cx.emit(TrackListEvent::Play(id)),
+            RowAction::Play(id) => {
+                let list = self
+                    .store
+                    .update(cx, |store, cx| store.all_ids(cx).to_vec());
+                cx.emit(TrackListEvent::Play { id, list })
+            }
             RowAction::PlayNext(ids) => cx.emit(TrackListEvent::PlayNext(ids)),
             RowAction::PlayLater(ids) => cx.emit(TrackListEvent::PlayLater(ids)),
             RowAction::Metadata(id) => cx.emit(TrackListEvent::Metadata(id)),

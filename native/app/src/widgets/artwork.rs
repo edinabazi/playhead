@@ -15,6 +15,25 @@ pub struct Artwork {
 }
 
 impl Artwork {
+    pub fn sized(track: &LibraryTrack, size: f32, radius: f32, icon_size: f32) -> Self {
+        Self {
+            file: track.artwork_file(),
+            size,
+            radius,
+            icon_size,
+        }
+    }
+
+    /// The music-note square shown when nothing is loaded.
+    pub fn empty(size: f32, radius: f32, icon_size: f32) -> Self {
+        Self {
+            file: None,
+            size,
+            radius,
+            icon_size,
+        }
+    }
+
     /// The 40 px cover in track rows.
     pub fn small(track: &LibraryTrack) -> Self {
         Self {

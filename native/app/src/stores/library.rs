@@ -22,6 +22,7 @@ pub struct LibraryStore {
     shell: LibraryShell,
     summary: LibrarySummary,
     folder_trees: Vec<FolderTreeNode>,
+    paths: DataPaths,
 }
 
 impl EventEmitter<LibraryEvent> for LibraryStore {}
@@ -40,11 +41,16 @@ impl LibraryStore {
             shell,
             summary,
             folder_trees,
+            paths,
         })
     }
 
     pub fn shell(&self) -> &LibraryShell {
         &self.shell
+    }
+
+    pub fn paths(&self) -> &DataPaths {
+        &self.paths
     }
 
     pub fn store(&self) -> &Store {

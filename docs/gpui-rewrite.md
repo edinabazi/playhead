@@ -223,6 +223,19 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   artist/album, Show in Finder, metadata). Library mode's Artists and Albums lists and the
   artist/album detail card. Create playlist/tag from the sidebar work; actions that need a dialog
   or the player are emitted and logged until M3/M4.
+- **M3 done (4 Dec 2026).** Player above the track list: cover, title, artist and tag pills; the
+  Sound, Levels, Lyrics and heart buttons; the waveform from the shared `PHWF1` cache (decoded and
+  cached in the background when missing) with progress, click/drag seek, markers, the empty
+  state, and Shift-drag loops with movable edges and a clear button; elapsed/total times;
+  playback errors with Electron's titles and Retry. Transport: format line, shuffle,
+  previous/next, play/pause, repeat with the "1" badge, the sleep timer menu, the LIM badge
+  (limiter activity from the engine) and the volume scrubber with mute. LED level meters with the
+  model's ballistics. Sound panel: equalizer switch, presets, quiet-listening strength, the
+  response curve, preamp and 10 band sliders (preview while dragging, saved on release), volume
+  boost, speed and keep pitch. Keyboard: Space, ←/→ (⇧ doubles), ⌘↑/⌘↓, ↑/↓ (plays the
+  neighbouring row, as Electron's paged lists do), Enter, L, M, ⌘J, ⌘L; ⌘K/⌘F/⌘, are bound and
+  wait for M4. Double-clicking a row builds the queue from the list as Electron does; the playing
+  row shows the bars and is selected.
 
 ## Parity list
 
@@ -253,3 +266,14 @@ screen and what differs.
   differ slightly, and submenus open where gpui-component places them.
 - Artwork: Electron's dev build showed broken images for cached covers in the reference
   screenshot; the GPUI app shows the covers.
+- Player: folder watching and the background analysis queue (BPM, key, loudness) are not running
+  yet; waveforms are analysed on demand when a track loads. "Scanning..." waits on this.
+- Player: markers on the waveform cannot be renamed, recoloured or deleted from a hover popover
+  yet (M4); M adds them and they draw in their colour.
+- Player: the Sound panel has no backdrop blur (GPUI has none for elements), so the list shows
+  faintly through its 96 % background; it opens and closes without the spring animation.
+- Player: the level meter glow is a soft halo quad, not a canvas shadow blur.
+- Player: the meters, waveform reveal and play button have no enter/exit animations.
+- Player: the sleep timer's "stopped playback" toast and other toasts are logged until the toast
+  layer lands in M4.
+- Player: SoundCloud comments on the waveform and the comment composer wait for M6.

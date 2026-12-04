@@ -8,3 +8,6 @@ pub use icon_button::IconButton;
 
 pub mod artwork;
 pub mod now_playing;
+pub mod switch;
+
+pub use switch::Switch;

@@ -105,8 +105,65 @@ pub fn active_gains(settings: &EqualizerSettings) -> (f64, [f64; EQ_BAND_COUNT])
     (clamp_gain(settings.preamp_db), gains)
 }
 
+pub const BAND_FREQUENCIES: [f64; EQ_BAND_COUNT] = [
+    31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
+];
+const BAND_Q: f64 = 1.41;
+const RESPONSE_SAMPLE_RATE: f64 = 48_000.0;
+
+/// One peaking biquad's gain at `frequency` (`getPeakingResponseDb`).
+fn peaking_response_db(frequency: f64, center: f64, gain_db: f64) -> f64 {
+    if gain_db == 0.0 {
+        return 0.0;
+    }
+    let amplitude = 10f64.powf(gain_db / 40.0);
+    let w0 = 2.0 * std::f64::consts::PI * center / RESPONSE_SAMPLE_RATE;
+    let alpha = w0.sin() / (2.0 * BAND_Q);
+    let cos_w0 = w0.cos();
+    let w = 2.0 * std::f64::consts::PI * frequency / RESPONSE_SAMPLE_RATE;
+    let magnitude = |b0: f64, b1: f64, b2: f64| {
+        let real = b0 + b1 * w.cos() + b2 * (2.0 * w).cos();
+        let imaginary = -(b1 * w.sin() + b2 * (2.0 * w).sin());
+        real * real + imaginary * imaginary
+    };
+    10.0 * (magnitude(
+        1.0 + alpha * amplitude,
+        -2.0 * cos_w0,
+        1.0 - alpha * amplitude,
+    ) / magnitude(
+        1.0 + alpha / amplitude,
+        -2.0 * cos_w0,
+        1.0 - alpha / amplitude,
+    ))
+    .log10()
+}
+
+/// The whole equalizer's gain at `frequency`, for the curve in the Sound panel.
+pub fn response_db(settings: &EqualizerSettings, frequency: f64) -> f64 {
+    let (preamp, gains) = active_gains(settings);
+    BAND_FREQUENCIES
+        .iter()
+        .zip(gains)
+        .fold(preamp, |total, (&center, gain)| {
+            total + peaking_response_db(frequency, center, gain)
+        })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn response_peaks_at_a_boosted_band() {
+        let mut settings = EqualizerSettings {
+            enabled: true,
+            ..EqualizerSettings::default()
+        };
+        set_band(&mut settings, 5, 6.0);
+        assert!((response_db(&settings, 1000.0) - 6.0).abs() < 0.1);
+        assert!(response_db(&settings, 31.0).abs() < 0.5);
+        settings.enabled = false;
+        assert_eq!(response_db(&settings, 1000.0), 0.0);
+    }
+
     use super::*;
 
     #[test]

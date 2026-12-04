@@ -20,6 +20,8 @@ pub struct IconButton {
     active: bool,
     color: Option<Hsla>,
     tooltip: Option<SharedString>,
+    plain: bool,
+    disabled: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -34,6 +36,8 @@ impl IconButton {
             active: false,
             color: None,
             tooltip: None,
+            plain: false,
+            disabled: false,
             on_click: None,
         }
     }
@@ -59,12 +63,26 @@ impl IconButton {
         self
     }
 
+    /// No pill behind the icon: the player's buttons only change colour (`player/IconButton.tsx`).
+    pub fn plain(mut self) -> Self {
+        self.plain = true;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
         self.tooltip = Some(text.into());
         self
     }
 
-    pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
         self.on_click = Some(Box::new(handler));
         self
     }
@@ -85,6 +103,11 @@ impl RenderOnce for IconButton {
                 theme::white(0.1),
             )
         };
+        let (background, hover_background) = if self.plain {
+            (theme::white(0.0), theme::white(0.0))
+        } else {
+            (background, hover_background)
+        };
         let hover_color = if self.active {
             theme::primary()
         } else {
@@ -102,6 +125,7 @@ impl RenderOnce for IconButton {
             .text_color(color)
             .hover(move |style| style.bg(hover_background))
             .group("icon-button")
+            .when(self.disabled, |button| button.opacity(0.4))
             .child(
                 icon(self.icon, self.icon_size, color)
                     .group_hover("icon-button", move |style| style.text_color(hover_color)),
@@ -111,7 +135,7 @@ impl RenderOnce for IconButton {
                 gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
             });
         }
-        if let Some(handler) = self.on_click {
+        if let Some(handler) = self.on_click.filter(|_| !self.disabled) {
             button = button.on_click(move |event, window, cx| {
                 cx.stop_propagation();
                 handler(event, window, cx);

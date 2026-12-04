@@ -6,3 +6,5 @@ pub mod tracks;
 
 pub use library::{LibraryEvent, LibraryStore};
 pub use tracks::TrackListStore;
+pub mod playback;
+pub use playback::{PlaybackEvent, PlaybackStore};

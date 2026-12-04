@@ -1,15 +1,21 @@
 //! The root view: the sidebar and the main column side by side, and nothing else.
 
+mod shortcuts;
+
+pub use shortcuts::bind as bind_keys;
+
 use gpui_kit::{
     div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Entity,
-    IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Task, Window,
+    FocusHandle, IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Task,
+    Window,
 };
 use playhead_model::paths::DataPaths;
 
 use crate::features::library::{detail_header, LibraryBrowser};
+use crate::features::player::Player;
 use crate::features::sidebar::{Sidebar, SidebarEvent};
 use crate::features::tracks::{TrackList, TrackListEvent};
-use crate::stores::{LibraryEvent, LibraryStore, TrackListStore};
+use crate::stores::{LibraryEvent, LibraryStore, PlaybackEvent, PlaybackStore, TrackListStore};
 use crate::{theme, window as frame};
 
 /// The open library and the views over it. `None` when the database could not be opened.
@@ -18,10 +24,13 @@ struct Views {
     sidebar: Entity<Sidebar>,
     tracks: Entity<TrackList>,
     browser: Entity<LibraryBrowser>,
+    playback: Entity<PlaybackStore>,
+    player: Entity<Player>,
 }
 
 pub struct PlayheadApp {
     paths: DataPaths,
+    focus: FocusHandle,
     views: Result<Views, SharedString>,
     save_frame: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -42,6 +51,17 @@ impl PlayheadApp {
                 let sidebar = cx.new(|cx| Sidebar::new(library.clone(), cx));
                 let tracks = cx.new(|cx| TrackList::new(track_store, cx));
                 let browser = cx.new(|cx| LibraryBrowser::new(library.clone(), cx));
+                let playback = cx.new(|cx| PlaybackStore::new(library.clone(), cx));
+                let player = cx.new(|cx| Player::new(library.clone(), playback.clone(), cx));
+                subscriptions.push(cx.subscribe(&playback, Self::on_playback));
+                subscriptions.push(cx.observe(&playback, |this, playback, cx| {
+                    let Ok(views) = &this.views else { return };
+                    let status = playback.read(cx).status();
+                    let (active, playing) = (status.track_id.clone(), status.playing);
+                    views
+                        .tracks
+                        .update(cx, |tracks, cx| tracks.set_playback(active, playing, cx));
+                }));
                 subscriptions.push(cx.subscribe(&library, |_, _, event, _| {
                     if let LibraryEvent::Toast(toast) = event {
                         log::info!("toast: {toast:?}");
@@ -55,12 +75,17 @@ impl PlayheadApp {
                     sidebar,
                     tracks,
                     browser,
+                    playback,
+                    player,
                 })
             }
             Err(error) => Err(format!("Could not open the library: {error}").into()),
         };
+        let focus = cx.focus_handle();
+        shortcuts::focus_root(window, &focus, cx);
         Self {
             paths,
+            focus,
             views,
             save_frame: None,
             _subscriptions: subscriptions,
@@ -104,9 +129,30 @@ impl PlayheadApp {
         }
     }
 
-    fn on_tracks(&mut self, _: Entity<TrackList>, event: &TrackListEvent, _: &mut Context<Self>) {
+    fn on_playback(
+        &mut self,
+        _: Entity<PlaybackStore>,
+        event: &PlaybackEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
         match event {
-            TrackListEvent::Play(id) => log::info!("play {id}"),
+            PlaybackEvent::TrackChanged(id) => views
+                .tracks
+                .update(cx, |tracks, cx| tracks.reveal(id, false, cx)),
+            PlaybackEvent::SleepStopped => log::info!("toast: Sleep timer stopped playback."),
+        }
+    }
+
+    fn on_tracks(&mut self, _: Entity<TrackList>, event: &TrackListEvent, cx: &mut Context<Self>) {
+        let Ok(views) = &self.views else { return };
+        match event {
+            TrackListEvent::Play { id, list } => {
+                let list = list.clone();
+                views
+                    .playback
+                    .update(cx, |playback, cx| playback.play_from_list(id, list, cx))
+            }
             TrackListEvent::PlayNext(ids) | TrackListEvent::PlayLater(ids) => {
                 log::info!("queue {} tracks", ids.len())
             }
@@ -132,7 +178,7 @@ impl PlayheadApp {
                     .selected_source
                     .as_ref()
                     .map(|source| source.kind);
-                match kind {
+                let list = match kind {
                     Some(SourceType::LibraryArtists | SourceType::LibraryAlbums) => {
                         views.browser.clone().into_any_element()
                     }
@@ -144,7 +190,16 @@ impl PlayheadApp {
                         .children(detail_header(&views.library, cx))
                         .child(views.tracks.clone())
                         .into_any_element(),
-                }
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(px(theme::MAIN_GAP))
+                    .child(views.player.clone())
+                    .child(div().flex().flex_col().flex_1().min_h_0().child(list))
+                    .into_any_element()
             }
             Err(message) => div()
                 .p(px(24.0))
@@ -158,8 +213,8 @@ impl PlayheadApp {
 impl Render for PlayheadApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let alpha = theme::shell_alpha(self.app_transparency(cx));
-        div()
-            .id("app-shell")
+        let root = div().id("app-shell").track_focus(&self.focus);
+        self.on_shortcuts(root, cx)
             .size_full()
             .flex()
             .gap(px(theme::SHELL_GAP))

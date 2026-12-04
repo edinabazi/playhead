@@ -1,0 +1,14 @@
+//! The player section: now playing, waveform, transport, level meters and the Sound panel.
+
+mod eq;
+mod error;
+mod levels;
+mod loop_region;
+mod now_playing;
+mod sound;
+mod transport;
+mod view;
+mod volume;
+mod waveform;
+
+pub use view::Player;

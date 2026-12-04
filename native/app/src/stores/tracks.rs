@@ -197,6 +197,19 @@ impl TrackListStore {
         cx.notify();
     }
 
+    /// Selects just this track (when it starts playing); returns its row if it is in the list.
+    pub fn select_only(&mut self, track_id: &str, cx: &mut Context<Self>) -> Option<usize> {
+        let index = self.all_ids(cx).iter().position(|id| id == track_id);
+        if self.selected.len() == 1 && self.selected[0] == track_id {
+            return index;
+        }
+        self.selected = vec![track_id.to_string()];
+        self.anchor = index;
+        self.save_selection(cx);
+        cx.notify();
+        index
+    }
+
     fn save_selection(&self, cx: &mut Context<Self>) {
         let selected = self.selected.clone();
         self.library.update(cx, |library, cx| {

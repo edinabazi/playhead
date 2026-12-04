@@ -97,6 +97,47 @@ pub fn shell_bottom(alpha: f32) -> Hsla {
     color
 }
 
+/// Marker colours, close to rekordbox and Serato hot cues (`marker-colors.ts`).
+pub fn marker_color(color: Option<playhead_model::records::MarkerColor>) -> Hsla {
+    use playhead_model::records::MarkerColor;
+    let hex = match color.unwrap_or_default() {
+        MarkerColor::Yellow => 0xffff00,
+        MarkerColor::Orange => 0xff9a1f,
+        MarkerColor::Red => 0xff4545,
+        MarkerColor::Pink => 0xff5fc4,
+        MarkerColor::Purple => 0xa874ff,
+        MarkerColor::Blue => 0x3d8bff,
+        MarkerColor::Cyan => 0x2fe0e0,
+        MarkerColor::Green => 0x45e070,
+    };
+    gpui_kit::rgb(hex).into()
+}
+
+/// The level meters' panel (`meter-drawing.ts`).
+pub fn meter_background() -> Hsla {
+    rgb(0x0a0a09).into()
+}
+
+/// The level meters' L/R and dB labels.
+pub fn meter_label() -> Hsla {
+    rgb(0x8a8884).into()
+}
+
+/// The Sound panel (`bg-[rgba(10,10,10,0.96)]`).
+pub fn sound_panel_background() -> Hsla {
+    rgba(0x0a0a_0af5).into()
+}
+
+/// The LIM badge while the limiter works: border `red-400/60`, fill `red-500/15`, text
+/// `red-300`.
+pub fn limiter_active() -> (Hsla, Hsla, Hsla) {
+    (
+        rgba(0xf871_7199).into(),
+        rgba(0xef44_4426).into(),
+        rgb(0xfca5a5).into(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
