@@ -122,7 +122,7 @@ impl PlaybackStore {
         self.runtime.muted = self.player.is_muted();
         if let Err(error) = self
             .runtime
-            .save(&self.library.read(cx).paths().runtime_state())
+            .save(&self.library.read(cx).paths().native_runtime())
         {
             log::warn!("could not save the native runtime state: {error}");
         }

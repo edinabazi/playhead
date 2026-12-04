@@ -6,6 +6,7 @@ use std::time::Duration;
 use gpui_kit::{Context, EventEmitter, Task};
 use playhead_core::library::LibrarySummary;
 use playhead_model::actions::{self, Change, Toast, Tone};
+use playhead_model::library_runtime;
 use playhead_model::paths::DataPaths;
 use playhead_model::records::{LibraryTrack, SelectedSource, SourceType};
 use playhead_model::scan::{merge_scanned_folder, ScannedFolder};
@@ -48,8 +49,11 @@ impl LibraryStore {
     pub fn open(paths: DataPaths) -> playhead_model::Result<Self> {
         let mut store = Store::open(&paths.library_db())?;
         let mut shell = store.load_shell()?;
+        // Electron keeps the session beside the database and prefers that copy.
+        library_runtime::apply(&paths.library_runtime(), &mut shell);
         if source::normalize_for_mode(&mut shell) {
             store.save(&shell, &[ShellKey::SelectedSource])?;
+            library_runtime::write(&paths.library_runtime(), &shell)?;
         }
         let summary = store.summary()?;
         let folder_trees = store.folder_trees()?;
@@ -113,9 +117,7 @@ impl LibraryStore {
             if std::mem::take(&mut self.session_dirty) && !keys.contains(&ShellKey::Settings) {
                 keys.push(ShellKey::Settings);
             }
-            if let Err(error) = self.store.save(&self.shell, &keys) {
-                self.toast_error(format!("Could not save the library: {error}"), cx);
-            }
+            self.save(&keys, cx);
         }
         if change
             .keys
@@ -249,7 +251,21 @@ impl LibraryStore {
         if !std::mem::take(&mut self.session_dirty) {
             return;
         }
-        if let Err(error) = self.store.save(&self.shell, &[ShellKey::Settings]) {
+        self.save(&[ShellKey::Settings], cx);
+    }
+
+    /// Writes `keys` to the database, and the session file when the session or the selected
+    /// source is among them.
+    fn save(&mut self, keys: &[ShellKey], cx: &mut Context<Self>) {
+        let mut result = self.store.save(&self.shell, keys);
+        if result.is_ok()
+            && keys
+                .iter()
+                .any(|key| matches!(key, ShellKey::Settings | ShellKey::SelectedSource))
+        {
+            result = library_runtime::write(&self.paths.library_runtime(), &self.shell);
+        }
+        if let Err(error) = result {
             self.toast_error(format!("Could not save the library: {error}"), cx);
         }
     }

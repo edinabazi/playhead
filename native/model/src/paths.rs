@@ -59,7 +59,13 @@ impl DataPaths {
         self.root.join("artwork")
     }
 
-    pub fn runtime_state(&self) -> PathBuf {
+    /// The native app's own volume and mute (Electron keeps those in renderer storage).
+    pub fn native_runtime(&self) -> PathBuf {
+        self.root.join("native-runtime.json")
+    }
+
+    /// Electron's selected source and session, shared by both apps.
+    pub fn library_runtime(&self) -> PathBuf {
         self.root.join("library-runtime.json")
     }
 }

@@ -94,8 +94,10 @@ impl PlayheadApp {
                 // changes that are still waiting.
                 let scan_on_quit = scan.clone();
                 let library_on_quit = library.clone();
+                let playback_on_quit = playback.clone();
                 subscriptions.push(cx.on_app_quit(move |_, cx| {
                     scan_on_quit.read(cx).cancel();
+                    playback_on_quit.update(cx, |playback, cx| playback.remember_position(cx));
                     library_on_quit.update(cx, |library, cx| library.flush(cx));
                     async {}
                 }));

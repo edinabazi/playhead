@@ -58,7 +58,7 @@ impl EventEmitter<PlaybackEvent> for PlaybackStore {}
 
 impl PlaybackStore {
     pub fn new(library: Entity<LibraryStore>, cx: &mut Context<Self>) -> Self {
-        let runtime = RuntimeState::load(&library.read(cx).paths().runtime_state());
+        let runtime = RuntimeState::load(&library.read(cx).paths().native_runtime());
         let mut player = Player::new();
         let settings = library.read(cx).shell().settings.playback.clone();
         player.set_volume(runtime.volume, &settings);
@@ -377,7 +377,8 @@ impl PlaybackStore {
         }
     }
 
-    fn remember_position(&mut self, cx: &mut Context<Self>) {
+    /// Saves where the playing track is, when remembering positions is on (also on quit).
+    pub fn remember_position(&mut self, cx: &mut Context<Self>) {
         let Some(track) = &self.track else { return };
         if !self.shell(cx).settings.playback.remember_track_positions {
             return;
