@@ -4,6 +4,8 @@ use std::rc::Rc;
 
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::{Context, Entity, SharedString, Window};
+use playhead_model::records::{LibraryPlaylist, SourceType};
+use playhead_model::settings::LibraryMode;
 
 use super::track_list::{RowAction, TrackList};
 
@@ -136,5 +138,36 @@ fn file_manager_label() -> &'static str {
         "Show in Explorer"
     } else {
         "Show in File Manager"
+    }
+}
+
+impl TrackList {
+    /// The menu's library side, shared by every row this render.
+    pub(super) fn menu_base(&self, cx: &Context<Self>) -> RowMenuState {
+        let shell = self.library.read(cx).shell();
+        let names = |items: &[LibraryPlaylist]| {
+            Rc::new(
+                items
+                    .iter()
+                    .map(|item| (item.id.clone(), SharedString::from(item.name.clone())))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let selected = shell.selected_source.as_ref();
+        let in_kind = |kind: SourceType| {
+            selected
+                .filter(|source| source.kind == kind)
+                .and_then(|source| source.id.clone())
+        };
+        RowMenuState {
+            track_ids: Vec::new(),
+            track_id: String::new(),
+            playlists: names(&shell.playlists),
+            tags: names(&shell.tags),
+            in_playlist: in_kind(SourceType::Playlist),
+            in_tag: in_kind(SourceType::Tag),
+            file_actions: true,
+            library_mode: shell.settings.library.mode == LibraryMode::Library,
+        }
     }
 }

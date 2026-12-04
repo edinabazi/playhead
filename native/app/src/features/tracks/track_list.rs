@@ -5,14 +5,13 @@ use std::rc::Rc;
 
 use gpui_kit::{
     div, px, uniform_list, Context, Entity, EventEmitter, IntoElement, ParentElement, Render,
-    SharedString, Styled, Subscription, UniformListScrollHandle, Window,
+    Styled, Subscription, UniformListScrollHandle, Window,
 };
 use playhead_model::actions::{
     add_to_collection, create_collection, remove_from_collection, toggle_favorite, CollectionKind,
 };
 use playhead_model::list::DropEdge;
 use playhead_model::records::{SelectedSource, SourceType};
-use playhead_model::settings::LibraryMode;
 use playhead_model::source;
 use playhead_model::track_list::{self, TrackColumn};
 
@@ -20,7 +19,6 @@ use super::empty;
 use super::header::{HeaderAction, TrackListHeader};
 use super::layout::ColumnLayout;
 use super::row::TrackRow;
-use super::row_menu::RowMenuState;
 use crate::stores::{LibraryStore, TrackListStore};
 use crate::widgets::now_playing::{bars_time, BarsTicker};
 
@@ -282,34 +280,6 @@ impl TrackList {
 
     pub fn note_title_width(&mut self, width: f32) {
         self.title_width = Some(width);
-    }
-
-    fn menu_base(&self, cx: &Context<Self>) -> RowMenuState {
-        let shell = self.library.read(cx).shell();
-        let names = |items: &[playhead_model::records::LibraryPlaylist]| {
-            Rc::new(
-                items
-                    .iter()
-                    .map(|item| (item.id.clone(), SharedString::from(item.name.clone())))
-                    .collect::<Vec<_>>(),
-            )
-        };
-        let selected = shell.selected_source.as_ref();
-        let in_kind = |kind: SourceType| {
-            selected
-                .filter(|source| source.kind == kind)
-                .and_then(|source| source.id.clone())
-        };
-        RowMenuState {
-            track_ids: Vec::new(),
-            track_id: String::new(),
-            playlists: names(&shell.playlists),
-            tags: names(&shell.tags),
-            in_playlist: in_kind(SourceType::Playlist),
-            in_tag: in_kind(SourceType::Tag),
-            file_actions: true,
-            library_mode: shell.settings.library.mode == LibraryMode::Library,
-        }
     }
 }
 
