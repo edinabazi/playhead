@@ -278,6 +278,12 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   100k queue makes each save megabytes. Double-click to play in the 100k folder now blocks
   about 125 ms (250 ms with shuffle), most of it the first id query. The screen by screen visual
   pass was done per milestone; what remains is in the parity list.
+  Also done in M7: the session file `library-runtime.json` is shared with Electron (the volume
+  stays in `native-runtime.json`); library backup export and import write and read Electron's
+  pretty-printed JSON byte for byte; folder watching runs on the core `LibraryWatcher` when
+  Settings › Library › Watch folders is on, and rescans a changed folder once any running scan
+  ends (a file copied into a watched scratch folder appeared within about 4 s, and deleting it
+  emptied the folder again).
 
 ## Parity list
 
@@ -302,13 +308,12 @@ screen and what differs.
 - Track list: no loading skeleton rows; pages load synchronously from SQLite.
 - Track list: the playing bars are static, not animated, and the index/bars swap has no fade.
 - Track list: on Linux the row menu says "Show in File Manager" where Electron says "Show in
-  Finder".
 - Menus: gpui-component popups replace the renderer's dropdowns; spacing and the blur backdrop
   differ slightly, and submenus open where gpui-component places them.
 - Artwork: Electron's dev build showed broken images for cached covers in the reference
   screenshot; the GPUI app shows the covers.
-- Player: folder watching and the background analysis queue (BPM, key, loudness) are not running
-  yet; waveforms are analysed on demand when a track loads.
+- Player: the background analysis queue (BPM, key, loudness) is not running yet; waveforms are
+  analysed on demand when a track loads.
 - Player: markers on the waveform cannot be renamed, recoloured or deleted from a hover popover
   yet; M adds them and they draw in their colour.
 - Player: the Sound panel has no backdrop blur (GPUI has none for elements), so the list shows

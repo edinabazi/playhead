@@ -21,6 +21,8 @@ pub enum ScanKind {
     Rescan,
     /// Rebuild index in Settings: a rescan that says "Library index rebuilt." when done.
     Rebuild,
+    /// A watched folder changed on disk.
+    Watch,
 }
 
 impl ScanKind {
@@ -29,6 +31,7 @@ impl ScanKind {
         match self {
             Self::Add => "Could not scan that folder.",
             Self::Rescan | Self::Rebuild => "Could not rescan the library.",
+            Self::Watch => "Could not rescan changed folder.",
         }
     }
 }

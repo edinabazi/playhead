@@ -26,7 +26,9 @@ use crate::features::toasts::Toasts;
 use crate::features::tracks::TrackList;
 use crate::platform::menu::CheckForUpdates;
 use crate::platform::now_playing::NowPlaying;
-use crate::stores::{LibraryStore, PlaybackStore, ScanStore, ToastStore, TrackListStore};
+use crate::stores::{
+    FolderWatcher, LibraryStore, PlaybackStore, ScanStore, ToastStore, TrackListStore,
+};
 use crate::{theme, window as frame};
 
 /// The open library and the views over it. `None` when the database could not be opened.
@@ -40,6 +42,7 @@ struct Views {
     toasts: Entity<ToastStore>,
     toast_view: Entity<Toasts>,
     scan: Entity<ScanStore>,
+    _watcher: Entity<FolderWatcher>,
     _now_playing: Option<Entity<NowPlaying>>,
 }
 
@@ -90,6 +93,7 @@ impl PlayheadApp {
                 subscriptions.push(cx.observe(&library, |_, _, cx| cx.notify()));
                 let scan = cx.new(|_| ScanStore::new(library.clone()));
                 subscriptions.push(cx.subscribe(&scan, Self::on_scan));
+                let watcher = cx.new(|cx| FolderWatcher::new(library.clone(), scan.clone(), cx));
                 // Quitting stops a running scan instead of waiting for it, and writes session
                 // changes that are still waiting.
                 let scan_on_quit = scan.clone();
@@ -112,6 +116,7 @@ impl PlayheadApp {
                     toasts,
                     toast_view,
                     scan,
+                    _watcher: watcher,
                     _now_playing: now_playing,
                 })
             }

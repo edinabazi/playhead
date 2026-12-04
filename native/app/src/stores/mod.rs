@@ -14,3 +14,5 @@ pub mod scan;
 pub use scan::{ScanEvent, ScanKind, ScanStore};
 pub mod search_db;
 pub use search_db::SearchDb;
+pub mod watcher;
+pub use watcher::FolderWatcher;
