@@ -114,8 +114,10 @@ impl RenderOnce for SidebarGroup {
                 icon: name,
                 handler,
             } = action;
+            let lit = SharedString::from(format!("sidebar-action-{label}"));
             let action = div()
                 .id(ElementId::Name(label.into()))
+                .group(lit.clone())
                 .flex()
                 .items_center()
                 .justify_center()
@@ -123,7 +125,10 @@ impl RenderOnce for SidebarGroup {
                 .rounded(px(theme::RADIUS_XS))
                 .text_color(theme::muted())
                 .hover(|s| s.bg(theme::hover_tint()).text_color(theme::ink()))
-                .child(icon(name, 14.0, theme::muted()))
+                .child(
+                    icon(name, 14.0, theme::muted())
+                        .group_hover(lit, |s| s.text_color(theme::ink())),
+                )
                 .on_click(move |event, window, cx| {
                     cx.stop_propagation();
                     handler(event, window, cx);
@@ -131,12 +136,14 @@ impl RenderOnce for SidebarGroup {
             tooltip_fixed(action, label, Side::Top, 7.0)
         });
         let title = self.title;
+        let title_group = SharedString::from(format!("sidebar-title-{}", self.id));
         let mut header = div().id("header");
         let mut section = div().id(ElementId::Name(self.id.clone()));
         if let Some((id, sidebar)) = self.reorder {
             // The sidebar moves the window when dragged; its group headers do not (`no-drag`).
+            // The whole header drags to reorder, but keeps the arrow: its title and actions are
+            // buttons, and a hand over them read as if they only moved.
             header = header
-                .cursor_grab()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_drag(DraggedGroup(id), move |_, grab, _, cx| {
                     cx.new(|_| DragPill::new(Icon::GripVertical, title.into(), grab))
@@ -172,6 +179,7 @@ impl RenderOnce for SidebarGroup {
                     .child(
                         div()
                             .id("title")
+                            .group(title_group.clone())
                             .flex()
                             .items_center()
                             .gap(px(theme::SPACE_2))
@@ -179,15 +187,18 @@ impl RenderOnce for SidebarGroup {
                             .text_color(theme::muted())
                             .hover(|s| s.text_color(theme::ink()))
                             .child(self.title)
-                            .child(icon(
-                                if self.collapsed {
-                                    Icon::ChevronRight
-                                } else {
-                                    Icon::ChevronDown
-                                },
-                                12.0,
-                                theme::muted(),
-                            ))
+                            .child(
+                                icon(
+                                    if self.collapsed {
+                                        Icon::ChevronRight
+                                    } else {
+                                        Icon::ChevronDown
+                                    },
+                                    12.0,
+                                    theme::muted(),
+                                )
+                                .group_hover(title_group, |s| s.text_color(theme::ink())),
+                            )
                             .on_click(move |event, window, cx| on_toggle(event, window, cx)),
                     )
                     .child(
