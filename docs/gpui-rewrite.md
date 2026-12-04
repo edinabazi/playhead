@@ -298,6 +298,11 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   of the height, seek on click, and stop following when scrolled by hand until Follow playback
   is pressed. The options menu, Retry, dropping one `.lrc` on the panel and live reload (the core
   `FileWatcher`, 250 ms) all work; editing a scratch `.lrc` on disk updated the panel within 2 s.
+  Track rows drag onto sidebar playlists and tags (`features/tracks/drag.rs`): the selection
+  moves when the row is part of it, otherwise the row alone, with a small title pill under the
+  pointer and the target row tinted; the drop runs the same `add_to_collection` as the row menu.
+  In the scratch library, one row and then a two-row selection added 1 and 2 tracks with the
+  "Added to playlist" toast.
 
 ## Parity list
 
@@ -317,7 +322,7 @@ screen and what differs.
   per-use 1.6 to 1.9 the renderer passes.
 - Sidebar: groups cannot be reordered by dragging yet; the saved order is honoured.
 - Sidebar: the SoundCloud group waits for M6.
-- Track list: rows cannot be dragged onto sidebar playlists or reordered inside a playlist yet.
+- Track list: rows drag onto sidebar playlists and tags (the selection when the row is part of it), but cannot be reordered inside a playlist yet, and the drop target has a tint but no inset ring.
 - Track list: columns cannot be resized by dragging yet; saved widths are honoured.
 - Track list: no loading skeleton rows; pages load synchronously from SQLite.
 - Track list: the playing bars are static, not animated, and the index/bars swap has no fade.

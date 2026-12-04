@@ -1,12 +1,13 @@
 //! The bodies of the sidebar groups: Library (or Folders), Playlists and Tags.
 
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, IntoElement, ParentElement, Window};
+use playhead_model::actions::{add_to_collection, CollectionKind};
 use playhead_model::records::{SelectedSource, SourceType};
 use playhead_model::settings::{LibraryMode, SidebarGroupId};
 
 use super::folders::folder_items;
 use super::group::{GroupAction, SidebarGroup};
-use super::item::{sidebar_empty, SidebarItem};
+use super::item::{sidebar_empty, DropHandler, SidebarItem};
 use super::menus;
 use super::view::{Sidebar, SidebarEvent};
 use crate::stores::LibraryStore;
@@ -30,6 +31,18 @@ impl GroupContext {
     pub fn emit(&self, event: SidebarEvent) -> ClickHandler {
         let sidebar = self.sidebar.clone();
         Box::new(move |_, _, cx| sidebar.update(cx, |_, cx| cx.emit(event.clone())))
+    }
+
+    /// Adds dropped tracks to a playlist or tag, as the row menu's "Add to" does.
+    fn add_dropped(&self, kind: CollectionKind, id: &str) -> DropHandler {
+        let library = self.library.clone();
+        let id = id.to_string();
+        Box::new(move |dragged, _, cx| {
+            let (id, ids) = (id.clone(), dragged.ids.clone());
+            library.update(cx, |library, cx| {
+                library.update(cx, move |shell| add_to_collection(shell, kind, &id, &ids))
+            });
+        })
     }
 
     fn toggle(&self, group: SidebarGroupId) -> ClickHandler {
@@ -175,7 +188,8 @@ fn playlists_group(
         .on_click(context.select(SelectedSource::new(
             SourceType::Playlist,
             Some(playlist.id.clone()),
-        )));
+        )))
+        .on_drop_tracks(context.add_dropped(CollectionKind::Playlist, &playlist.id));
         group = group.child(menus::playlist_menu(item, &playlist.id, context));
     }
     for playlist in &shell.smart_playlists {
@@ -224,7 +238,8 @@ fn tags_group(collapsed: bool, context: &GroupContext, cx: &mut Context<Sidebar>
         )
         .detail(tag.track_ids.len().to_string())
         .active(is_source(selected, SourceType::Tag, Some(&tag.id)))
-        .on_click(context.select(SelectedSource::new(SourceType::Tag, Some(tag.id.clone()))));
+        .on_click(context.select(SelectedSource::new(SourceType::Tag, Some(tag.id.clone()))))
+        .on_drop_tracks(context.add_dropped(CollectionKind::Tag, &tag.id));
         group = group.child(menus::tag_menu(item, &tag.id, context));
     }
     group.into_any_element()

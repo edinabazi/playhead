@@ -5,10 +5,12 @@ use gpui_kit::{
     SharedString, Styled, Window,
 };
 
+use crate::features::tracks::DraggedTracks;
 use crate::theme;
 use crate::widgets::icon::{icon, Icon};
 
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+pub type DropHandler = Box<dyn Fn(&DraggedTracks, &mut Window, &mut App) + 'static>;
 
 #[derive(IntoElement)]
 pub struct SidebarItem {
@@ -21,6 +23,7 @@ pub struct SidebarItem {
     expanded: Option<bool>,
     on_click: Option<Handler>,
     on_toggle: Option<Handler>,
+    on_drop: Option<DropHandler>,
 }
 
 impl SidebarItem {
@@ -35,6 +38,7 @@ impl SidebarItem {
             expanded: None,
             on_click: None,
             on_toggle: None,
+            on_drop: None,
         }
     }
 
@@ -61,6 +65,12 @@ impl SidebarItem {
     ) -> Self {
         self.expanded = Some(expanded);
         self.on_toggle = Some(Box::new(on_toggle));
+        self
+    }
+
+    /// Takes dragged track rows (`onDropTrack`), lighting up while they are over the row.
+    pub fn on_drop_tracks(mut self, handler: DropHandler) -> Self {
+        self.on_drop = Some(handler);
         self
     }
 
@@ -167,6 +177,18 @@ impl RenderOnce for SidebarItem {
             });
         if let Some(handler) = self.on_click {
             row = row.on_click(handler);
+        }
+        if let Some(handler) = self.on_drop {
+            row = row
+                .drag_over::<DraggedTracks>(|style, _, _, _| {
+                    style
+                        .bg(theme::primary_alpha(0.18))
+                        .text_color(theme::foreground())
+                })
+                .on_drop(move |dragged: &DraggedTracks, window, cx| {
+                    cx.stop_propagation();
+                    handler(dragged, window, cx);
+                });
         }
         row
     }

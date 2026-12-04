@@ -12,6 +12,7 @@ use gpui_kit::{
 use playhead_model::records::LibraryTrack;
 use playhead_model::track_list::TrackColumn;
 
+use super::drag::{DragPreview, DraggedTracks};
 use super::layout::{ColumnLayout, CELL_GAP, INDEX_WIDTH};
 use super::row_menu::{self, RowMenuState};
 use super::track_list::{RowAction, TrackList};
@@ -171,6 +172,7 @@ impl RenderOnce for TrackRow {
             None
         };
         let cells = self.layout.columns.clone();
+        let dragged = DraggedTracks::new(self.menu.track_ids.clone(), self.track.display_title());
         let row = div()
             .id(SharedString::from(format!("track-{}", self.track.id)))
             .w_full()
@@ -193,6 +195,9 @@ impl RenderOnce for TrackRow {
                 }
             }))
             .child(self.actions_cell())
+            .on_drag(dragged, |dragged, grab, _, cx| {
+                cx.new(|_| DragPreview::new(dragged, grab))
+            })
             .on_click(move |event, _, cx| {
                 let modifiers = event.modifiers();
                 let double = event.click_count() >= 2;
