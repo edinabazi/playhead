@@ -313,6 +313,10 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   The list's ids are now read on a background thread after each reload (on the search
   connection), so double-clicking a row in the 99,850-track folder no longer reads them on the
   UI thread; a list that fits in its first page takes them from that page.
+  Columns resize by dragging the line at a header cell's right edge (`features/tracks/resize.rs`)
+  and reset on double-click, clamped like `clampTrackColumnWidth`; resizing another column first
+  fixes the title at its current width, as Electron does. In the scratch library, narrowing the
+  title, resetting it and widening Key saved `{"key": 154, "title": 362}` to the session.
 
 ## Parity list
 
@@ -333,7 +337,9 @@ screen and what differs.
 - Sidebar: groups cannot be reordered by dragging yet; the saved order is honoured.
 - Sidebar: the SoundCloud group waits for M6.
 - Track list: rows drag onto sidebar playlists and tags (the selection when the row is part of it), but cannot be reordered inside a playlist yet, and the drop target has a tint but no inset ring.
-- Track list: columns cannot be resized by dragging yet; saved widths are honoured.
+- Track list: when resized columns are wider than the list, Electron scrolls the list sideways;
+  the native list shrinks the resized columns toward their minimum widths instead. Resizing has
+  no keyboard control (Electron's arrow keys, Home and Escape on the handle).
 - Track list: no loading skeleton rows; pages load synchronously from SQLite.
 - Track list: the playing bars are static, not animated, and the index/bars swap has no fade.
 - Track list: on Linux the row menu says "Show in File Manager" where Electron says "Show in

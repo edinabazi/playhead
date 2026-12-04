@@ -35,10 +35,14 @@ impl ColumnLayout {
         self.columns.iter().any(|(c, _)| *c == column)
     }
 
-    /// A cell sized for `width`: fixed, or flexing from the title's minimum.
+    /// A cell sized for `width`, or flexing from the title's minimum. Sized cells give way down
+    /// to their minimum when the list is narrower than the columns (Electron scrolls sideways).
     pub fn cell(column: TrackColumn, width: Option<f32>) -> Div {
         match width {
-            Some(width) => div().flex_none().w(px(width)).min_w_0(),
+            Some(width) => div()
+                .flex_shrink(1.0)
+                .flex_basis(px(width))
+                .min_w(px(column.min_width())),
             None => div().flex_1().min_w(px(column.min_width())),
         }
     }

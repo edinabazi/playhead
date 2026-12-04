@@ -12,7 +12,8 @@ use playhead_model::actions::{
 };
 use playhead_model::records::{SelectedSource, SourceType};
 use playhead_model::settings::LibraryMode;
-use playhead_model::{source, track_list};
+use playhead_model::source;
+use playhead_model::track_list::{self, TrackColumn};
 
 use super::header::{HeaderAction, TrackListHeader};
 use super::layout::ColumnLayout;
@@ -62,6 +63,8 @@ pub struct TrackList {
     scroll: UniformListScrollHandle,
     active_track_id: Option<String>,
     playing: bool,
+    /// The title cell's width while another column's edge is dragged.
+    title_width: Option<f32>,
     _observe: [Subscription; 2],
 }
 
@@ -80,6 +83,7 @@ impl TrackList {
             scroll: UniformListScrollHandle::new(),
             active_track_id: None,
             playing: false,
+            title_width: None,
             _observe: observe,
         }
     }
@@ -240,6 +244,37 @@ impl TrackList {
             self.store.update(cx, |store, cx| store.reload(cx));
             self.scroll.scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
         }
+    }
+
+    /// A column edge was dragged to `width`, or double-clicked (`None`).
+    pub fn resize_column(
+        &mut self,
+        column: TrackColumn,
+        width: Option<f32>,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = &self.library.read(cx).shell().settings.session.track_list;
+        let unchanged = match width {
+            Some(width) => {
+                settings.widths.get(column.id()).copied()
+                    == Some(f64::from(track_list::clamp_width(column, width)))
+            }
+            None => !settings.widths.contains_key(column.id()),
+        };
+        if unchanged {
+            return;
+        }
+        let title = self.title_width;
+        self.library.update(cx, |library, cx| {
+            library.update_session(cx, |shell| {
+                let settings = &mut shell.settings.session.track_list;
+                track_list::set_column_width(settings, column, width, title);
+            })
+        });
+    }
+
+    pub fn note_title_width(&mut self, width: f32) {
+        self.title_width = Some(width);
     }
 
     fn menu_base(&self, cx: &Context<Self>) -> RowMenuState {

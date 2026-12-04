@@ -3,6 +3,7 @@
 mod drag;
 mod header;
 mod layout;
+mod resize;
 mod row;
 mod row_menu;
 mod track_list;

@@ -13,6 +13,7 @@ use playhead_model::settings::{SortDirection, TrackListSettings};
 use playhead_model::track_list::{self, TrackColumn};
 
 use super::layout::{ColumnLayout, CELL_GAP, INDEX_WIDTH};
+use super::resize;
 use super::track_list::TrackList;
 use crate::theme;
 use crate::widgets::icon::{icon, Icon};
@@ -72,40 +73,44 @@ impl TrackListHeader {
             None => Icon::ArrowUpDown,
         };
         let group = SharedString::from(format!("sort-{}", column.id()));
-        ColumnLayout::cell(column, width).child(
-            div()
-                .id(group.clone())
-                .group(group.clone())
-                .flex()
-                .h(px(28.0))
-                .items_center()
-                .gap(px(4.0))
-                .rounded(px(6.0))
-                .cursor_pointer()
-                .when(column.numeric(), |button| button.justify_end())
-                .when(direction.is_some(), |button| {
-                    button.text_color(theme::foreground())
-                })
-                .hover(|style| style.text_color(theme::foreground()))
-                .child(div().truncate().child(column.label()))
-                .child(
-                    div()
-                        .flex_none()
-                        .when(direction.is_none(), |arrow| {
-                            arrow.opacity(0.0).group_hover(group, |s| s.opacity(0.6))
-                        })
-                        .child(icon(
-                            arrow,
-                            12.0,
-                            if direction.is_some() {
-                                theme::primary()
-                            } else {
-                                theme::text_secondary()
-                            },
-                        )),
-                )
-                .on_click(run(&self.list, HeaderAction::Sort(column))),
-        )
+        ColumnLayout::cell(column, width)
+            .relative()
+            .on_drag_move(resize::on_move(column, &self.list))
+            .child(resize::handle(column, &self.list))
+            .child(
+                div()
+                    .id(group.clone())
+                    .group(group.clone())
+                    .flex()
+                    .h(px(28.0))
+                    .items_center()
+                    .gap(px(4.0))
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .when(column.numeric(), |button| button.justify_end())
+                    .when(direction.is_some(), |button| {
+                        button.text_color(theme::foreground())
+                    })
+                    .hover(|style| style.text_color(theme::foreground()))
+                    .child(div().truncate().child(column.label()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .when(direction.is_none(), |arrow| {
+                                arrow.opacity(0.0).group_hover(group, |s| s.opacity(0.6))
+                            })
+                            .child(icon(
+                                arrow,
+                                12.0,
+                                if direction.is_some() {
+                                    theme::primary()
+                                } else {
+                                    theme::text_secondary()
+                                },
+                            )),
+                    )
+                    .on_click(run(&self.list, HeaderAction::Sort(column))),
+            )
     }
 }
 

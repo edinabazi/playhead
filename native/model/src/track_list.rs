@@ -126,6 +126,34 @@ pub fn clamp_width(column: TrackColumn, width: f32) -> f32 {
     width.clamp(column.min_width(), 1200.0).round()
 }
 
+/// Sets a column's width from a resize drag (clamped like `clampTrackColumnWidth`), or with
+/// `None` goes back to the default ("Double-click to reset"). When another column is resized
+/// first, the title keeps the width it had (`title_width`) so it stops filling the free space,
+/// as `resizedWidths` in `TrackListHeader.tsx` does.
+pub fn set_column_width(
+    settings: &mut TrackListSettings,
+    column: TrackColumn,
+    width: Option<f32>,
+    title_width: Option<f32>,
+) {
+    let Some(width) = width else {
+        settings.widths.remove(column.id());
+        return;
+    };
+    if column != TrackColumn::Title && !settings.widths.contains_key(TrackColumn::Title.id()) {
+        if let Some(title) = title_width {
+            let title = clamp_width(TrackColumn::Title, title);
+            settings
+                .widths
+                .insert(TrackColumn::Title.id().to_string(), f64::from(title));
+        }
+    }
+    settings.widths.insert(
+        column.id().to_string(),
+        f64::from(clamp_width(column, width)),
+    );
+}
+
 /// Visible columns in display order; the title is always shown.
 pub fn visible_columns(settings: &TrackListSettings) -> Vec<TrackColumn> {
     TrackColumn::ALL
@@ -228,6 +256,29 @@ mod tests {
         assert!(settings.sort.is_none());
         assert_eq!(column_width(&settings, TrackColumn::Title), None);
         assert_eq!(column_width(&settings, TrackColumn::Duration), Some(60.0));
+    }
+
+    #[test]
+    fn resizing_fixes_the_title_and_double_click_resets() {
+        let mut settings = TrackListSettings::default();
+        set_column_width(
+            &mut settings,
+            TrackColumn::Duration,
+            Some(90.4),
+            Some(412.0),
+        );
+        assert_eq!(column_width(&settings, TrackColumn::Duration), Some(90.0));
+        assert_eq!(column_width(&settings, TrackColumn::Title), Some(412.0));
+        set_column_width(
+            &mut settings,
+            TrackColumn::Duration,
+            Some(5000.0),
+            Some(100.0),
+        );
+        assert_eq!(column_width(&settings, TrackColumn::Duration), Some(1200.0));
+        assert_eq!(column_width(&settings, TrackColumn::Title), Some(412.0));
+        set_column_width(&mut settings, TrackColumn::Title, None, None);
+        assert_eq!(column_width(&settings, TrackColumn::Title), None);
     }
 
     #[test]
