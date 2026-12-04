@@ -7,7 +7,9 @@ mod bezier;
 pub mod buttons;
 mod highlight;
 mod press;
+pub mod pulse;
 mod spring;
+pub mod track_swap;
 
 pub use animated::Animated;
 pub use bezier::CubicBezier;

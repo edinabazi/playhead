@@ -30,6 +30,9 @@ pub struct Wanted {
 #[derive(Debug, Default)]
 pub struct Analysed {
     pub waveform: Option<Waveform>,
+    /// The waveform was decoded now rather than read from the cache, so the player reveals it
+    /// (`shouldAnimateWaveform`).
+    pub waveform_decoded: bool,
     pub bpm: Option<u32>,
     /// Formatted like the Key column: "8A · Am".
     pub key: Option<String>,
@@ -92,6 +95,7 @@ pub fn run(
             log::warn!("could not cache the waveform of {}: {error}", track.path);
         }
         out.waveform = Some(Waveform::from_channel(channel));
+        out.waveform_decoded = true;
     }
     if let Some(bpm) = result.bpm.filter(|bpm| options.bpm && *bpm > 0) {
         let entry = BpmEntry {

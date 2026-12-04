@@ -15,6 +15,7 @@ use playhead_model::playback_loop::{LoopDrag, PlaybackLoop};
 
 use super::loop_region::{self, DragState};
 use super::markers::MarkerLayer;
+use super::waveform_motion;
 use crate::stores::PlaybackStore;
 use crate::theme;
 
@@ -27,18 +28,31 @@ pub struct WaveformStrip {
     pub markers: Entity<MarkerLayer>,
     pub duration: f64,
     pub loading: bool,
+    /// The waveform was decoded for this track, so it wipes in.
+    pub decoded: bool,
     pub has_track: bool,
     pub section: Option<PlaybackLoop>,
     pub drag: DragState,
     pub playback: Entity<PlaybackStore>,
 }
 
-fn paint_bars(bounds: Bounds<Pixels>, waveform: &Waveform, progress: f32, window: &mut Window) {
+/// `reveal` is how much shows from the left while a new waveform wipes in.
+fn paint_bars(
+    bounds: Bounds<Pixels>,
+    waveform: &Waveform,
+    progress: f32,
+    reveal: f32,
+    window: &mut Window,
+) {
     let width = f32::from(bounds.size.width).floor().max(1.0) as usize;
+    let shown = reveal * width as f32;
     let height = f32::from(bounds.size.height);
     let middle = f32::from(bounds.origin.y) + height / 2.0;
     let played_until = progress * width as f32;
     for (column, peak) in waveform.columns(width).into_iter().enumerate() {
+        if column as f32 >= shown {
+            break;
+        }
         let half = (peak * height / 2.0).max(0.5);
         let x = f32::from(bounds.origin.x) + column as f32;
         let color = if (column as f32) < played_until {
@@ -55,6 +69,9 @@ fn paint_bars(bounds: Bounds<Pixels>, waveform: &Waveform, progress: f32, window
         ));
     }
     let cursor = f32::from(bounds.origin.x) + played_until.min(width as f32 - 2.0).max(0.0);
+    if cursor - f32::from(bounds.origin.x) >= shown {
+        return;
+    }
     window.paint_quad(fill(
         Bounds::new(
             point(px(cursor), bounds.origin.y),
@@ -74,7 +91,14 @@ fn fraction(bounds: &Cell<Bounds<Pixels>>, x: Pixels) -> f64 {
 }
 
 impl RenderOnce for WaveformStrip {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let waveform = self.waveform.filter(|waveform| !waveform.is_empty());
+        let loading = self.has_track && self.loading;
+        let motion = waveform_motion::frame(waveform.is_some(), self.decoded, loading, window, cx);
+        let pulse = !crate::widgets::motion::reduced(cx);
+        let placeholders = motion.placeholders.iter().map(|&(loading, opacity)| {
+            waveform_motion::placeholder(loading, opacity, motion.now, pulse)
+        });
         let bounds = Rc::new(Cell::new(Bounds::default()));
         let paint_bounds = bounds.clone();
         let progress = self.progress;
@@ -84,11 +108,10 @@ impl RenderOnce for WaveformStrip {
             .w_full()
             .rounded(px(20.0))
             .overflow_hidden();
-        let Some(waveform) = self.waveform.filter(|waveform| !waveform.is_empty()) else {
-            return strip
-                .child(empty_state(self.has_track && self.loading))
-                .into_any_element();
+        let Some(waveform) = waveform else {
+            return strip.children(placeholders).into_any_element();
         };
+        let (reveal, opacity) = (motion.reveal, motion.opacity);
         let (down, moved, up) = (
             self.playback.clone(),
             self.playback.clone(),
@@ -101,12 +124,17 @@ impl RenderOnce for WaveformStrip {
         strip
             .id("waveform")
             .child(
-                canvas(
-                    move |bounds, _, _| paint_bounds.set(bounds),
-                    move |bounds, _, window, _| paint_bars(bounds, &waveform, progress, window),
-                )
-                .size_full(),
+                div().size_full().opacity(opacity).child(
+                    canvas(
+                        move |bounds, _, _| paint_bounds.set(bounds),
+                        move |bounds, _, window, _| {
+                            paint_bars(bounds, &waveform, progress, reveal, window)
+                        },
+                    )
+                    .size_full(),
+                ),
             )
+            .children(placeholders)
             .children(
                 section.map(|section| {
                     loop_region::overlay(section, duration, &self.drag, &self.playback)
@@ -147,36 +175,4 @@ impl RenderOnce for WaveformStrip {
             .on_mouse_up(MouseButton::Left, move |_, _, _| up.set(None))
             .into_any_element()
     }
-}
-
-const SKELETON: [f32; 64] = [
-    18., 24., 31., 42., 34., 49., 28., 38., 56., 46., 30., 41., 62., 36., 50., 26., 44., 58., 32.,
-    47., 22., 39., 54., 35., 48., 27., 43., 60., 33., 51., 24., 37., 55., 31., 45., 64., 38., 52.,
-    29., 41., 57., 34., 49., 25., 40., 53., 30., 46., 59., 35., 50., 28., 42., 56., 32., 47., 23.,
-    39., 54., 36., 48., 26., 44., 58.,
-];
-
-/// `WaveformEmptyState`: 64 faint skeleton bars, brighter while the waveform is being computed.
-fn empty_state(loading: bool) -> impl IntoElement {
-    let alpha = if loading { 0.25 * 0.6 } else { 0.25 * 0.24 };
-    div()
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .px(px(20.0))
-        .child(
-            div()
-                .flex()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .children(SKELETON.map(|height| {
-                    div()
-                        .w(px(2.0))
-                        .h(px((height * 0.58).max(8.0)))
-                        .rounded_full()
-                        .bg(theme::white(alpha))
-                })),
-        )
 }

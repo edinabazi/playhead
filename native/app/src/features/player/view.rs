@@ -10,10 +10,11 @@ use playhead_model::actions::toggle_favorite;
 use std::time::{Duration, Instant};
 
 use playhead_model::motion::Transition;
-use playhead_model::{failure, format, levels};
+use playhead_model::{failure, format};
 
 use super::error::PlaybackError;
 use super::levels::LevelsMeter;
+use super::levels_motion::LevelsMotion;
 use super::loop_region::DragState;
 use super::markers::MarkerLayer;
 use super::now_playing::{NowPlaying, NowPlayingActions};
@@ -41,6 +42,7 @@ pub struct Player {
     /// When the Sound panel last closed from a click outside it; the same click on the Sound
     /// button must not open it again.
     sound_closed_at: Option<Instant>,
+    levels_motion: LevelsMotion,
 }
 
 impl Player {
@@ -55,6 +57,7 @@ impl Player {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         let levels = cx.new(|cx| LevelsMeter::new(playback.clone(), cx));
         let markers = cx.new(|_| MarkerLayer::new(library.clone(), playback.clone()));
+        let levels_open = library.read(cx).shell().settings.session.level_meters.open;
         Self {
             library,
             playback,
@@ -66,6 +69,7 @@ impl Player {
             sound_closes: 0,
             loop_drag: DragState::default(),
             sound_closed_at: None,
+            levels_motion: LevelsMotion::new(levels_open),
         }
     }
 
@@ -191,6 +195,7 @@ impl Player {
             markers: self.markers.clone(),
             duration,
             loading: status.loading || playback.waveform().is_none(),
+            decoded: playback.waveform_decoded(),
             has_track: track.is_some(),
             section: playback.section(),
             drag: self.loop_drag.clone(),
@@ -255,7 +260,7 @@ impl Player {
 }
 
 impl Render for Player {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let levels_open = self
             .library
             .read(cx)
@@ -264,7 +269,11 @@ impl Render for Player {
             .session
             .level_meters
             .open;
-        if levels_open {
+        let strip = self.levels_motion.frame(levels_open, cx);
+        if strip.animating {
+            window.request_animation_frame();
+        }
+        if strip.shown {
             self.levels
                 .update(cx, |levels, cx| levels.ensure_running(cx));
         } else {
@@ -274,8 +283,8 @@ impl Render for Player {
         let sound_top = 16.0
             + 64.0
             + 8.0
-            + if levels_open {
-                levels::METER_HEIGHT + 10.0
+            + if strip.shown {
+                strip.height + 10.0 + strip.margin
             } else {
                 0.0
             };
@@ -320,7 +329,17 @@ impl Render for Player {
             .gap(px(10.0))
             .px(px(16.0))
             .pt(px(16.0))
-            .when(levels_open, |section| section.child(self.levels.clone()))
+            .when(strip.shown, |section| {
+                section.child(
+                    div()
+                        .flex_none()
+                        .h(px(strip.height))
+                        .mb(px(strip.margin))
+                        .overflow_hidden()
+                        .opacity(strip.opacity)
+                        .child(self.levels.clone()),
+                )
+            })
             .child(self.now_playing(cx))
             .child(self.waveform(cx))
             .child(self.transport(cx))

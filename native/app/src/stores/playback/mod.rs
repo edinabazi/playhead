@@ -44,6 +44,8 @@ pub struct PlaybackStore {
     player: Player,
     track: Option<LibraryTrack>,
     waveform: Option<Arc<Waveform>>,
+    /// The waveform was decoded for this load rather than read from the cache.
+    waveform_decoded: bool,
     error: Option<String>,
     runtime: RuntimeState,
     sleep: Option<SleepTimer>,
@@ -83,6 +85,7 @@ impl PlaybackStore {
             player,
             track: None,
             waveform: None,
+            waveform_decoded: false,
             error: None,
             runtime,
             sleep: None,
@@ -110,6 +113,11 @@ impl PlaybackStore {
 
     pub fn waveform(&self) -> Option<&Arc<Waveform>> {
         self.waveform.as_ref()
+    }
+
+    /// Whether the waveform should wipe in: Electron only reveals one it had to decode.
+    pub fn waveform_decoded(&self) -> bool {
+        self.waveform_decoded
     }
 
     pub fn error(&self) -> Option<&str> {

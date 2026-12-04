@@ -45,3 +45,26 @@ pub fn movement(transition: Transition, cx: &gpui_kit::App) -> Animation {
         animation(transition)
     }
 }
+
+/// `animation`, started `delay` seconds late (Framer's `delay` and `delayChildren`).
+pub fn delayed(transition: Transition, delay: f64) -> Animation {
+    let length = transition.length(0.0);
+    let total = (delay + length).max(0.001);
+    Animation::new(Duration::from_secs_f64(total)).with_easing(move |t| {
+        let elapsed = f64::from(t) * total - delay;
+        if elapsed <= 0.0 {
+            0.0
+        } else {
+            transition.progress(elapsed, 0.0) as f32
+        }
+    })
+}
+
+/// `movement`, started `delay` seconds late.
+pub fn movement_delayed(transition: Transition, delay: f64, cx: &gpui_kit::App) -> Animation {
+    if reduced(cx) {
+        Animation::new(Duration::from_millis(1))
+    } else {
+        delayed(transition, delay)
+    }
+}

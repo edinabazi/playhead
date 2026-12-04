@@ -424,7 +424,7 @@ Player (`Player.tsx`, `IconButton.tsx`, `media-icons.tsx`, panels)
 
 - [~] 23 Sound panel: {opacity 0, y −6, scale 0.98} → {1, 0, 1}, exit {0, −4, 0.98}, spring
   520/36/0.6. Enters only.
-- [ ] 24 levels strip: height 0 ↔ auto, opacity, margin-bottom −10 ↔ 0, spring 420/40/0.7; no
+- [x] 24 levels strip: height 0 ↔ auto, opacity, margin-bottom −10 ↔ 0, spring 420/40/0.7; no
   animation on first paint.
 - n/a 28 comment composer, 47 comment bubble: SoundCloud (M6).
 - [~] 29 icon button body: hover {y −0.5, scale 1.01}, tap {scale 0.99}, spring 520/30/0.62.
@@ -432,13 +432,13 @@ Player (`Player.tsx`, `IconButton.tsx`, `media-icons.tsx`, panels)
   spring.
 - [x] 31 icon button icon: hover scale 1.05, tap 0.95 (previous/next 0.86 with x ∓3,
   shuffle/repeat 0.84), previous/next hover x ∓1 → ∓2; spring 680/24/0.5.
-- [ ] 32 artwork swap: crossfade, {opacity 0, scale 0.92, y 6, blur 8} in, {0, 0.96, −4, 8} out;
+- [~] 32 artwork swap: crossfade, {opacity 0, scale 0.92, y 6, blur 8} in, {0, 0.96, −4, 8} out;
   scale/y spring 520/36/0.72, opacity 0.16 s, blur 0.22 s; none on first paint.
-- [ ] 33 title block swap (wait mode): {opacity 0, y 7, blur 7} in, {0, −5, 7} out; y spring
+- [~] 33 title block swap (wait mode): {opacity 0, y 7, blur 7} in, {0, −5, 7} out; y spring
   500/36/0.68, opacity 0.15 s, blur 0.2 s.
-- [ ] 34 title row: {opacity 0, y 5} → {1, 0}, 0.16 s after 0.03 s.
-- [ ] 35 artist line: same, after 0.07 s.
-- [ ] 36 waveform reveal: wipes in from the left in 0.55 s (0.22, 1, 0.36, 1); opacity 0.08 s
+- [x] 34 title row: {opacity 0, y 5} → {1, 0}, 0.16 s after 0.03 s.
+- [x] 35 artist line: same, after 0.07 s.
+- [x] 36 waveform reveal: wipes in from the left in 0.55 s (0.22, 1, 0.36, 1); opacity 0.08 s
   in, 0.18 s out.
 - [x] 37 play button: hover {scale 1.07, y −2, shadow}, tap {scale 0.9, y 0}, spring
   620/28/0.58.
@@ -446,23 +446,24 @@ Player (`Player.tsx`, `IconButton.tsx`, `media-icons.tsx`, panels)
   button, so nothing shows; there is nothing to draw.
 - [x] 39 play icon: scale 0.96 while playing, 1.09 on hover; spring 680/24/0.5.
 - [x] 40 play/pause morph: two 4-point paths, 0.18 s (0.22, 1, 0.36, 1).
-- [ ] 48 waveform placeholder: opacity 0.16 s in and out (wait mode).
+- [x] 48 waveform placeholder: opacity 0.16 s in and out (wait mode).
 - [x] A1 playing bars (`model::bars`).
-- [ ] A2 waveform loading pulse: scaleY/opacity keyframes over 1.72 s (0.45, 0, 0.25, 1),
+- [x] A2 waveform loading pulse: scaleY/opacity keyframes over 1.72 s (0.45, 0, 0.25, 1),
   reversed, staggered per bar.
 
 Lyrics, queue, library
 
-- [ ] 25 empty library: {opacity 0, y 8} → {1, 0}, 0.18 s easeOut, on mount.
+- n/a 25 empty library: {opacity 0, y 8} → {1, 0}, 0.18 s easeOut, on mount. The onboarding
+  screen is not built yet.
 - [x] 27 lyrics panel: opacity 0 → 1 in 0.18 s, again on every track change.
-- [ ] 41 queue empty: {opacity 0, y 8, blur 6} → {1, 0, 0}; y spring 520/38/0.76, opacity
+- [~] 41 queue empty: {opacity 0, y 8, blur 6} → {1, 0, 0}; y spring 520/38/0.76, opacity
   0.16 s, blur 0.18 s.
-- [ ] 42 queue content: opacity 0.3 s; sections start at +0.03 s and +0.075 s.
-- [ ] 43 queue sections: {opacity 0, y 10, blur 8} → {1, 0, 0}; y spring 520/38/0.76, opacity
+- [x] 42 queue content: opacity 0.3 s; sections start at +0.03 s and +0.075 s.
+- [~] 43 queue sections: {opacity 0, y 10, blur 8} → {1, 0, 0}; y spring 520/38/0.76, opacity
   0.16 s, blur 0.18 s.
-- [ ] 44 "No upcoming tracks": {opacity 0, y 8, scale 0.985, blur 7} → {1, 0, 1, 0}; spring
+- [~] 44 "No upcoming tracks": {opacity 0, y 8, scale 0.985, blur 7} → {1, 0, 1, 0}; spring
   560/38/0.68, opacity 0.14 s, blur 0.18 s.
-- [ ] 45 queue rows: enter as 44; moves animate 0.45 s (0.4, 0, 0.1, 1); removal instant.
+- [~] 45 queue rows: enter as 44; moves animate 0.45 s (0.4, 0, 0.1, 1); removal instant.
 
 Sidebar and track list
 
@@ -531,11 +532,15 @@ screen and what differs.
   faintly through its 96 % background; it opens and closes on Electron's spring without the
   0.98 scale.
 - Player: the level meter glow is a soft halo quad, not a canvas shadow blur.
-- Player: the meters and waveform reveal have no enter/exit animations yet.
+- Player: the cover and title swap on Electron's springs and fades without their blur; the
+  cover is redrawn at its scaled size around its centre.
 - Player: the icon buttons' halo is a blurred disc clipped to the circle, standing in for the
   radial gradient; the body's 1 % scale is left out (its −0.5 px lift is kept). The play button
   is redrawn at its scaled size around its centre, and its play/pause icon is two polygons.
 - Player: SoundCloud comments on the waveform and the comment composer wait for M6.
+- Queue: the content, sections and rows rise and fade in on Electron's springs without their
+  blur or the rows' 0.985 scale; rows that change place jump rather than slide (Framer's
+  `layout` move).
 - Lyrics: the lines use a fixed 26 px instead of `clamp(20px, 2.7vw, 30px)`, scroll to the
   playing line without the smooth animation, and arrow keys and Escape do not drive the panel yet.
 - Updates: the update message dialog waits for the updater (M6).

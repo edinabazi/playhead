@@ -3,15 +3,19 @@
 mod eq;
 mod error;
 mod levels;
+mod levels_motion;
 mod loop_region;
 mod marker_bubble;
 mod markers;
 mod now_playing;
 mod play_button;
 mod sound;
+mod swap;
+mod track_info;
 mod transport;
 mod view;
 mod volume;
 mod waveform;
+mod waveform_motion;
 
 pub use view::Player;
