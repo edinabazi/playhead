@@ -310,6 +310,9 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   to 305 MB and live heap from 86 MB to 57 MB; after a search it stays at 292 MB, where the
   second connection used to add 32 MB. Sorting the 99,850-track folder still redraws within
   0.4 s and search still answers while typing.
+  The list's ids are now read on a background thread after each reload (on the search
+  connection), so double-clicking a row in the 99,850-track folder no longer reads them on the
+  UI thread; a list that fits in its first page takes them from that page.
 
 ## Parity list
 
@@ -379,5 +382,3 @@ screen and what differs.
 - Performance: at 100k tracks the footprint is about 57 MB above a 268-track library (305 MB vs
   248 MB, release, just after launch). Most of it is the folders' track ids in the session
   (about 10 MB), the 8 MB SQLite page cache and malloc pages kept after startup.
-- Performance: double-clicking a row in a 100k list loads every id in list order on the UI
-  thread (about 120 ms, once per list); it could move to a background thread.
