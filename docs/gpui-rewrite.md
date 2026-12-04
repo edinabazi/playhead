@@ -90,6 +90,8 @@ native/app/src/
   UI as a toast or an inline message, the way Electron shows them.
 - Colours, sizes, radii and durations come from `theme/`, never literals in views.
 - Comments explain why, in the same plain style as `playhead-core`.
+- Properties that animate at the same time go through `motion::together`, never GPUI's
+  `with_animations`, which plays its animations one after another.
 
 ## Starting point
 
@@ -360,6 +362,12 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   times fell back to the system font), sidebar rows missing `SidebarDisclosure`'s 4 px gap and top
   padding, and the track list sitting 10 px higher than Electron's, whose main column keeps an
   empty menu host (and its gap) while a track is loaded.
+  Recording both apps frame by frame (a CDP screencast for Electron, `screencapture -v` for
+  GPUI) showed every panel that slides and fades arriving fully opaque and then fading in from
+  nothing a third of a second later: GPUI's `with_animations` plays its animations one after
+  another, not side by side. `motion::together` now drives each property on its own track from
+  one clock, as Framer runs one transition per property, and every slide-and-fade uses it
+  (dialogs, the Sound panel, tooltips, queue sections and rows, the playing bars).
 
 ## Motion inventory
 
