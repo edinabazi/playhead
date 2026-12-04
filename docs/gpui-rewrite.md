@@ -361,6 +361,122 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
   padding, and the track list sitting 10 px higher than Electron's, whose main column keeps an
   empty menu host (and its gap) while a track is loaded.
 
+## Motion inventory
+
+Every Framer Motion use in the renderer (framer-motion 12.43), to be ported with the same
+`initial` / `animate` / `exit` and transition. `[x]` ported, `[~]` ported as closely as GPUI
+allows (the gap is in the Parity list), `[ ]` not yet, `n/a` not used by the app.
+
+Rules that hold everywhere in 12.43:
+
+- A bare `{ duration }` tweens with easeOut (0, 0, 0.58, 1); `"easeIn"` is (0.42, 0, 1, 1).
+- A per-property transition replaces the root one; only `delay` falls back. An `exit`'s own
+  `transition` replaces the element's for that exit.
+- No transition at all: x/y spring 500/25/1, scale spring 550/30/1, anything else 0.3 s
+  (0.25, 0.1, 0.35, 1); layout moves 0.45 s (0.4, 0, 0.1, 1).
+- `springs.fast` = 0.08 s bounce 0 (k 13321.24, c 230.84), `springs.moderate` = 0.16 s
+  bounce 0.15 (k 2949.61, c 92.33), mass 1; duration springs drop velocity on retarget.
+- The app's Reduce motion makes size, position and transforms instant; opacity, blur, colour,
+  shadows, path drawing and margins still animate.
+- GPUI has no scale, rotate, blur or clip-path on elements. SVGs take scale and rotate
+  (`Transformation`), so icon scales port; element scales and blurs are left out.
+
+Dialogs (`dialog-motion.tsx`, `App.tsx` presences)
+
+- [ ] 1 overlay: opacity 0 → 1 → 0, 0.16 s (0.22, 1, 0.36, 1).
+- [ ] 2 panel: from {opacity 0, y 18, scale 0.975, blur 10} to {1, 0, 1, 0}, exit {0, y 10,
+  scale 0.985, blur 8}; y/scale spring 520/38/0.78, opacity 0.14 s, blur 0.2 s. Enters only.
+- [ ] 3 nested confirms (Settings Advanced, Metadata discard): same enter, no exit of their own.
+- [ ] 4 every dialog keyed in its own presence; several can enter and exit at once.
+
+Menus (`dropdown.tsx`, `menu-item.tsx`, menus)
+
+- n/a 5 checked pill (springs.moderate, opacity 0.08 s, exit 0.12 s): no menu passes
+  `checkedIndex`.
+- [x] 6 hover pill: rect on springs.fast, opacity in 0.08 s, out 0.06 s; a new hover session
+  fades in a fresh pill.
+- [x] 7 check: path draws 0 → 1 in 0.08 s easeOut, undraws in 0.04 s easeIn, drawn at once
+  when the menu opens checked.
+- [x] 26 lyrics menu: {opacity 0, y −4} → {1, 0}, 0.12 s; exit opacity only.
+- [~] 46 sleep menu: {opacity 0, y −6, scale 0.98} → {1, 0, 1}, exit {0, −4, 0.98}, spring
+  520/36/0.6 (no scale).
+- [x] 54 column menu: {opacity 0, y ∓4} → {1, 0}, y springs.moderate, opacity 0.12 s; exit
+  {0, y −2} in 0.1 s.
+
+Tooltip and slider (`tooltip.tsx`, `slider.tsx`)
+
+- [ ] 8 tooltip: after 200 ms, {opacity 0, scale 0.96, y ±3} → {1, 1, 0}, exit {0, 0.98, ±2},
+  spring 520/36/0.72 for all.
+- [ ] 9 transparency thumb: springs.moderate on press, release and value change; set directly
+  while dragging. The fill follows it (13).
+- [ ] 10 transparency value bubble: while hovered or pressed, {opacity 0, y 4} → {1, 0} on
+  springs.fast, exit in 0.1 s.
+- n/a 11 hover value bubble, 12 track, 15 step dots, 16 thumb dot, 19 scrubber root,
+  22 pips: static or unused.
+- [ ] 14 hover preview segment: opacity 0.15 s.
+- [ ] 17 volume fill and handle: springs.fast on press and value change, direct while dragging.
+- [ ] 18 volume hover bubble: after 100 ms, {opacity 0, y 4} → {1, 0} on springs.fast, exit
+  0.1 s.
+- [ ] 20 volume hover preview: opacity 0.15 s.
+- [ ] 21 volume icon and value colour: muted → foreground on springs.fast while hovered.
+
+Player (`Player.tsx`, `IconButton.tsx`, `media-icons.tsx`, panels)
+
+- [ ] 23 Sound panel: {opacity 0, y −6, scale 0.98} → {1, 0, 1}, exit {0, −4, 0.98}, spring
+  520/36/0.6. Enters only.
+- [ ] 24 levels strip: height 0 ↔ auto, opacity, margin-bottom −10 ↔ 0, spring 420/40/0.7; no
+  animation on first paint.
+- n/a 28 comment composer, 47 comment bubble: SoundCloud (M6).
+- [ ] 29 icon button body: hover {y −0.5, scale 1.01}, tap {scale 0.99}, spring 520/30/0.62.
+- [ ] 30 icon button halo: rest/active/hover/tap opacity, scale, gradient and glow on the same
+  spring.
+- [ ] 31 icon button icon: hover scale 1.05, tap 0.95 (previous/next 0.86 with x ∓3,
+  shuffle/repeat 0.84), previous/next hover x ∓1 → ∓2; spring 680/24/0.5.
+- [ ] 32 artwork swap: crossfade, {opacity 0, scale 0.92, y 6, blur 8} in, {0, 0.96, −4, 8} out;
+  scale/y spring 520/36/0.72, opacity 0.16 s, blur 0.22 s; none on first paint.
+- [ ] 33 title block swap (wait mode): {opacity 0, y 7, blur 7} in, {0, −5, 7} out; y spring
+  500/36/0.68, opacity 0.15 s, blur 0.2 s.
+- [ ] 34 title row: {opacity 0, y 5} → {1, 0}, 0.16 s after 0.03 s.
+- [ ] 35 artist line: same, after 0.07 s.
+- [ ] 36 waveform reveal: wipes in from the left in 0.55 s (0.22, 1, 0.36, 1); opacity 0.08 s
+  in, 0.18 s out.
+- [ ] 37 play button: hover {scale 1.07, y −2, shadow}, tap {scale 0.9, y 0}, spring
+  620/28/0.58.
+- [ ] 38 play button sheen: opacity 0.14 ↔ 0.32 with playing, 0.16 s.
+- [ ] 39 play icon: scale 0.96 while playing, 1.09 on hover; spring 680/24/0.5.
+- [ ] 40 play/pause morph: two 4-point paths, 0.18 s (0.22, 1, 0.36, 1).
+- [ ] 48 waveform placeholder: opacity 0.16 s in and out (wait mode).
+- [x] A1 playing bars (`model::bars`).
+- [ ] A2 waveform loading pulse: scaleY/opacity keyframes over 1.72 s (0.45, 0, 0.25, 1),
+  reversed, staggered per bar.
+
+Lyrics, queue, library
+
+- [ ] 25 empty library: {opacity 0, y 8} → {1, 0}, 0.18 s easeOut, on mount.
+- [ ] 27 lyrics panel: opacity 0 → 1 in 0.18 s, again on every track change.
+- [ ] 41 queue empty: {opacity 0, y 8, blur 6} → {1, 0, 0}; y spring 520/38/0.76, opacity
+  0.16 s, blur 0.18 s.
+- [ ] 42 queue content: opacity 0.3 s; sections start at +0.03 s and +0.075 s.
+- [ ] 43 queue sections: {opacity 0, y 10, blur 8} → {1, 0, 0}; y spring 520/38/0.76, opacity
+  0.16 s, blur 0.18 s.
+- [ ] 44 "No upcoming tracks": {opacity 0, y 8, scale 0.985, blur 7} → {1, 0, 1, 0}; spring
+  560/38/0.68, opacity 0.14 s, blur 0.18 s.
+- [ ] 45 queue rows: enter as 44; moves animate 0.45 s (0.4, 0, 0.1, 1); removal instant.
+
+Sidebar and track list
+
+- [ ] 49 group disclosure: height 0 ↔ auto, 0.18 s (0.22, 1, 0.36, 1); rows stay until closed.
+- [ ] 50 heart burst ring: {opacity 0.58, scale 0.45} → {0, 2.05}, 0.58 s (0.18, 0.9, 0.26, 1),
+  only when a track becomes loved.
+- [ ] 51 heart pop: scale [1, 0.88, 1.2, 0.98, 1.04, 1] over 0.62 s when loved, [1, 0.9, 1]
+  over 0.24 s when not; same ease per segment.
+- [ ] 52 heart sparks: six dots fly out to fixed offsets, opacity [0, 0.95, 0], scale
+  [0.45, 1.08, 0.2], 0.6 s, same ease.
+- [ ] 53 rows fade: opacity 0 → 1 in 0.14 s on mount and on every sort change.
+- [ ] 55 index/bars swap: crossfade, {opacity 0, x −3, blur 3} in, {0, x 3, 3} out; x spring
+  520/36/0.72, opacity 0.14 s, blur 0.16 s.
+- [ ] 56 track number in the active row: opacity 0.14 s in and out.
+
 ## Parity list
 
 Differences from Electron that are known and not yet fixed go here, one line each, with the
