@@ -373,8 +373,7 @@ macOS-only APIs outside `window/` and `platform/`, behind `cfg`.
 
 Ed moved the GPUI app off Electron parity and onto the Playhead design system
 (https://claude.ai/artifact/X6553ZRLGMEd1McnZuXkSF): Quo's Mac tokens at Roomy, monochrome
-with the brand yellow unused in 1.0, two layouts (player on top, floating player), settings
-without boxes, the system font on the Mac and Inter elsewhere. The parity list below stops
+with the brand yellow unused in 1.0, the player on top of the page, settings without boxes, the system font on the Mac and Inter elsewhere. The parity list below stops
 applying to looks; behaviour still follows Electron.
 
 Each step ends with clippy, the workspace tests, a debug-build screenshot against scratch data,
@@ -382,7 +381,7 @@ and a commit.
 
 - **DS0. Tokens.** `theme/` holds the design system's colours (dark and light, switched at run
   time), type styles (with Inter's tracking off the Mac), spacing, radii and motion curves.
-  Settings gain Theme (Auto, Light, Dark) and Layout (player on top, floating player).
+  Settings gain Theme (Auto, Light, Dark).
 - **DS1. Window and sidebar.** The window is `frame`; the sidebar sits on it unboxed, the logo
   and its three buttons under the traffic lights; the page is one `ground` card with a hairline
   edge, as see-through as the frame. Sidebar rows are 32 px (shorter than the design system's
@@ -398,7 +397,10 @@ and a commit.
   volume in the tints. The top row holds Sound, Levels, Lyrics, the sleep timer and the heart;
   Settings › Appearance offers Lyrics (off by default), the equalizer and the level meters
   (`PlayerTools`).
-- **DS4. Floating player.** The second layout, on glass over the list, chosen in Settings.
+- **DS4. Floating player.** Dropped. The design floats the player on blurred glass over the
+  list, and GPUI cannot blur what lies behind an element in the window (only a whole window's
+  backdrop); without the blur it was not worth a second layout. The Layout setting went with it;
+  a settings file that names one keeps it as an unknown key.
 - **DS5. Settings.** Every pane as headed sections of floating rows; one filled Save.
 - **DS6. Menus, tooltips and toasts.** Glass, radii and the travelling menu highlight.
 - **DS7. Dialogs and panels.** Search, metadata, smart playlists, queue, lyrics, Sound and EQ,

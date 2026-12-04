@@ -16,9 +16,9 @@ pub use draft::{
     footer_status, shortcuts, SettingsCategory, SettingsDraft, ShortcutRow, FILE_FORMATS,
     SEEK_STEPS, TRANSPARENCY_RANGE, VOLUME_STEPS,
 };
-pub use look::{Appearance, PlayerLayout, ThemePreference};
-pub use tools::PlayerTools;
+pub use look::{Appearance, ThemePreference};
 pub use session::{
     LevelMeterSettings, PlaybackQueue, QueueItem, QueueSource, RepeatMode, SessionSettings,
     SidebarGroupId, SortDirection, TrackListSettings, TrackListSort,
 };
+pub use tools::PlayerTools;

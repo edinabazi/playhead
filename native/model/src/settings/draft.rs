@@ -109,7 +109,6 @@ impl SettingsDraft {
         draft.app_transparency != saved.app_transparency
             || draft.reduce_motion != saved.reduce_motion
             || draft.theme != saved.theme
-            || draft.layout != saved.layout
             || draft.tools != saved.tools
     }
 

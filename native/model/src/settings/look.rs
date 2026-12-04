@@ -34,17 +34,6 @@ impl ThemePreference {
     }
 }
 
-/// Where the player sits in the window.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PlayerLayout {
-    /// The player opens the page, above the track list.
-    #[default]
-    Top,
-    /// The track list fills the page and the player floats over its bottom edge.
-    Floating,
-}
-
 /// Reads a value, falling back to its default when it is missing, null or not one we know.
 pub(crate) fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
@@ -77,17 +66,13 @@ mod tests {
     struct Probe {
         #[serde(default, deserialize_with = "or_default")]
         theme: ThemePreference,
-        #[serde(default, deserialize_with = "or_default")]
-        layout: PlayerLayout,
     }
 
     #[test]
     fn unknown_values_fall_back_to_the_defaults() {
-        let probe: Probe = serde_json::from_str(r#"{"theme":"sepia","layout":null}"#).unwrap();
+        let probe: Probe = serde_json::from_str(r#"{"theme":"sepia"}"#).unwrap();
         assert_eq!(probe.theme, ThemePreference::Dark);
-        assert_eq!(probe.layout, PlayerLayout::Top);
-        let probe: Probe = serde_json::from_str(r#"{"theme":"auto","layout":"floating"}"#).unwrap();
-        assert_eq!(probe.theme, ThemePreference::Auto);
-        assert_eq!(probe.layout, PlayerLayout::Floating);
+        let probe: Probe = serde_json::from_str(r#"{"theme":null}"#).unwrap();
+        assert_eq!(probe.theme, ThemePreference::Dark);
     }
 }

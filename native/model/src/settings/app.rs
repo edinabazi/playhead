@@ -170,12 +170,6 @@ pub struct AppearanceSettings {
         skip_serializing_if = "super::look::is_default"
     )]
     pub theme: super::ThemePreference,
-    /// Player on top or floating over the list. Native only.
-    #[serde(
-        deserialize_with = "super::look::or_default",
-        skip_serializing_if = "super::look::is_default"
-    )]
-    pub layout: super::PlayerLayout,
     /// Which of Lyrics, the equalizer and the level meters the player offers. Native only.
     #[serde(
         rename = "playerTools",
@@ -207,7 +201,6 @@ impl Default for AppearanceSettings {
             reduce_motion: false,
             window_corner_radius: 49.0,
             theme: super::ThemePreference::default(),
-            layout: super::PlayerLayout::default(),
             tools: super::PlayerTools::default(),
             extra: Extra::new(),
         }
