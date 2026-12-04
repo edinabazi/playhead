@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    canvas, div, prelude::*, px, App, Bounds, ElementId, Entity, IntoElement, MouseButton,
+    canvas, div, prelude::*, px, App, Bounds, ElementId, Entity, Hsla, IntoElement, MouseButton,
     ParentElement, Pixels, RenderOnce, Styled, Window,
 };
 use playhead_model::motion::scrub::Scrub;
@@ -70,15 +70,13 @@ impl RenderOnce for VolumeScrubber {
         };
         let color = motion::mix(theme::muted(), theme::ink(), frame.lit);
         let width = VOLUME_WIDTH;
-        let preview = div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(px(frame.preview.0 * width))
-            .w(px(frame.preview.1 * width))
-            .rounded(px(theme::RADIUS_FULL))
-            .bg(theme::hover_tint())
-            .opacity(frame.preview_opacity);
+        let preview = band(
+            frame.preview.0 * width,
+            frame.preview.1 * width,
+            width,
+            theme::hover_tint(),
+        )
+        .opacity(frame.preview_opacity);
         let scrubber = div()
             .id("volume")
             .relative()
@@ -102,17 +100,7 @@ impl RenderOnce for VolumeScrubber {
                 .inset_0(),
             )
             .child(preview)
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left_0()
-                    .w(px(frame.fill * width))
-                    // GPUI clips to a rectangle, so the fill carries the pill's rounding.
-                    .rounded(px(theme::RADIUS_FULL))
-                    .bg(theme::wash_tint()),
-            )
+            .child(band(0.0, frame.fill * width, width, theme::wash_tint()))
             .child(
                 div()
                     .id("mute")
@@ -164,6 +152,29 @@ impl RenderOnce for VolumeScrubber {
             .child(scrubber)
             .children(bubble)
     }
+}
+
+/// A straight-edged span of the pill from `left`, `width` wide. Electron clips plain rectangles
+/// to the rounded pill; GPUI clips only to rectangles, so the span instead clips a whole pill
+/// to itself: its ends curve only where they meet the pill's.
+fn band(left: f32, width: f32, pill: f32, color: Hsla) -> gpui_kit::Div {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(left))
+        .w(px(width))
+        .overflow_hidden()
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(-left))
+                .w(px(pill))
+                .rounded(px(theme::RADIUS_FULL))
+                .bg(color),
+        )
 }
 
 /// Hover, press and drag feed the scrubber's state and set the volume.
