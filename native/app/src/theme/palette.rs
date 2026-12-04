@@ -43,7 +43,8 @@ pub struct Palette {
     pub segment_thumb: Hsla,
     /// `shadow-raised`: a knob or a chosen segment lifted off light surfaces. Clear in dark.
     pub shadow_raised: Hsla,
-    /// Menus over content.
+    /// Menus, tooltips and toasts over content: near-opaque, so what is under them never
+    /// competes with their words (there is no blur inside a window to soften it).
     pub glass: Hsla,
     /// Behind a dialog.
     pub scrim: Hsla,
@@ -83,7 +84,7 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
     segment_track: hex(0x131313),
     segment_thumb: hex(0x2d2d2d),
     shadow_raised: hexa(0x0000_0000),
-    glass: hexa(0x1c1c_1cb8),
+    glass: hexa(0x2222_22f5),
     scrim: hexa(0x0000_0080),
     danger: hex(0xff6467),
     brand: hex(0xffff00),
@@ -113,7 +114,7 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     segment_track: hex(0xefefef),
     segment_thumb: hex(0xffffff),
     shadow_raised: hexa(0x0000_001f),
-    glass: hexa(0xffff_ffb8),
+    glass: hexa(0xffff_fff5),
     scrim: hexa(0x0000_0033),
     danger: hex(0xc62828),
     brand: hex(0xffff00),

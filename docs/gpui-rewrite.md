@@ -414,7 +414,7 @@ and a commit.
   control (Auto, Light, Dark); dragging Transparency hides all but the slider. Shortcuts
   come from the model in Playing, Tracks and Waveform, with "or" between alternatives.
   Panes that save at once (Shortcuts, Integrations) have no footer.
-- **DS6. Menus, tooltips and toasts.** Glass, radii and the travelling menu highlight.
+- **DS6. Menus, tooltips and toasts.** All three stay in-window and share one surface: `glass` at 96 % (near-opaque, so text reads over anything), a hairline ring and the overlay shadow. There is no native blur, because GPUI's native popups only exist on macOS and Wayland, and Windows and X11 would look different. Menus are a 14 px panel with 32 px rows nested inside it, a `wash` highlight that travels between rows, hairline separators and Caption section labels. Tooltips are a smaller version of the same surface, and toasts are cards on it.
 - **DS7. Dialogs and panels.** Search, metadata, smart playlists, queue, lyrics, Sound and EQ,
   duplicates, the library browser.
 - **DS8. Light theme and sweep.** Light across every view, Lucide at a 1.5 stroke, and no

@@ -1,4 +1,4 @@
-//! `tooltip.tsx`: a dark pill beside its trigger (above by default), shown 200 ms after the
+//! `tooltip.tsx`: a small `glass` label beside its trigger (above by default), shown 200 ms after the
 //! pointer arrives, kept 16 px inside the window, and sliding 3 px into place as it fades in
 //! on spring 520/36/0.72. GPUI places tooltips at the pointer, so the pill is anchored to the
 //! trigger's bounds instead; it leaves at once (GPUI drops it) and without the 0.96 scale.
@@ -11,13 +11,13 @@ use std::time::Duration;
 
 use gpui_kit::{
     anchored, canvas, div, point, prelude::*, px, Anchor, AnyView, App, Bounds, BoxShadow, Context,
-    ElementId, Entity, Hsla, IntoElement, ParentElement, Pixels, Render, SharedString,
+    ElementId, Entity, IntoElement, ParentElement, Pixels, Render, SharedString,
     StatefulInteractiveElement, Styled, Window,
 };
 use playhead_model::motion::Transition;
 
 use super::motion::{self, Track};
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 
 const DELAY: Duration = Duration::from_millis(200);
 const MARGIN: f32 = 16.0;
@@ -100,20 +100,22 @@ impl Render for TooltipView {
         let pill = div()
             .relative()
             .whitespace_nowrap()
-            .rounded_full()
+            .rounded(px(theme::RADIUS_SM))
             .border_1()
-            .border_color(theme::white(0.10))
-            .bg(Hsla::from(gpui_kit::rgba(0x0a0a0af0)))
-            .px(px(10.0))
-            .py(px(6.0))
-            .text_size(px(11.0))
+            .border_color(theme::hairline())
+            .bg(theme::glass())
+            .px(px(theme::SPACE_3))
+            .py(px(theme::SPACE_2))
+            .text_style(TextStyle::Caption)
             .font_weight(gpui_kit::FontWeight::MEDIUM)
-            .line_height(px(11.0))
-            .text_color(theme::foreground())
+            .text_color(theme::ink())
             .font_family(theme::sans_family())
-            .shadow(vec![BoxShadow::new(px(0.0), px(25.0), theme::black(0.25))
-                .blur_radius(px(50.0))
-                .spread_radius(px(-12.0))])
+            .shadow(vec![BoxShadow::new(
+                px(0.0),
+                px(theme::SHADOW_OVERLAY_Y / 2.0),
+                theme::shadow_overlay(),
+            )
+            .blur_radius(px(theme::SHADOW_OVERLAY_BLUR / 2.0))])
             .child(text);
         let pill = motion::together(
             pill,

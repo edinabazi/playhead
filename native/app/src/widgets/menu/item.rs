@@ -1,12 +1,12 @@
-//! One `MenuItem` row: a 16 px icon, the 13 px label and the check, lit (white, bolder strokes)
-//! while it is the active or checked item.
+//! One `MenuItem` row: a 16 px icon, the footnote label and the check, lit (ink, bolder
+//! strokes) while it is the active or checked item.
 
 use gpui_kit::{
     div, prelude::*, px, FontWeight, Hsla, ParentElement, SharedString, Stateful, Styled,
 };
 
 use super::entry::{MenuItem, ITEM_HEIGHT};
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::icon_stroke;
 use crate::widgets::Icon;
 
@@ -43,19 +43,22 @@ pub fn render(item: &MenuItem, index: usize, look: Look) -> Stateful<gpui_kit::D
     let lit = look.lit.clamp(0.0, 1.0);
     // `transition-[color,stroke-width]`: the stroke can't ease, so it changes halfway.
     let stroke = if lit >= 0.5 { 2.0 } else { 1.5 };
-    let icon_color = mix(theme::text_secondary(), theme::foreground(), lit);
-    let label_color = mix(theme::menu_item_foreground(), theme::foreground(), lit);
-    let weight = if item.checked { 550.0 } else { 450.0 };
+    let icon_color = mix(theme::muted(), theme::ink(), lit);
+    let weight = if item.checked {
+        FontWeight::MEDIUM
+    } else {
+        FontWeight::NORMAL
+    };
     div()
         .id(SharedString::from(format!("menu-item-{index}")))
         .relative()
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(theme::SPACE_3))
         .h(px(ITEM_HEIGHT))
-        .px(px(8.0))
-        .rounded(px(8.0))
+        .px(px(theme::SPACE_3))
+        .rounded(px(theme::RADIUS_LG - super::entry::PADDING))
         .when(item.submenu.is_some(), |row| row.pr(px(32.0)))
         .when(item.disabled, |row| row.opacity(0.4))
         .children(
@@ -67,10 +70,9 @@ pub fn render(item: &MenuItem, index: usize, look: Look) -> Stateful<gpui_kit::D
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(theme::TEXT_SM))
-                .line_height(px(19.5))
-                .font_weight(FontWeight(weight))
-                .text_color(label_color)
+                .text_style(TextStyle::Footnote)
+                .font_weight(weight)
+                .text_color(theme::ink())
                 .child(item.label.clone()),
         )
         .when(look.check > 0.0, |row| {
@@ -81,7 +83,7 @@ pub fn render(item: &MenuItem, index: usize, look: Look) -> Stateful<gpui_kit::D
                     .w(px(width))
                     .h(px(16.0))
                     .overflow_hidden()
-                    .child(icon_stroke(Icon::Check, 16.0, theme::foreground(), 2.0)),
+                    .child(icon_stroke(Icon::Check, 16.0, theme::ink(), 2.0)),
             )
         })
         .when(item.submenu.is_some(), |row| {
@@ -90,12 +92,7 @@ pub fn render(item: &MenuItem, index: usize, look: Look) -> Stateful<gpui_kit::D
                     .absolute()
                     .right(px(8.0))
                     .top(px((ITEM_HEIGHT - 14.0) / 2.0))
-                    .child(icon_stroke(
-                        Icon::ChevronRight,
-                        14.0,
-                        theme::text_secondary(),
-                        1.8,
-                    )),
+                    .child(icon_stroke(Icon::ChevronRight, 14.0, theme::muted(), 1.8)),
             )
         })
 }

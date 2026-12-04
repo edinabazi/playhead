@@ -15,7 +15,7 @@ use super::entry::{Build, MenuEntry, MenuMotion, MenuSpec, LABEL_HEIGHT};
 use super::host::Placement;
 use super::item::{self, Look};
 use super::presence::Presence;
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::motion::now;
 
 /// Where the items were last painted: the panel's padding-box origin in the window, and each
@@ -237,10 +237,10 @@ impl MenuView {
         match entry {
             MenuEntry::Separator => div()
                 .flex_none()
-                .my(px(4.0))
-                .mx(px(-4.0))
-                .h(px(1.0))
-                .bg(theme::menu_border())
+                .my(px(theme::SPACE_2))
+                .mx(px(-super::entry::PADDING))
+                .border_t_1()
+                .border_color(theme::hairline())
                 .into_any_element(),
             MenuEntry::Label { text, detail } => div()
                 .flex()
@@ -248,16 +248,17 @@ impl MenuView {
                 .items_center()
                 .justify_between()
                 .h(px(LABEL_HEIGHT))
-                .px(px(8.0))
-                .text_size(px(theme::TEXT_XS))
-                .text_color(theme::text_secondary())
+                .px(px(theme::SPACE_3))
+                .text_style(TextStyle::Caption)
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(theme::muted())
                 .child(text.clone())
                 .children(detail.clone().map(|detail| {
                     div()
                         .font_family(theme::mono_family())
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_size(px(10.0))
-                        .text_color(theme::text_secondary().opacity(0.6))
+                        .text_color(theme::faint())
                         .child(detail)
                 }))
                 .into_any_element(),

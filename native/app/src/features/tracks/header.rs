@@ -80,7 +80,7 @@ fn columns_menu(list: &Entity<TrackList>, cx: &App) -> MenuSpec {
         .session
         .track_list;
     let visible = track_list::visible_columns(settings);
-    let mut menu = MenuSpec::new(248.0).shadow(12.0, 40.0, 0.4).label(
+    let mut menu = MenuSpec::new(248.0).label(
         "Show columns",
         Some(format!("{} visible", visible.len()).into()),
     );

@@ -8,16 +8,16 @@ use gpui_kit::{App, Hsla, SharedString, Window};
 use crate::theme;
 use crate::widgets::Icon;
 
-/// `py-2` around 13 px text on the body's 1.5 line height.
-pub const ITEM_HEIGHT: f32 = 35.5;
-/// `h-px` with `my-1`.
+/// A row, as tall as the sidebar's.
+pub const ITEM_HEIGHT: f32 = theme::ROW_SIDEBAR;
+/// A hairline with `SPACE_2` either side.
 pub const SEPARATOR_HEIGHT: f32 = 9.0;
 /// The column menu's label: `pt-2 pb-2` around 11 px text.
 pub const LABEL_HEIGHT: f32 = 32.5;
-/// `gap-0.5`.
-pub const GAP: f32 = 2.0;
-/// `p-1`.
-pub const PADDING: f32 = 4.0;
+/// Between rows.
+pub const GAP: f32 = theme::SPACE_1;
+/// Inside the panel; rows are rounded `PADDING` less than it, so the corners nest.
+pub const PADDING: f32 = theme::SPACE_2;
 
 pub type Select = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type Build = Rc<dyn Fn(&App) -> MenuSpec>;
@@ -119,25 +119,17 @@ pub enum MenuEntry {
 pub struct MenuSpec {
     pub width: f32,
     pub background: Hsla,
-    /// `0 8px 32px rgba(0,0,0,0.5)` unless a menu sets its own.
-    pub shadow: (f32, f32, f32),
     pub entries: Vec<MenuEntry>,
 }
 
 impl MenuSpec {
-    /// A `Dropdown` `width` wide on the menus' `bg-[rgba(10,10,10,0.96)]`.
+    /// A menu `width` wide on `glass`.
     pub fn new(width: f32) -> Self {
         Self {
             width,
-            background: theme::menu_background(),
-            shadow: (8.0, 32.0, 0.5),
+            background: theme::glass(),
             entries: Vec::new(),
         }
-    }
-
-    pub fn shadow(mut self, y: f32, blur: f32, alpha: f32) -> Self {
-        self.shadow = (y, blur, alpha);
-        self
     }
 
     pub fn item(mut self, item: MenuItem) -> Self {

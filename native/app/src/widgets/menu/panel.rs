@@ -1,4 +1,4 @@
-//! Drawing a `MenuView`: the panel (`rounded-xl border p-1 gap-0.5` with its shadow), the hover
+//! Drawing a `MenuView`: the panel (`glass`, a hairline edge, the overlay shadow), the hover
 //! fills under the items, and where it sits: the root at its clamped point, a submenu inside the
 //! 8 px bridge that keeps it open while the pointer crosses.
 
@@ -36,7 +36,6 @@ impl MenuView {
             .iter()
             .map(|entry| self.entry(entry, &mut index, now, cx))
             .collect();
-        let (shadow_y, blur, alpha) = spec.shadow;
         no_drag(div())
             .on_children_prepainted(move |bounds, _, _| {
                 let Some(probe) = bounds.first() else { return };
@@ -63,18 +62,17 @@ impl MenuView {
             .gap(px(super::entry::GAP))
             .w(px(spec.width))
             .p(px(super::entry::PADDING))
-            .rounded(px(12.0))
+            .rounded(px(theme::RADIUS_LG))
             .border_1()
-            .border_color(theme::menu_border())
+            .border_color(theme::hairline())
             .bg(spec.background)
-            .shadow(vec![BoxShadow {
-                color: theme::black(alpha),
-                offset: point(px(0.0), px(shadow_y)),
-                blur_radius: px(blur),
-                spread_radius: px(0.0),
-                inset: false,
-            }])
-            .text_color(theme::foreground())
+            .shadow(vec![BoxShadow::new(
+                px(0.0),
+                px(theme::SHADOW_OVERLAY_Y),
+                theme::shadow_overlay(),
+            )
+            .blur_radius(px(theme::SHADOW_OVERLAY_BLUR))])
+            .text_color(theme::ink())
             .font_family(theme::sans_family())
             // A submenu's wrapper blocks the mouse for it; blocking here too would hide the
             // pointer from the wrapper's hover.
@@ -94,8 +92,8 @@ impl MenuView {
                     .top(px(rect.top as f32))
                     .w(px(rect.width as f32))
                     .h(px(rect.height as f32))
-                    .rounded(px(8.0))
-                    .bg(theme::menu_hover())
+                    .rounded(px(theme::RADIUS_LG - super::entry::PADDING))
+                    .bg(theme::wash())
                     .opacity(opacity as f32)
             }))
             .children(entries)
