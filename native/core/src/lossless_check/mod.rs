@@ -3,7 +3,6 @@
 //! It's a heuristic: callers say "suspected", never "fake".
 
 mod cache;
-mod fft;
 mod spectrum;
 
 use std::path::Path;

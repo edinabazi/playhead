@@ -127,15 +127,23 @@ pub fn spec(list: &Entity<TrackList>, state: &RowMenuState, cx: &App) -> MenuSpe
                 file_manager_label(),
                 RowAction::ShowInFolder(id.clone()),
             ))
-            .item(item(list, Icon::Info, "Metadata", RowAction::Metadata(vec![id])));
+            .item(item(
+                list,
+                Icon::AudioWaveform,
+                "Spectrogram",
+                RowAction::Spectrogram(id.clone()),
+            ))
+            .item(item(
+                list,
+                Icon::Info,
+                "Metadata",
+                RowAction::Metadata(vec![id]),
+            ));
     } else if ids.len() > 1 && state.file_actions {
         let label = format!("Edit Metadata ({} tracks)", ids.len());
-        menu = menu.separator().item(item(
-            list,
-            Icon::Info,
-            &label,
-            RowAction::Metadata(ids),
-        ));
+        menu = menu
+            .separator()
+            .item(item(list, Icon::Info, &label, RowAction::Metadata(ids)));
     }
     menu
 }

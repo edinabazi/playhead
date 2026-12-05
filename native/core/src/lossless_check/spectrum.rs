@@ -3,7 +3,7 @@
 //! lossless file keeps that hole: the spectrum falls off a cliff and stays at the noise floor.
 //! Real recordings roll off gradually, so the test is for a cliff, not for quiet highs.
 
-use super::fft::fft;
+use crate::fft::fft;
 
 /// Samples per spectrum frame: 10.8 Hz bins at 44.1 kHz.
 pub const FRAME: usize = 4096;

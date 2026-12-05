@@ -16,6 +16,8 @@ playhead-core = { path = "../core" }
 playhead-model = { path = "../model" }
 # Pinned exactly: gpui-pre is a snapshot and can change between releases.
 gpui-kit = "=0.12.0"
+# The spectrogram picture is handed to GPUI as raw pixels in an `image::Frame`.
+image = { version = "0.25", default-features = false }
 rust-embed = "8.14.0"
 anyhow = "1.0.105"
 serde = { version = "1", features = ["derive"] }

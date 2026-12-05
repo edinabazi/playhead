@@ -1,4 +1,4 @@
-//! A plain in-place radix-2 FFT, enough for one spectrum per file.
+//! A plain in-place radix-2 FFT, for the lossless check and the spectrogram.
 
 use std::f64::consts::PI;
 

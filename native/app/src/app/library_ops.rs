@@ -10,7 +10,9 @@ use playhead_model::paths::documents_dir;
 use playhead_model::scan::METADATA_VERSION;
 
 use super::PlayheadApp;
-use crate::features::library::{DuplicatesDialog, LosslessCheckDialog, MissingFilesDialog};
+use crate::features::library::{
+    DuplicatesDialog, LosslessCheckDialog, MissingFilesDialog, SpectrogramDialog,
+};
 use crate::stores::toasts::ToastKind;
 use crate::stores::{ScanEvent, ScanKind, ScanStore};
 
@@ -289,6 +291,16 @@ impl PlayheadApp {
         let Ok(views) = &self.views else { return };
         let (library, playback) = (views.library.clone(), views.playback.clone());
         let dialog = cx.new(|cx| LosslessCheckDialog::new(&library, playback, window, cx));
+        self.show_dialog(dialog, window, cx);
+    }
+
+    pub(super) fn open_spectrogram(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(views) = &self.views else { return };
+        let library = views.library.clone();
+        let Ok(Some(track)) = library.read(cx).store().track(id) else {
+            return;
+        };
+        let dialog = cx.new(|cx| SpectrogramDialog::new(&library, track, window, cx));
         self.show_dialog(dialog, window, cx);
     }
 

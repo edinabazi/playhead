@@ -42,6 +42,7 @@ pub enum RowAction {
     ViewAlbum(String),
     ShowInFolder(String),
     Metadata(Vec<String>),
+    Spectrogram(String),
 }
 
 /// What the list hands to the app: playback, the queue and the metadata editor.
@@ -54,6 +55,8 @@ pub enum TrackListEvent {
     PlayNext(Vec<String>),
     PlayLater(Vec<String>),
     Metadata(Vec<String>),
+    /// Draw one file's spectrogram.
+    Spectrogram(String),
     /// Remove several tracks from a playlist, after confirming.
     RemoveFromPlaylist {
         ids: Vec<String>,
@@ -198,6 +201,7 @@ impl TrackList {
             RowAction::PlayNext(ids) => cx.emit(TrackListEvent::PlayNext(ids)),
             RowAction::PlayLater(ids) => cx.emit(TrackListEvent::PlayLater(ids)),
             RowAction::Metadata(ids) => cx.emit(TrackListEvent::Metadata(ids)),
+            RowAction::Spectrogram(id) => cx.emit(TrackListEvent::Spectrogram(id)),
             RowAction::ToggleFavorite(id) => {
                 edit(cx, Box::new(move |shell| toggle_favorite(shell, &id)))
             }

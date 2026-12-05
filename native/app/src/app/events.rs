@@ -166,6 +166,7 @@ impl PlayheadApp {
                 playback.add_to_queue(ids, QueuePosition::Later, cx)
             }),
             TrackListEvent::Metadata(ids) => self.metadata_dialog(ids, window, cx),
+            TrackListEvent::Spectrogram(id) => self.open_spectrogram(id, window, cx),
             TrackListEvent::RemoveFromPlaylist { ids, playlist_id } => {
                 self.remove_tracks_dialog(ids.clone(), playlist_id.clone(), window, cx)
             }
