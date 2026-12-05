@@ -9,8 +9,8 @@ mod smart_playlist;
 mod track;
 
 pub use collections::{
-    LibraryFolder, LibraryPlaylist, LibraryTag, MarkerColor, SelectedSource, SourceType,
-    TrackMarker,
+    lenient_selected_source, LibraryFolder, LibraryPlaylist, LibraryTag, MarkerColor,
+    SelectedSource, SourceType, TrackMarker,
 };
 pub use smart_playlist::{
     FieldKind, MatchMode, SmartPlaylist, SmartPlaylistField, SmartPlaylistOperator,

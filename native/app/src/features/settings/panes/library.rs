@@ -1,7 +1,6 @@
 //! Library: how it's listed, what gets scanned, the watched folders and network sources.
 
 use gpui_kit::{div, px, Context, IntoElement, ParentElement, SharedString, Styled};
-use playhead_model::records::{SelectedSource, SourceType};
 use playhead_model::settings::LibraryMode;
 
 use super::{choose, position, toggle};
@@ -19,7 +18,6 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
     vec![
         listing(this, cx),
         super::scanning::section(this, cx),
-        care(cx),
         section("Watched folders", watched_folders(this, cx)),
         section("Network sources", network_sources(this, cx)),
     ]
@@ -48,30 +46,6 @@ fn listing(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Section {
         ));
     }
     section("Listing", items)
-}
-
-/// Where the care tools went: a page of their own in the sidebar.
-fn care(cx: &mut Context<SettingsDialog>) -> Section {
-    let entity = cx.entity();
-    section(
-        "Library care",
-        vec![button(
-            "open-library-health",
-            "Library health",
-            "Duplicates, missing files, lossless checks and analysis, on their own page",
-            "Open",
-            ButtonVariant::Secondary,
-            Box::new(move |_, window, cx| {
-                entity.update(cx, |this, cx| {
-                    let page = SelectedSource::new(SourceType::LibraryHealth, None);
-                    this.library
-                        .update(cx, |library, cx| library.select(page, cx));
-                    this.close(window, cx);
-                })
-            }),
-        )
-        .also("duplicates missing files relink lossless fake flac analyse analysis bpm waveform")],
-    )
 }
 
 fn count(n: usize, one: &str, many: &str, none: &str) -> String {

@@ -4,6 +4,7 @@
 pub enum SettingsCategory {
     General,
     Library,
+    Health,
     Playback,
     Sound,
     Dj,
@@ -14,9 +15,10 @@ pub enum SettingsCategory {
 }
 
 impl SettingsCategory {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::General,
         Self::Library,
+        Self::Health,
         Self::Playback,
         Self::Sound,
         Self::Dj,
@@ -30,6 +32,7 @@ impl SettingsCategory {
         match self {
             Self::General => "General",
             Self::Library => "Library",
+            Self::Health => "Library health",
             Self::Playback => "Playback",
             Self::Sound => "Sound",
             Self::Dj => "DJ",
@@ -44,6 +47,7 @@ impl SettingsCategory {
         match self {
             Self::General => "How Playhead starts and runs, and what it shares.",
             Self::Library => "Your folders, what gets scanned and how it's listed.",
+            Self::Health => "Duplicates, missing files, lossless checks and analysis.",
             Self::Playback => "What happens between, during and after tracks.",
             Self::Sound => "How audio reaches your output.",
             Self::Dj => "Hot cues, loops and jumps, and how keys and BPM read.",

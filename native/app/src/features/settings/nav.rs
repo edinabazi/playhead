@@ -19,6 +19,7 @@ pub fn category_icon(category: SettingsCategory) -> Icon {
     match category {
         SettingsCategory::General => Icon::Settings,
         SettingsCategory::Library => Icon::FolderOpen,
+        SettingsCategory::Health => Icon::Activity,
         SettingsCategory::Playback => Icon::Play,
         SettingsCategory::Sound => Icon::Volume2,
         SettingsCategory::Dj => Icon::Disc3,

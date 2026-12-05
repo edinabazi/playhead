@@ -13,10 +13,11 @@ use playhead_model::settings::{AdvancedAction, AppSettings, SettingsCategory};
 use playhead_model::shell::ShellKey;
 use playhead_model::source;
 
+use super::panes::CareTool;
 use super::{panes, rows, search};
 use crate::features::dialogs::Accept;
 use crate::platform::login_item::{self, LoginItem};
-use crate::stores::{IntegrationsStore, LibraryStore, PlaybackStore};
+use crate::stores::{AnalysisQueue, HealthStore, IntegrationsStore, LibraryStore, PlaybackStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::Icon;
 use crate::widgets::modal::CloseHandler;
@@ -41,6 +42,17 @@ pub struct SettingsHooks {
     pub sync_network_source: Accept<String>,
     pub remove_network_source: Accept<String>,
     pub advanced: Accept<AdvancedAction>,
+    /// Opens a Library health window (duplicates, missing files, the lossless check).
+    pub care: Accept<CareTool>,
+}
+
+/// The stores the panes read and change.
+pub struct SettingsStores {
+    pub library: Entity<LibraryStore>,
+    pub integrations: Entity<IntegrationsStore>,
+    pub playback: Entity<PlaybackStore>,
+    pub health: Entity<HealthStore>,
+    pub analysis: Entity<AnalysisQueue>,
 }
 
 pub struct SettingsDialog {
@@ -48,6 +60,9 @@ pub struct SettingsDialog {
     pub(super) integrations: Entity<IntegrationsStore>,
     /// For Sound's output devices.
     pub(super) playback: Entity<PlaybackStore>,
+    /// Library health's counts, and the analysis it can start.
+    pub(super) health: Entity<HealthStore>,
+    pub(super) analysis: Entity<AnalysisQueue>,
     pub(super) soundcloud_callback_input: Entity<InputState>,
     pub(super) query: Entity<InputState>,
     pub(super) category: SettingsCategory,
@@ -78,15 +93,22 @@ impl Focusable for SettingsDialog {
 
 impl SettingsDialog {
     pub fn new(
-        library: Entity<LibraryStore>,
-        integrations: Entity<IntegrationsStore>,
-        playback: Entity<PlaybackStore>,
+        stores: SettingsStores,
         hooks: SettingsHooks,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let SettingsStores {
+            library,
+            integrations,
+            playback,
+            health,
+            analysis,
+        } = stores;
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         cx.observe(&integrations, |_, _, cx| cx.notify()).detach();
+        cx.observe(&health, |_, _, cx| cx.notify()).detach();
+        cx.observe(&analysis, |_, _, cx| cx.notify()).detach();
         cx.observe(&playback, |this: &mut Self, playback, cx| {
             let playback = playback.read(cx);
             let seen = (
@@ -118,6 +140,8 @@ impl SettingsDialog {
             library,
             integrations,
             playback,
+            health,
+            analysis,
             soundcloud_callback_input,
             query,
             category: SettingsCategory::General,

@@ -21,7 +21,7 @@ struct Written<'a> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Read {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::records::lenient_selected_source")]
     selected_source: Option<SelectedSource>,
     session: Option<SessionSettings>,
 }

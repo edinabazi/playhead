@@ -14,13 +14,13 @@ use playhead_model::sidebar;
 
 use super::group::DraggedGroup;
 use super::groups::{self, GroupContext};
+use crate::widgets::pill::SelectionPill;
 use super::SidebarHeader;
 use crate::features::queue::{QueueEvent, QueuePanel};
-use crate::stores::{HealthStore, IntegrationsStore, LibraryStore};
+use crate::stores::{IntegrationsStore, LibraryStore};
 use crate::theme;
 use crate::widgets::disclosure::Disclosure;
 use crate::widgets::motion::now;
-use crate::widgets::pill::SelectionPill;
 use crate::window::no_drag;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,7 +47,6 @@ pub enum SidebarEvent {
 pub struct Sidebar {
     library: Entity<LibraryStore>,
     integrations: Entity<IntegrationsStore>,
-    health: Entity<HealthStore>,
     collapsed: HashSet<SidebarGroupId>,
     /// Each group's open/close animation (`SidebarDisclosure`).
     disclosures: HashMap<SidebarGroupId, Disclosure>,
@@ -56,7 +55,7 @@ pub struct Sidebar {
     drag_order: Option<Vec<SidebarGroupId>>,
     dragged_group: Option<SidebarGroupId>,
     pill: SelectionPill,
-    _observe: [Subscription; 4],
+    _observe: [Subscription; 3],
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -65,14 +64,12 @@ impl Sidebar {
     pub fn new(
         library: Entity<LibraryStore>,
         integrations: Entity<IntegrationsStore>,
-        health: Entity<HealthStore>,
         queue: Entity<QueuePanel>,
         cx: &mut Context<Self>,
     ) -> Self {
         let observe = [
             cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe(&integrations, |_, _, cx| cx.notify()),
-            cx.observe(&health, |_, _, cx| cx.notify()),
             cx.subscribe(&queue, |_, _, event: &QueueEvent, cx| {
                 let QueueEvent::SaveAsPlaylist(ids) = event;
                 cx.emit(SidebarEvent::SaveQueueAsPlaylist(ids.clone()));
@@ -81,7 +78,6 @@ impl Sidebar {
         Self {
             library,
             integrations,
-            health,
             collapsed: HashSet::new(),
             disclosures: HashMap::new(),
             queue,
@@ -185,7 +181,6 @@ impl Render for Sidebar {
             sidebar: sidebar.clone(),
             library,
             integrations: self.integrations.clone(),
-            health: self.health.clone(),
             dragged: self.dragged_group,
             disclosures: self.disclosures.clone(),
             pill: self.pill.probe(),
@@ -195,7 +190,6 @@ impl Render for Sidebar {
             .filter(|id| *id != SidebarGroupId::Soundcloud || show_soundcloud)
             .map(|id| groups::render(id, self.is_collapsed(id), &context, cx))
             .collect::<Vec<_>>();
-        let health = groups::health_item(&context, cx);
         let probe = context.pill.container();
         let pill = self.pill.render(now(), window);
         div()
@@ -224,16 +218,6 @@ impl Render for Sidebar {
                             .children(pill)
                             .children(groups),
                     ),
-            )
-            // Library health stays at the foot, apart from what the library holds.
-            .child(
-                no_drag(div())
-                    .flex_none()
-                    .pt(px(theme::SPACE_3))
-                    .pb(px(theme::SPACE_4))
-                    .border_t_1()
-                    .border_color(theme::hairline())
-                    .child(health),
             )
             .into_any_element()
     }

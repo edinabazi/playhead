@@ -1,22 +1,22 @@
-//! The Library health page's requests, and counting again once a care dialog closes.
+//! Settings › Library health's windows, and counting again once one closes.
 
 use gpui_kit::{Context, DismissEvent, Entity, EventEmitter, Window};
 
 use super::PlayheadApp;
-use crate::features::health::{HealthEvent, HealthPage};
+use crate::features::settings::CareTool;
 
 impl PlayheadApp {
-    pub(super) fn on_health(
+    /// Opens a care window over Settings.
+    pub(super) fn open_care_tool(
         &mut self,
-        _: &Entity<HealthPage>,
-        event: &HealthEvent,
+        tool: CareTool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match event {
-            HealthEvent::Duplicates => self.open_duplicates(window, cx),
-            HealthEvent::MissingFiles => self.open_missing_files(window, cx),
-            HealthEvent::LosslessCheck => self.open_lossless_check(window, cx),
+        match tool {
+            CareTool::Duplicates => self.open_duplicates(window, cx),
+            CareTool::MissingFiles => self.open_missing_files(window, cx),
+            CareTool::LosslessCheck => self.open_lossless_check(window, cx),
         }
     }
 

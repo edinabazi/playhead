@@ -2,9 +2,7 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::{
-    prelude::*, AnyElement, App, ClickEvent, Context, Entity, IntoElement, ParentElement, Window,
-};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, IntoElement, ParentElement, Window};
 use playhead_model::actions::{add_to_collection, CollectionKind};
 use playhead_model::records::{SelectedSource, SourceType};
 use playhead_model::settings::{LibraryMode, SidebarGroupId};
@@ -13,17 +11,16 @@ use super::folders::folder_items;
 use super::group::{GroupAction, SidebarGroup};
 use super::item::{sidebar_empty, DropHandler, SidebarItem};
 use super::menus;
-use super::view::{Sidebar, SidebarEvent};
-use crate::stores::{HealthStore, IntegrationsStore, LibraryStore};
-use crate::widgets::disclosure::Disclosure;
 use crate::widgets::pill::PillProbe;
+use super::view::{Sidebar, SidebarEvent};
+use crate::stores::{IntegrationsStore, LibraryStore};
+use crate::widgets::disclosure::Disclosure;
 use crate::widgets::Icon;
 
 pub struct GroupContext {
     pub sidebar: Entity<Sidebar>,
     pub library: Entity<LibraryStore>,
     pub integrations: Entity<IntegrationsStore>,
-    pub health: Entity<HealthStore>,
     /// The group whose header is being dragged.
     pub dragged: Option<SidebarGroupId>,
     pub disclosures: HashMap<SidebarGroupId, Disclosure>,
@@ -153,18 +150,6 @@ fn library_group(collapsed: bool, context: &GroupContext, cx: &mut Context<Sideb
         return group.child(sidebar_empty(empty)).into_any_element();
     }
     group.children(folder_items(context, cx)).into_any_element()
-}
-
-/// Library health, at the sidebar's foot under every group, with how many things want a look
-/// once there are any. Outside the groups' scroll, so it draws its own selected wash.
-pub fn health_item(context: &GroupContext, cx: &App) -> AnyElement {
-    let problems = context.health.read(cx).counts().problems().unwrap_or(0);
-    let selected = context.library.read(cx).shell().selected_source.as_ref();
-    SidebarItem::new("library-health", Icon::Activity, "Library health")
-        .when(problems > 0, |item| item.detail(problems.to_string()))
-        .active(is_source(selected, SourceType::LibraryHealth, None))
-        .on_click(context.select(SelectedSource::new(SourceType::LibraryHealth, None)))
-        .into_any_element()
 }
 
 fn playlists_group(

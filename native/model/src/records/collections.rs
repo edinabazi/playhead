@@ -49,8 +49,6 @@ pub enum SourceType {
     LibraryAlbum,
     LibraryTracks,
     SmartPlaylist,
-    /// The library's care page: duplicates, missing files, lossless checks, analysis.
-    LibraryHealth,
 }
 
 impl SourceType {
@@ -69,7 +67,6 @@ impl SourceType {
             Self::LibraryAlbum => "library-album",
             Self::LibraryTracks => "library-tracks",
             Self::SmartPlaylist => "smart-playlist",
-            Self::LibraryHealth => "library-health",
         }
     }
 }
@@ -99,6 +96,38 @@ impl SelectedSource {
 
     pub fn is(&self, kind: SourceType, id: &str) -> bool {
         self.kind == kind && self.id.as_deref() == Some(id)
+    }
+}
+
+/// A saved selection this app can't read (a kind of page it doesn't have, such as an earlier
+/// build's `library-health`) loads as no selection instead of failing what holds it.
+pub fn lenient_selected_source<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<SelectedSource>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+}
+
+#[cfg(test)]
+mod lenient_tests {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Holder {
+        #[serde(default, deserialize_with = "lenient_selected_source")]
+        selected: Option<SelectedSource>,
+    }
+
+    #[test]
+    fn an_unknown_kind_of_page_reads_as_no_selection() {
+        let unknown: Holder =
+            serde_json::from_str(r#"{"selected":{"type":"library-health"}}"#).unwrap();
+        assert!(unknown.selected.is_none());
+        let known: Holder =
+            serde_json::from_str(r#"{"selected":{"type":"playlist","id":"p"}}"#).unwrap();
+        assert!(known.selected.unwrap().is(SourceType::Playlist, "p"));
+        let none: Holder = serde_json::from_str(r#"{"selected":null}"#).unwrap();
+        assert!(none.selected.is_none());
     }
 }
 

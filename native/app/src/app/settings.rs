@@ -9,7 +9,7 @@ use playhead_model::settings::{AdvancedAction, SessionSettings};
 
 use super::PlayheadApp;
 use crate::features::dialogs::{ConfirmDialog, NetworkSourceDialog};
-use crate::features::settings::{SettingsDialog, SettingsHooks};
+use crate::features::settings::{SettingsDialog, SettingsHooks, SettingsStores};
 use crate::stores::ToastStore;
 
 fn toast(toasts: &Entity<ToastStore>, text: impl Into<String>, tone: Tone, cx: &mut App) {
@@ -23,9 +23,13 @@ impl PlayheadApp {
             return;
         }
         let Ok(views) = &self.views else { return };
-        let library = views.library.clone();
-        let integrations = views.integrations.clone();
-        let playback = views.playback.clone();
+        let stores = SettingsStores {
+            library: views.library.clone(),
+            integrations: views.integrations.clone(),
+            playback: views.playback.clone(),
+            health: views.health.clone(),
+            analysis: views.analysis.clone(),
+        };
         let app = cx.entity().downgrade();
         let hooks = SettingsHooks {
             preview_transparency: Rc::new({
@@ -81,13 +85,19 @@ impl PlayheadApp {
                         .ok();
                 }
             }),
-            advanced: Rc::new(move |action, window, cx| {
-                app.update(cx, |this, cx| this.advanced_action(action, window, cx))
+            advanced: Rc::new({
+                let app = app.clone();
+                move |action, window, cx| {
+                    app.update(cx, |this, cx| this.advanced_action(action, window, cx))
+                        .ok();
+                }
+            }),
+            care: Rc::new(move |tool, window, cx| {
+                app.update(cx, |this, cx| this.open_care_tool(tool, window, cx))
                     .ok();
             }),
         };
-        let dialog =
-            cx.new(|cx| SettingsDialog::new(library, integrations, playback, hooks, window, cx));
+        let dialog = cx.new(|cx| SettingsDialog::new(stores, hooks, window, cx));
         self.show_dialog(dialog, window, cx);
     }
 

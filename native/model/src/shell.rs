@@ -56,7 +56,7 @@ pub struct LibraryShell {
     pub smart_playlists: Vec<SmartPlaylist>,
     #[serde(default, deserialize_with = "null_default")]
     pub track_keys: BTreeMap<String, String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::records::lenient_selected_source")]
     pub selected_source: Option<SelectedSource>,
     #[serde(default, deserialize_with = "null_default")]
     pub settings: AppSettings,

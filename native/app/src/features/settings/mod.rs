@@ -7,4 +7,5 @@ mod rows;
 mod search;
 mod transparency;
 
-pub use dialog::{SettingsDialog, SettingsHooks};
+pub use dialog::{SettingsDialog, SettingsHooks, SettingsStores};
+pub use panes::CareTool;

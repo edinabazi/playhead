@@ -6,6 +6,7 @@ mod appearance;
 mod data;
 mod dj;
 mod general;
+mod health;
 mod library;
 mod playback;
 mod scanning;
@@ -14,6 +15,8 @@ mod sound;
 
 use gpui_kit::{App, Context, Window};
 use playhead_model::settings::{AppSettings, SettingsCategory};
+
+pub use health::CareTool;
 
 use super::dialog::SettingsDialog;
 use super::rows::Section;
@@ -27,6 +30,7 @@ pub fn sections(
     match category {
         SettingsCategory::General => general::sections(this, cx),
         SettingsCategory::Library => library::sections(this, cx),
+        SettingsCategory::Health => health::sections(this, cx),
         SettingsCategory::Playback => playback::sections(this, cx),
         SettingsCategory::Sound => sound::sections(this, cx),
         SettingsCategory::Dj => dj::sections(this, cx),
