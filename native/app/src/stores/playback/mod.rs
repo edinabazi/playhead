@@ -102,8 +102,8 @@ pub struct PlaybackStore {
     /// Async SoundCloud stream resolution generation and in-flight task.
     sc_resolve_gen: u64,
     _sc_resolve_task: Option<Task<()>>,
-    /// Track ID most recently recorded into play history, to avoid double-counting pause/resume.
-    last_recorded_play_id: Option<String>,
+    /// The loaded track and whether it has been added to Recently Played yet.
+    play_recorded: Option<(String, bool)>,
     _integrations_sub: Subscription,
 }
 
@@ -195,7 +195,7 @@ impl PlaybackStore {
             _airplay_transcode_task: None,
             sc_resolve_gen: 0,
             _sc_resolve_task: None,
-            last_recorded_play_id: None,
+            play_recorded: None,
             _integrations_sub: integrations_observer,
         };
         this.restore_session(cx);

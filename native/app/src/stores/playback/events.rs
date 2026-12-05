@@ -65,16 +65,7 @@ impl PlaybackStore {
         if self.player.status().playing && self.last_position_save.elapsed() >= POSITION_SAVE {
             self.remember_position(cx);
         }
-        if self.player.status().playing {
-            if let Some(track) = self.track.as_ref().filter(|t| !t.is_remote()) {
-                if self.last_recorded_play_id.as_deref() != Some(track.id.as_str()) {
-                    let id = track.id.clone();
-                    self.last_recorded_play_id = Some(id.clone());
-                    self.library
-                        .update(cx, |library, cx| library.record_play(&id, cx));
-                }
-            }
-        }
+        self.record_play_once_heard(cx);
         let status = self.player.status();
         if *status != before {
             cx.notify();
@@ -218,5 +209,32 @@ impl PlaybackStore {
             track_id,
         );
         self.follow(next, true, cx);
+    }
+}
+
+impl PlaybackStore {
+    /// Adds the playing track to Recently Played once it has been heard long enough to count
+    /// (`history::counts_as_play`), once per time it is loaded.
+    fn record_play_once_heard(&mut self, cx: &mut Context<Self>) {
+        let Some(track) = self.track.as_ref().filter(|track| !track.is_remote()) else {
+            return;
+        };
+        let status = self.player.status();
+        if !status.playing {
+            return;
+        }
+        match &self.play_recorded {
+            Some((id, _)) if *id == track.id => {}
+            _ => self.play_recorded = Some((track.id.clone(), false)),
+        }
+        let duration = if status.duration > 0.0 { status.duration } else { track.duration };
+        let heard = playhead_model::history::counts_as_play(status.position, duration);
+        if let Some((id, recorded @ false)) = self.play_recorded.as_mut() {
+            if heard {
+                *recorded = true;
+                let id = id.clone();
+                self.library.update(cx, |library, cx| library.record_play(&id, cx));
+            }
+        }
     }
 }

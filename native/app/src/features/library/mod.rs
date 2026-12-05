@@ -4,6 +4,7 @@ mod browser;
 mod collection_art;
 mod detail_header;
 mod duplicates;
+mod file_paths;
 mod missing_files;
 
 pub use browser::LibraryBrowser;

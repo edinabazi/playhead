@@ -26,15 +26,20 @@ pub fn count(count: u64, singular: &str, plural: &str) -> String {
 }
 
 /// The Duplicate tracks dialog's description.
-pub fn duplicates_summary(groups: usize, copies: usize, file_manager: &str) -> String {
+pub fn duplicates_summary(groups: usize, copies: usize, can_trash: bool) -> String {
     if groups == 0 {
         return "No duplicates found. Tracks match when artist, title and length agree.".into();
     }
-    format!(
-        "{groups} {} copies ({copies} extra {}). Nothing is deleted; remove copies in {file_manager}.",
+    let found = format!(
+        "{groups} {} copies ({copies} extra {}).",
         if groups == 1 { "track has" } else { "tracks have" },
         if copies == 1 { "file" } else { "files" },
-    )
+    );
+    if can_trash {
+        format!("{found} The best copy is listed first. A copy you move to the Trash leaves the library too.")
+    } else {
+        format!("{found} The best copy is listed first.")
+    }
 }
 
 #[cfg(test)]
@@ -52,10 +57,11 @@ mod tests {
     #[test]
     fn describes_duplicates() {
         assert_eq!(
-            duplicates_summary(1, 2, "Finder"),
-            "1 track has copies (2 extra files). Nothing is deleted; remove copies in Finder."
+            duplicates_summary(1, 2, false),
+            "1 track has copies (2 extra files). The best copy is listed first."
         );
-        assert!(duplicates_summary(0, 0, "Finder").starts_with("No duplicates"));
+        assert!(duplicates_summary(2, 2, true).ends_with("leaves the library too."));
+        assert!(duplicates_summary(0, 0, true).starts_with("No duplicates"));
     }
 }
 

@@ -1,6 +1,8 @@
-//! The Duplicate tracks dialog (`DuplicatesDialog.tsx`): groups of likely copies with
-//! audio-quality comparison ("Best" indicator), playback preview, reveal in Finder, and
-//! safe remove-from-library cleanup (never deletes files on disk).
+//! The Duplicate tracks dialog: one card per song with copies, its copies listed from the best
+//! sounding down (lossless, then bit depth, sample rate, size). Each copy can be previewed,
+//! shown in Finder or moved to the Trash, which takes it out of the library for good (a copy
+//! only removed from the library would come back on the next rescan); "Keep best" trashes all
+//! but the first. Where there is no Trash, copies can only be removed from the library.
 
 use std::rc::Rc;
 
@@ -12,19 +14,22 @@ use playhead_model::actions::Tone;
 use playhead_model::format;
 use playhead_model::records::LibraryTrack;
 
-use crate::platform::file_manager_name;
+use super::file_paths::{file_name, short_folder};
+use crate::platform::{file_manager_name, trash};
 use crate::stores::{LibraryStore, PlaybackStore};
 use crate::theme::{self, TextStyle, TypeStyled};
+use crate::widgets::button::ButtonSize;
 use crate::widgets::modal::{self, CloseHandler, Frame};
-use crate::widgets::{Icon, IconButton};
+use crate::widgets::{Button, ButtonVariant, Icon, IconButton};
 
-const WIDTH: f32 = 680.0;
+const WIDTH: f32 = 720.0;
 /// The header and padding around the list, which takes the rest of 80 % of the window.
 const CHROME_HEIGHT: f32 = 140.0;
 const MIN_LIST_HEIGHT: f32 = 120.0;
-/// A copy's play, show, and remove buttons.
-const ACTION: f32 = 24.0;
-const ACTION_ICON: f32 = 12.0;
+/// A copy's preview, show and trash buttons.
+const ACTION: f32 = 28.0;
+const ACTION_ICON: f32 = 14.0;
+const BADGE_TEXT: f32 = 10.0;
 
 pub struct DuplicatesDialog {
     groups: Vec<Vec<LibraryTrack>>,
@@ -41,21 +46,26 @@ impl Focusable for DuplicatesDialog {
     }
 }
 
-/// Ranks duplicate copies by audio fidelity so the highest-quality copy can be highlighted:
-/// lossless > lossy, then bit depth, then sample rate, then file size.
+/// Ranks copies by fidelity: lossless over lossy, then bit depth, sample rate and file size.
 fn quality_score(track: &LibraryTrack) -> (u8, u8, u32, u64) {
-    let fmt = track
+    let format = track
         .audio_format
         .as_deref()
         .unwrap_or("")
         .to_ascii_uppercase();
     let lossless = u8::from(matches!(
-        fmt.as_str(),
-        "FLAC" | "WAV" | "AIFF" | "AIF" | "ALAC" | "DSF" | "DFF" | "DSD"
+        format.as_str(),
+        "FLAC" | "WAV" | "AIFF" | "AIF" | "ALAC" | "DSF" | "DFF" | "DSD" | "WV" | "APE"
     ));
     let bits = track.bit_depth.unwrap_or(0);
-    let rate = track.sample_rate.map(|r| r.round() as u32).unwrap_or(0);
-    let size = track.file_size.map(|s| s.max(0.0) as u64).unwrap_or(0);
+    let rate = track
+        .sample_rate
+        .map(|rate| rate.round() as u32)
+        .unwrap_or(0);
+    let size = track
+        .file_size
+        .map(|size| size.max(0.0) as u64)
+        .unwrap_or(0);
     (lossless, bits, rate, size)
 }
 
@@ -65,26 +75,23 @@ fn format_bytes(bytes: f64) -> String {
     } else if bytes >= 1024.0 {
         format!("{:.0} KB", bytes / 1024.0)
     } else {
-        format!("{:.0} B", bytes)
+        format!("{bytes:.0} B")
     }
 }
 
 fn quality_summary(track: &LibraryTrack) -> String {
     let mut parts = Vec::new();
-    if let Some(fmt) = track.audio_format.as_deref().filter(|s| !s.is_empty()) {
-        parts.push(fmt.to_string());
+    if let Some(format) = track.audio_format.as_deref().filter(|s| !s.is_empty()) {
+        parts.push(format.to_string());
     }
-    if let Some(bits) = track.bit_depth.filter(|&b| b > 1) {
+    if let Some(bits) = track.bit_depth.filter(|&bits| bits > 1) {
         parts.push(format!("{bits}-bit"));
     }
-    if let Some(sr) = track.sample_rate.filter(|&r| r > 0.0) {
-        parts.push(format::sample_rate(sr));
+    if let Some(rate) = track.sample_rate.filter(|&rate| rate > 0.0) {
+        parts.push(format::sample_rate(rate));
     }
-    if let Some(size) = track.file_size.filter(|&s| s > 0.0) {
+    if let Some(size) = track.file_size.filter(|&size| size > 0.0) {
         parts.push(format_bytes(size));
-    }
-    if parts.is_empty() {
-        parts.push(format::duration(track.duration));
     }
     parts.join(" · ")
 }
@@ -117,97 +124,236 @@ impl DuplicatesDialog {
         }
     }
 
-    fn remove_copy(&mut self, track_id: &str, cx: &mut Context<Self>) {
-        let id = track_id.to_string();
-        self.playback
-            .update(cx, |playback, cx| playback.forget(std::slice::from_ref(&id), cx));
+    /// Moves each copy's file to the Trash (or, without one, only forgets it) and takes it out
+    /// of the library. Copies whose file couldn't be trashed stay, with the reason in a toast.
+    fn discard(&mut self, tracks: Vec<LibraryTrack>, cx: &mut Context<Self>) {
+        let use_trash = trash::supported();
+        let mut gone = Vec::new();
+        let mut failed = None;
+        for track in &tracks {
+            if !use_trash {
+                gone.push(track.id.clone());
+                continue;
+            }
+            let path = std::path::Path::new(&track.path);
+            // A file that is already gone only needs forgetting.
+            match path.exists().then(|| trash::move_to_trash(path)) {
+                Some(Err(error)) => failed = Some((file_name(&track.path), error)),
+                _ => gone.push(track.id.clone()),
+            }
+        }
+        if !gone.is_empty() {
+            self.playback
+                .update(cx, |playback, cx| playback.forget(&gone, cx));
+        }
+        let message = match (&failed, gone.len()) {
+            (Some((name, error)), _) => format!("Couldn't move “{name}” to the Trash: {error}"),
+            (None, 1) if use_trash => {
+                format!("Moved “{}” to the Trash", file_name(&tracks[0].path))
+            }
+            (None, n) if use_trash => format!("Moved {n} copies to the Trash"),
+            (None, 1) => "Removed the copy from the library".to_string(),
+            (None, n) => format!("Removed {n} copies from the library"),
+        };
+        let tone = if failed.is_some() {
+            Tone::Error
+        } else {
+            Tone::Success
+        };
+        let ids = gone.clone();
         self.library.update(cx, |library, cx| {
-            library.delete_tracks_from_library(std::slice::from_ref(&id), cx);
-            library.toast(
-                "Removed duplicate copy from library (file kept on disk).".to_string(),
-                Tone::Success,
-                cx,
-            );
+            library.delete_tracks_from_library(&ids, cx);
+            library.toast(message, tone, cx);
         });
         for group in &mut self.groups {
-            group.retain(|track| track.id != id);
+            group.retain(|track| !gone.contains(&track.id));
         }
         self.groups.retain(|group| group.len() > 1);
         cx.notify();
     }
 
-    fn track_line(
+    fn copy_row(
         &self,
         track: &LibraryTrack,
-        is_best: bool,
+        best: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let info = quality_summary(track);
-        let (id, remove_id, path) = (track.id.clone(), track.id.clone(), track.path.clone());
+        let (id, path) = (track.id.clone(), track.path.clone());
+        let discarded = track.clone();
         let playback = self.playback.clone();
+        let (discard_icon, discard_tip) = if trash::supported() {
+            (Icon::Trash, "Move to Trash".to_string())
+        } else {
+            (
+                Icon::X,
+                "Remove from library (a rescan adds it back)".to_string(),
+            )
+        };
+        let action = |name: &str, icon: Icon| {
+            IconButton::new(SharedString::from(format!("dup-{name}-{}", track.id)), icon)
+                .size(ACTION)
+                .icon_size(ACTION_ICON)
+        };
         div()
             .flex()
             .items_center()
-            .gap(px(theme::SPACE_3))
-            .min_h(px(theme::CONTROL))
+            .gap(px(theme::SPACE_5))
             .px(px(theme::SPACE_6))
-            .text_style(TextStyle::Caption)
-            .text_color(theme::muted())
+            .py(px(theme::SPACE_4))
             .child(
                 div()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .font_family(theme::mono_family())
-                    .child(track.path.clone()),
-            )
-            .when(is_best, |row| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .px(px(theme::SPACE_2))
-                        .py(px(1.0))
-                        .rounded(px(theme::RADIUS_XS))
-                        .bg(theme::wash_tint())
-                        .text_size(px(10.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::brand())
-                        .child("Best"),
-                )
-            })
-            .child(div().flex_none().child(info))
-            .child(
-                IconButton::new(SharedString::from(format!("play-{id}")), Icon::Play)
-                    .size(ACTION)
-                    .icon_size(ACTION_ICON)
-                    .title("Preview")
-                    .on_click(move |_, _, cx| {
-                        playback.update(cx, |playback, cx| {
-                            playback.play_from_list(&id, vec![id.clone()], cx)
-                        })
-                    }),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(theme::SPACE_3))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_style(TextStyle::Footnote)
+                                    .text_color(theme::ink())
+                                    .child(file_name(&track.path)),
+                            )
+                            .when(best, |line| line.child(best_badge())),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_style(TextStyle::Caption)
+                            .text_color(theme::faint())
+                            .child(short_folder(&track.path)),
+                    ),
             )
             .child(
-                IconButton::new(
-                    SharedString::from(format!("show-{path}")),
-                    Icon::FolderSearch,
-                )
-                .size(ACTION)
-                .icon_size(ACTION_ICON)
-                .title(format!("Show in {}", file_manager_name()))
-                .on_click(move |_, _, cx| cx.reveal_path(std::path::Path::new(&path))),
+                div()
+                    .flex_none()
+                    .text_style(TextStyle::Caption)
+                    .text_color(if best { theme::ink() } else { theme::muted() })
+                    .child(quality_summary(track)),
             )
             .child(
-                IconButton::new(
-                    SharedString::from(format!("remove-{remove_id}")),
-                    Icon::Trash,
-                )
-                .size(ACTION)
-                .icon_size(ACTION_ICON)
-                .title("Remove from library (keeps file on disk)")
-                .on_click(cx.listener(move |this, _, _, cx| this.remove_copy(&remove_id, cx))),
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .child(action("play", Icon::Play).tooltip("Preview").on_click(
+                        move |_, _, cx| {
+                            playback.update(cx, |playback, cx| {
+                                playback.play_from_list(&id, vec![id.clone()], cx)
+                            })
+                        },
+                    ))
+                    .child(
+                        action("show", Icon::FolderSearch)
+                            .tooltip(format!("Show in {}", file_manager_name()))
+                            .on_click(move |_, _, cx| cx.reveal_path(std::path::Path::new(&path))),
+                    )
+                    .child(
+                        action("discard", discard_icon)
+                            .tooltip(discard_tip)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.discard(vec![discarded.clone()], cx)
+                            })),
+                    ),
             )
     }
+
+    fn group_card(
+        &self,
+        index: usize,
+        group: &[LibraryTrack],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let first = &group[0];
+        let top = quality_score(first);
+        let differs = group.iter().any(|track| quality_score(track) != top);
+        let rest: Vec<LibraryTrack> = group[1..].to_vec();
+        let keep_label = if differs { "Keep Best" } else { "Keep One" };
+        let artist = first.display_artist().to_string();
+        let byline = if artist.is_empty() {
+            format::duration(first.duration)
+        } else {
+            format!("{artist} · {}", format::duration(first.duration))
+        };
+        let rows: Vec<_> = group
+            .iter()
+            .enumerate()
+            .map(|(row, track)| {
+                self.copy_row(track, differs && row == 0, cx)
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .flex_none()
+            .rounded(px(theme::RADIUS_MD))
+            .border_1()
+            .border_color(theme::hairline())
+            .bg(theme::card())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_5))
+                    .px(px(theme::SPACE_6))
+                    .pt(px(theme::SPACE_5))
+                    .pb(px(theme::SPACE_4))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_style(TextStyle::BodyMedium)
+                                    .text_color(theme::ink())
+                                    .child(first.display_title().to_string()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_style(TextStyle::Caption)
+                                    .text_color(theme::muted())
+                                    .child(format!("{byline} · {} copies", group.len())),
+                            ),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("dup-keep-{index}")), keep_label)
+                            .variant(ButtonVariant::Secondary)
+                            .size(ButtonSize::Small)
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.discard(rest.clone(), cx)),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .border_t_1()
+                    .border_color(theme::hairline())
+                    .flex()
+                    .flex_col()
+                    .children(rows),
+            )
+    }
+}
+
+fn best_badge() -> impl IntoElement {
+    div()
+        .flex_none()
+        .px(px(theme::SPACE_2 + 1.0))
+        .rounded(px(theme::RADIUS_XS))
+        .bg(theme::alpha(theme::brand(), 0.16))
+        .text_size(px(BADGE_TEXT))
+        .line_height(px(16.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::brand())
+        .child("BEST")
 }
 
 impl Render for DuplicatesDialog {
@@ -217,50 +363,13 @@ impl Render for DuplicatesDialog {
             this.update(cx, |_, cx| cx.emit(DismissEvent)).ok();
         });
         let copies: usize = self.groups.iter().map(|group| group.len() - 1).sum();
-        let summary = format::duplicates_summary(self.groups.len(), copies, file_manager_name());
+        let summary = format::duplicates_summary(self.groups.len(), copies, trash::supported());
         let max_height = f32::from(window.viewport_size().height) * 0.8 - CHROME_HEIGHT;
-        let groups_data = self.groups.clone();
-        // Each group is a card like a settings section: the song on top, a hairline, then
-        // one line per copy sorted from highest to lowest fidelity.
-        let groups: Vec<_> = groups_data
+        let groups = self.groups.clone();
+        let cards: Vec<_> = groups
             .iter()
-            .map(|group| {
-                let first = &group[0];
-                let top_score = quality_score(first);
-                let distinct_quality = group.iter().any(|t| quality_score(t) != top_score);
-                let lines: Vec<_> = group
-                    .iter()
-                    .enumerate()
-                    .map(|(index, track)| {
-                        self.track_line(track, distinct_quality && index == 0, cx)
-                    })
-                    .collect();
-                div()
-                    .flex_none()
-                    .rounded(px(theme::RADIUS_MD))
-                    .border_1()
-                    .border_color(theme::hairline())
-                    .bg(theme::card())
-                    .child(
-                        div()
-                            .px(px(theme::SPACE_6))
-                            .pt(px(theme::SPACE_5))
-                            .pb(px(theme::SPACE_4))
-                            .text_style(TextStyle::BodyMedium)
-                            .text_color(theme::ink())
-                            .truncate()
-                            .child(format!("{} — {}", first.artist, first.title)),
-                    )
-                    .child(
-                        div()
-                            .border_t_1()
-                            .border_color(theme::hairline())
-                            .py(px(theme::SPACE_3))
-                            .flex()
-                            .flex_col()
-                            .children(lines),
-                    )
-            })
+            .enumerate()
+            .map(|(index, group)| self.group_card(index, group, cx).into_any_element())
             .collect();
         let panel = div()
             .track_focus(&self.focus)
@@ -272,16 +381,18 @@ impl Render for DuplicatesDialog {
                 }
             }))
             .child(modal::header("Duplicate tracks", summary, close.clone()))
-            .child(
-                modal::body()
-                    .id("duplicate-groups")
-                    .max_h(px(max_height.max(MIN_LIST_HEIGHT)))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap(px(theme::SPACE_5))
-                    .children(groups),
-            );
+            .when(!cards.is_empty(), |panel| {
+                panel.child(
+                    modal::body()
+                        .id("duplicate-groups")
+                        .max_h(px(max_height.max(MIN_LIST_HEIGHT)))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme::SPACE_5))
+                        .children(cards),
+                )
+            });
         modal::modal(Frame::dialog(WIDTH), panel, close, cx.entity_id(), cx)
     }
 }
