@@ -114,6 +114,7 @@ impl SettingsDraft {
             || draft.exclusive_mode != saved.exclusive_mode
             || draft.auto_sample_rate != saved.auto_sample_rate
             || draft.memory_play != saved.memory_play
+            || draft.dop_output != saved.dop_output
             || draft.resampler_quality != saved.resampler_quality
             || draft.replay_gain_mode != saved.replay_gain_mode
     }
@@ -192,6 +193,7 @@ impl SettingsDraft {
         saved.exclusive_mode = draft.exclusive_mode;
         saved.auto_sample_rate = draft.auto_sample_rate;
         saved.memory_play = draft.memory_play;
+        saved.dop_output = draft.dop_output;
         saved.resampler_quality = draft.resampler_quality;
         saved.replay_gain_mode = draft.replay_gain_mode;
         if !draft.remember_track_positions {

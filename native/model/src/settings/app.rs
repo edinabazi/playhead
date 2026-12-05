@@ -215,6 +215,9 @@ pub struct PlaybackSettings {
     /// Pre-load local audio files into RAM before playback. Native only.
     #[serde(default, skip_serializing_if = "is_false")]
     pub memory_play: bool,
+    /// Send DSD files to a DoP-capable DAC as DoP while exclusive mode holds it. Native only.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dop_output: bool,
     /// Resampler filter precision when conversion is required. Native only.
     #[serde(default, skip_serializing_if = "is_default_quality")]
     pub resampler_quality: ResamplerQuality,
@@ -245,6 +248,7 @@ impl Default for PlaybackSettings {
             exclusive_mode: false,
             auto_sample_rate: false,
             memory_play: false,
+            dop_output: false,
             resampler_quality: ResamplerQuality::default(),
             replay_gain_mode: ReplayGainMode::default(),
             crossfeed_enabled: false,

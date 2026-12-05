@@ -100,7 +100,10 @@ impl Render for SignalPathPopover {
                 .as_deref()
                 .filter(|s| !s.is_empty())
                 .unwrap_or("Audio");
-            if path.is_dsd {
+            if path.is_dsd && path.dop_active {
+                let dsd = path.dsd_rate_label.as_deref().unwrap_or("DSD");
+                format!("{dsd} · native DSD, sent as DoP")
+            } else if path.is_dsd {
                 let dsd = path.dsd_rate_label.as_deref().unwrap_or("DSD");
                 format!(
                     "{dsd} → {} PCM",
@@ -183,7 +186,10 @@ impl Render for SignalPathPopover {
         if path.crossfade_active {
             dsp_parts.push("Crossfading".into());
         }
-        let dsp_detail = if dsp_parts.is_empty() {
+        let dsp_detail = if path.dop_active {
+            dsp_parts.clear();
+            "Bypassed: DoP goes out untouched (no volume or EQ)".into()
+        } else if dsp_parts.is_empty() {
             "Bypassed (unity gain)".into()
         } else {
             dsp_parts.join(" · ")
@@ -273,6 +279,9 @@ fn output_detail(path: &SignalPath) -> String {
         (Some(bits), false) => tags.push(format!("{bits}-bit integer to DAC")),
         (Some(bits), true) => tags.push(format!("{bits}-bit float to DAC")),
         (None, _) => {}
+    }
+    if path.dop_active {
+        tags.push("DoP".into());
     }
     if path.os_processing {
         tags.push("macOS speaker processing".into());

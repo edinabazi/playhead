@@ -42,6 +42,8 @@ pub struct SignalPath {
     /// Exclusive mode was asked for but another app holds the device.
     pub exclusive_blocked: bool,
     pub integer_mode: bool,
+    /// DSD reaches the DAC as DoP, bit for bit.
+    pub dop_active: bool,
     /// Bits per sample the DAC is fed at, when CoreAudio reports it.
     pub output_bit_depth: Option<u8>,
     pub float_output: bool,
@@ -51,6 +53,10 @@ pub struct SignalPath {
 
 impl SignalPath {
     pub fn quality(&self, normalization_active: bool) -> SignalQuality {
+        // DoP only goes out when the DAC is fed the DSD bits untouched.
+        if self.dop_active {
+            return SignalQuality::BitPerfect;
+        }
         let altered = self.is_dsd
             || self.resampler_active
             || self.dsp_active

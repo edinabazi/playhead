@@ -95,6 +95,10 @@ impl DspChain {
     }
 
     /// Whether the last processed block passed through untouched.
+    pub(super) fn muted(&self) -> bool {
+        self.settings.muted
+    }
+
     pub(super) fn was_exact(&self) -> bool {
         self.exact
     }

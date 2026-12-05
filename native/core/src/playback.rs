@@ -17,9 +17,11 @@ use serde::Serialize;
 use signalsmith_stretch::Stretch;
 
 mod chain;
+mod dop;
 mod signal_path;
 
 use chain::DspChain;
+use dop::DopStamp;
 pub use signal_path::{SignalPath, SignalQuality};
 use crate::coreaudio_hal::{self, HalStatus, HogGuard};
 use crate::decode::AudioFile;
@@ -92,6 +94,8 @@ pub struct AudiophileConfig {
     pub memory_play: bool,
     /// Resampler filter precision when conversion is required.
     pub resampler_quality: ResamplerQuality,
+    /// Send DSD files to the DAC as DoP (DSD over PCM) when exclusive mode allows it.
+    pub dop: bool,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -553,6 +557,8 @@ struct CallbackState {
     dsp: DspChain,
     transport: f64,
     transport_step: f64,
+    /// Set while the output carries DoP: samples are DoP words that must reach the DAC exactly.
+    dop: Option<DopStamp>,
 }
 
 impl CallbackState {
@@ -620,6 +626,8 @@ impl CallbackState {
         // While pausing, only consume what the fade-out needs.
         let budget = if playing {
             frames
+        } else if self.dop.is_some() {
+            0
         } else {
             ((self.transport / self.transport_step).ceil() as usize).min(frames)
         };
@@ -660,26 +668,32 @@ impl CallbackState {
         self.scratch[filled * CHANNELS..frames * CHANNELS].fill(0.0);
 
         let block = &mut self.scratch[..frames * CHANNELS];
-        let deepest = self.dsp.process(block);
-
-        let target = if playing { 1.0 } else { 0.0 };
         let mut peak_left = 0.0f32;
         let mut peak_right = 0.0f32;
-        for frame in block.as_chunks_mut::<CHANNELS>().0 {
-            if self.transport != target {
-                self.transport = if target > self.transport {
-                    (self.transport + self.transport_step).min(1.0)
-                } else {
-                    (self.transport - self.transport_step).max(0.0)
-                };
+        let mut deepest = 0.0;
+        if let Some(stamp) = self.dop.as_mut() {
+            // DoP words reach the DAC exactly: no volume, EQ or fades, and silence when muted.
+            stamp.stamp(block, if self.dsp.muted() { 0 } else { filled });
+            self.transport = if playing { 1.0 } else { 0.0 };
+        } else {
+            deepest = self.dsp.process(block);
+            let target = if playing { 1.0 } else { 0.0 };
+            for frame in block.as_chunks_mut::<CHANNELS>().0 {
+                if self.transport != target {
+                    self.transport = if target > self.transport {
+                        (self.transport + self.transport_step).min(1.0)
+                    } else {
+                        (self.transport - self.transport_step).max(0.0)
+                    };
+                }
+                if self.transport < 1.0 {
+                    let gain = self.transport as f32;
+                    frame[0] *= gain;
+                    frame[1] *= gain;
+                }
+                peak_left = peak_left.max(frame[0].abs());
+                peak_right = peak_right.max(frame[1].abs());
             }
-            if self.transport < 1.0 {
-                let gain = self.transport as f32;
-                frame[0] *= gain;
-                frame[1] *= gain;
-            }
-            peak_left = peak_left.max(frame[0].abs());
-            peak_right = peak_right.max(frame[1].abs());
         }
 
         let shared = &self.shared;
@@ -760,6 +774,8 @@ struct Output {
     device_id: Option<cpal::DeviceId>,
     running: bool,
     hal_status: HalStatus,
+    /// The stream carries DoP words.
+    dop: bool,
     /// RAII CoreAudio Hog Mode guard — releases the DAC automatically when `Output` is dropped.
     _hog: Option<HogGuard>,
 }
@@ -771,12 +787,15 @@ impl Output {
         preferred: Option<&str>,
         source_rate: Option<u32>,
         audiophile: AudiophileConfig,
+        dop: bool,
     ) -> Result<Self> {
+        // DoP needs the DAC clocked at exactly the DoP rate, whatever the rate setting.
+        let auto_sample_rate = audiophile.auto_sample_rate || dop;
         let (hog, mut hal_status) = coreaudio_hal::prepare_output(
             preferred,
             source_rate,
             audiophile.exclusive_mode,
-            audiophile.auto_sample_rate,
+            auto_sample_rate,
         );
         let device = preferred
             .and_then(|wanted| {
@@ -791,7 +810,7 @@ impl Output {
         let supported = device
             .default_output_config()
             .map_err(|error| CoreError::Other(error.to_string()))?;
-        let sample_rate = if hal_status.transport.supports_direct_hal() && audiophile.auto_sample_rate {
+        let sample_rate = if hal_status.transport.supports_direct_hal() && auto_sample_rate {
             hal_status.hardware_rate.unwrap_or_else(|| supported.sample_rate())
         } else {
             supported.sample_rate()
@@ -799,6 +818,9 @@ impl Output {
         let channels = supported.channels() as usize;
         if channels == 0 || sample_rate == 0 {
             return Err(CoreError::Other("Unusable audio output configuration".into()));
+        }
+        if dop && !dop::format_carries_dop(supported.sample_format(), channels) {
+            return Err(CoreError::Unsupported("the output format can't carry DoP".into()));
         }
         let capacity = ((sample_rate as f64 * RING_SECONDS).ceil() as usize) * CHANNELS;
         let (samples, samples_consumer) = rtrb::RingBuffer::<f32>::new(capacity);
@@ -823,6 +845,7 @@ impl Output {
             }),
             transport: 0.0,
             transport_step: 1.0 / (TRANSPORT_FADE_SECONDS * sample_rate as f64),
+            dop: dop.then(DopStamp::default),
         };
 
         let mut config = supported.config();
@@ -844,6 +867,11 @@ impl Output {
             .map(|description| description.name().to_string())
             .unwrap_or_else(|_| "Audio output".into());
         coreaudio_hal::settle_output_format(&mut hal_status);
+        if dop && !dop::output_carries_dop(&hal_status, sample_rate, source_rate.unwrap_or(0)) {
+            return Err(CoreError::Unsupported(
+                "the DAC isn't held exclusively at the DoP rate in a 24-bit integer format".into(),
+            ));
+        }
         shared.sample_rate.store(sample_rate, Ordering::Relaxed);
         shared.stream_failed.store(false, Ordering::Relaxed);
         shared.emit(PlaybackEvent::Output {
@@ -861,6 +889,7 @@ impl Output {
             device_id: device.id().ok(),
             running: false,
             hal_status,
+            dop,
             _hog: hog,
         })
     }
@@ -1263,7 +1292,10 @@ impl Engine {
                     if let Some(next) = self.next_track.as_mut() {
                         next.pipeline = None;
                     }
-                    if self.track.is_some() {
+                    if self.dop_mode_changed() {
+                        let resume = self.consumed_position();
+                        self.rebuild_output(Some(resume));
+                    } else if self.track.is_some() {
                         let resume = self.consumed_position();
                         self.restart_at(resume);
                     }
@@ -1282,7 +1314,7 @@ impl Engine {
                     self.audiophile = config;
                     let hal_changed = prev.exclusive_mode != config.exclusive_mode
                         || prev.auto_sample_rate != config.auto_sample_rate;
-                    if hal_changed && self.output.is_some() {
+                    if (hal_changed || self.dop_mode_changed()) && self.output.is_some() {
                         let resume = self.track.as_ref().map(|_| self.consumed_position());
                         self.rebuild_output(resume);
                     } else if prev.resampler_quality != config.resampler_quality && self.track.is_some() {
@@ -1385,37 +1417,26 @@ impl Engine {
 
     fn finish_load(
         &mut self,
-        file: AudioFile,
+        mut file: AudioFile,
         memory_buffered: bool,
         token: u64,
         position: f64,
         fallback_duration: Option<f64>,
     ) {
+        let dop = self.wants_dop(&file);
+        file.set_dop(dop);
         let desired_rate = file.sample_rate;
-        let needs_rate_switch = self.audiophile.auto_sample_rate
-            && self.output.as_ref().is_some_and(|out| {
-                out.hal_status.transport.supports_direct_hal() && out.sample_rate != desired_rate
-            });
-        if self.output.is_none() || needs_rate_switch {
-            // Release any existing output/hog guard before switching hardware sample rates.
-            self.output = None;
-            match Output::build(
-                &self.shared,
-                &self.host,
-                self.preferred_output_device.as_deref(),
-                Some(desired_rate),
-                self.audiophile,
-            ) {
-                Ok(output) => self.output = Some(output),
-                Err(error) => return self.fail_load(token, error),
-            }
-        }
+        let needs_rate_switch = self.output.as_ref().is_some_and(|out| {
+            out.dop != dop
+                || (self.audiophile.auto_sample_rate
+                    && out.hal_status.transport.supports_direct_hal()
+                    && out.sample_rate != desired_rate)
+        });
         let duration = file
             .duration
             .or(fallback_duration)
             .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
             .unwrap_or(0.0);
-        let sample_rate = file.sample_rate;
         let channels = file.channels;
         self.track = Some(Track {
             token,
@@ -1432,6 +1453,15 @@ impl Engine {
             decoded: Vec::new(),
             stereo: Vec::new(),
         });
+        if self.output.is_none() || needs_rate_switch {
+            // Release any existing output/hog guard before switching hardware sample rates.
+            self.output = None;
+            match self.open_output_for_track() {
+                Ok(output) => self.output = Some(output),
+                Err(error) => return self.fail_load(token, error),
+            }
+        }
+        let sample_rate = self.track.as_ref().map_or(desired_rate, |track| track.file.sample_rate);
         self.next_track = None;
         self.crossfade = None;
         self.shared.token.store(token, Ordering::Relaxed);
@@ -1458,6 +1488,15 @@ impl Engine {
         };
         if cue_start.is_some() || cue_end.is_some() {
             file.set_cue_bounds(cue_start, cue_end);
+        }
+        // Gapless only within one mode: a switch between DoP and PCM, or between DoP rates,
+        // reopens the output when the track starts.
+        file.set_dop(self.wants_dop(&file));
+        if self.output.as_ref().is_some_and(|out| {
+            out.dop != file.is_dop() || (out.dop && out.sample_rate != file.sample_rate)
+        }) {
+            self.next_track = None;
+            return;
         }
         // When Auto Sample-Rate Switching is enabled and the next track has a different sample rate,
         // let the track end cleanly so `finish_load` can switch the DAC hardware clock natively.
@@ -1561,6 +1600,7 @@ impl Engine {
             path.exclusive_mode = hal.exclusive_active;
             path.exclusive_blocked = hal.exclusive_blocked;
             path.integer_mode = hal.integer_mode;
+            path.dop_active = out.dop;
             path.output_bit_depth = hal.bit_depth;
             path.float_output = hal.float_output;
             path.os_processing = hal.os_processing;
@@ -1568,6 +1608,7 @@ impl Engine {
             path.exclusive_mode = false;
             path.exclusive_blocked = false;
             path.integer_mode = false;
+            path.dop_active = false;
             path.output_bit_depth = None;
             path.float_output = false;
             path.os_processing = false;
@@ -1760,7 +1801,8 @@ impl Engine {
 
     fn produce(&mut self) {
         // Equal-power crossfade when approaching the end of the current track with a queued next.
-        if self.crossfade_seconds > 0.0 && self.next_track.is_some() {
+        let dop = self.output.as_ref().is_some_and(|out| out.dop);
+        if self.crossfade_seconds > 0.0 && !dop && self.next_track.is_some() {
             let should_crossfade = self.crossfade.is_some()
                 || self.track.as_ref().is_some_and(|t| {
                     t.duration > self.crossfade_seconds * 1.5
@@ -2011,14 +2053,7 @@ impl Engine {
 
     fn rebuild_output(&mut self, resume_at: Option<f64>) {
         self.output = None;
-        let source_rate = self.track.as_ref().map(|t| t.file.sample_rate);
-        match Output::build(
-            &self.shared,
-            &self.host,
-            self.preferred_output_device.as_deref(),
-            source_rate,
-            self.audiophile,
-        ) {
+        match self.open_output_for_track() {
             Ok(output) => {
                 self.output = Some(output);
                 self.output_retry_at = None;

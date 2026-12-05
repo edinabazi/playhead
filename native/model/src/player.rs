@@ -119,6 +119,7 @@ impl Player {
                 auto_sample_rate: settings.auto_sample_rate,
                 memory_play: settings.memory_play,
                 resampler_quality: settings.resampler_quality,
+                dop: settings.dop_output,
             });
         }
     }

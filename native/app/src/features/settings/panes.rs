@@ -129,6 +129,15 @@ pub fn playback(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyE
             playback.auto_sample_rate,
             toggle(|p| &mut p.auto_sample_rate, cx),
         ));
+        if playback.exclusive_mode {
+            engine.push(switch_row(
+                "dop-output",
+                "DSD as DoP",
+                "Send DSD untouched to DACs that decode DoP; volume and EQ don't apply",
+                playback.dop_output,
+                toggle(|p| &mut p.dop_output, cx),
+            ));
+        }
     }
     let rg_mode_index = usize::from(playback.replay_gain_mode == ReplayGainMode::Album);
     let entity_rg = cx.entity();
