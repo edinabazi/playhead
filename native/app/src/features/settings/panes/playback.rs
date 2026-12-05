@@ -1,7 +1,9 @@
 //! Playback: between tracks, loudness, and picking up where you left off.
 
 use gpui_kit::Context;
-use playhead_model::settings::{set_remember_positions, ReplayGainMode, CROSSFADE_STEPS};
+use playhead_model::settings::{
+    set_remember_positions, DoubleClick, ReplayGainMode, CROSSFADE_STEPS,
+};
 
 use super::{choose, position, toggle};
 use crate::features::settings::dialog::SettingsDialog;
@@ -9,11 +11,25 @@ use crate::features::settings::rows::{index_of, section, segmented, switch, Sect
 
 const CROSSFADE_WIDTH: f32 = 44.0;
 const MODE_WIDTH: f32 = 62.0;
+const DOUBLE_CLICK_WIDTH: f32 = 74.0;
 
 pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<Section> {
     let playback = this.saved(cx).playback.clone();
     let modes = vec![ReplayGainMode::Track, ReplayGainMode::Album];
+    let clicks = DoubleClick::ALL.to_vec();
     let playing = vec![
+        segmented(
+            "double-click",
+            "Double-click a track",
+            "Play the list from there, play it next, or add it to the queue",
+            DoubleClick::ALL.map(DoubleClick::label),
+            position(&clicks, &playback.double_click),
+            DOUBLE_CLICK_WIDTH,
+            choose(cx, clicks.clone(), |s, click| {
+                s.playback.double_click = click
+            }),
+        )
+        .also("double click row enter queue"),
         segmented(
             "crossfade",
             "Crossfade",

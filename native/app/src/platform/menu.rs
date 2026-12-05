@@ -2,6 +2,8 @@
 //! only on macOS and hides the window on close so playback keeps going; the Dock icon brings it
 //! back. Electron's Reload, Developer Tools and zoom items have no meaning here and are left out.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{actions, App, KeyBinding, Menu, MenuItem, SystemMenuType, Window};
 
@@ -30,22 +32,32 @@ fn with_window(cx: &mut App, act: impl FnOnce(&mut Window)) {
     }
 }
 
+/// Settings › General's "Keep playing when the window closes", copied here for the window's
+/// close handler, which runs outside the app's view.
+static KEEP_PLAYING_ON_CLOSE: AtomicBool = AtomicBool::new(true);
+
+pub fn set_keep_playing_on_close(keep: bool) {
+    KEEP_PLAYING_ON_CLOSE.store(keep, Ordering::Relaxed);
+}
+
 /// Hides the app instead of closing the window, so playback keeps going: on macOS the Dock icon
 /// brings it back, on Windows the tray does. GPUI cannot hide a window on Linux, so there the
-/// window closes and the app quits.
+/// window closes and the app quits, as it does everywhere when Settings › General says not to
+/// keep playing.
 pub fn close_window(cx: &mut App) {
-    if cfg!(target_os = "macos") {
-        cx.hide();
-    } else if cfg!(target_os = "windows") {
-        hide_into_tray(cx);
-    } else {
+    if !close_keeps_running() {
         cx.quit();
+    } else if cfg!(target_os = "macos") {
+        cx.hide();
+    } else {
+        hide_into_tray(cx);
     }
 }
 
 /// Whether closing the window keeps the app running (and the window, hidden).
 pub fn close_keeps_running() -> bool {
     cfg!(any(target_os = "macos", target_os = "windows"))
+        && KEEP_PLAYING_ON_CLOSE.load(Ordering::Relaxed)
 }
 
 #[cfg(target_os = "windows")]

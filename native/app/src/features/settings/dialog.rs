@@ -8,13 +8,14 @@ use gpui_kit::{
     SharedString, Styled, Window,
 };
 use playhead_model::actions::Change;
+use playhead_model::scan::ScanOptions;
 use playhead_model::settings::{AdvancedAction, AppSettings, SettingsCategory};
 use playhead_model::shell::ShellKey;
 use playhead_model::source;
 
 use super::{panes, rows, search};
 use crate::features::dialogs::Accept;
-use crate::stores::{IntegrationsStore, LibraryStore};
+use crate::stores::{IntegrationsStore, LibraryStore, PlaybackStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::Icon;
 use crate::widgets::modal::CloseHandler;
@@ -44,6 +45,8 @@ pub struct SettingsHooks {
 pub struct SettingsDialog {
     pub(super) library: Entity<LibraryStore>,
     pub(super) integrations: Entity<IntegrationsStore>,
+    /// For Sound's output devices.
+    pub(super) playback: Entity<PlaybackStore>,
     pub(super) soundcloud_callback_input: Entity<InputState>,
     pub(super) query: Entity<InputState>,
     pub(super) category: SettingsCategory,
@@ -51,8 +54,12 @@ pub struct SettingsDialog {
     /// The transparency while its slider is held: previewed, saved when it is let go.
     pub(super) dragging_transparency: Option<f64>,
     pub(super) pill: SelectionPill,
-    /// The file formats when the dialog opened; closing with others reads every folder again.
-    opened_formats: Vec<String>,
+    /// What a scan reads when the dialog opened (formats, ignored folders, folder artwork);
+    /// closing with anything else reads every folder again.
+    opened_scan: ScanOptions,
+    /// The output devices and the chosen one when last drawn; playback redraws the dialog
+    /// only when these change, not on every tick.
+    outputs_seen: (usize, Option<String>),
     focus: FocusHandle,
 }
 
@@ -68,12 +75,26 @@ impl SettingsDialog {
     pub fn new(
         library: Entity<LibraryStore>,
         integrations: Entity<IntegrationsStore>,
+        playback: Entity<PlaybackStore>,
         hooks: SettingsHooks,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         cx.observe(&integrations, |_, _, cx| cx.notify()).detach();
+        cx.observe(&playback, |this: &mut Self, playback, cx| {
+            let playback = playback.read(cx);
+            let seen = (
+                playback.output_devices().len(),
+                playback.selected_output_device().map(str::to_string),
+            );
+            if seen != this.outputs_seen {
+                this.outputs_seen = seen;
+                cx.notify();
+            }
+        })
+        .detach();
+        playback.update(cx, |playback, cx| playback.refresh_output_devices(cx));
         let soundcloud_callback_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Paste playhead://soundcloud/callback?code=…")
         });
@@ -86,23 +107,19 @@ impl SettingsDialog {
         .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let opened_formats = library
-            .read(cx)
-            .shell()
-            .settings
-            .library
-            .enabled_audio_extensions
-            .clone();
+        let opened_scan = ScanOptions::from_settings(&library.read(cx).shell().settings.library);
         Self {
             library,
             integrations,
+            playback,
             soundcloud_callback_input,
             query,
             category: SettingsCategory::General,
             hooks,
             dragging_transparency: None,
             pill: SelectionPill::default(),
-            opened_formats,
+            opened_scan,
+            outputs_seen: (0, None),
             focus,
         }
     }
@@ -147,8 +164,9 @@ impl SettingsDialog {
         if self.previewing() {
             self.commit_transparency(window, cx);
         }
-        // A change of file formats reads every folder again, as Electron's library save does.
-        let rescan = self.saved(cx).library.enabled_audio_extensions != self.opened_formats;
+        // A change to what a scan reads reads every folder again, as Electron's library save
+        // does for file formats.
+        let rescan = ScanOptions::from_settings(&self.saved(cx).library) != self.opened_scan;
         let hook = self.hooks.rescan.clone();
         cx.emit(DismissEvent);
         if rescan {

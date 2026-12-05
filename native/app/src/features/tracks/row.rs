@@ -13,6 +13,7 @@ use playhead_model::harmonic::{HarmonicMatchMode, MatchStrength};
 use playhead_model::list::DropEdge;
 use playhead_model::motion::Transition;
 use playhead_model::records::LibraryTrack;
+use playhead_model::settings::{BpmRange, KeyNotation};
 use playhead_model::track_list::TrackColumn;
 
 use super::drag::DraggedTracks;
@@ -43,6 +44,9 @@ pub struct TrackRow {
     pub track: LibraryTrack,
     pub layout: Rc<ColumnLayout>,
     pub musical_key: Option<String>,
+    /// How keys and tempos read (Settings › DJ).
+    pub notation: KeyNotation,
+    pub bpm_range: BpmRange,
     pub active: bool,
     pub playing: bool,
     /// The list's last play/pause flip, which this row animates if it is the active one.
@@ -156,7 +160,12 @@ impl TrackRow {
     }
 
     fn text_cell(&self, column: TrackColumn, width: Option<f32>) -> impl IntoElement {
-        let text = column.format(&self.track, self.musical_key.as_deref());
+        let text = column.format_as(
+            &self.track,
+            self.musical_key.as_deref(),
+            self.notation,
+            self.bpm_range,
+        );
         let highlight_cell = self.harmonic_mode != HarmonicMatchMode::Off
             && !self.active
             && ((column == TrackColumn::Bpm && self.bpm_matched)
@@ -260,7 +269,7 @@ impl RenderOnce for TrackRow {
                 let id = track_id.clone();
                 list.update(cx, |list, cx| {
                     if double {
-                        list.run(RowAction::Play(id), cx);
+                        list.double_click(id, cx);
                     } else {
                         list.select(
                             index,

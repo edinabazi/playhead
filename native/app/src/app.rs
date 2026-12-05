@@ -5,6 +5,7 @@
 mod dialogs;
 mod editors;
 mod events;
+mod general;
 mod health;
 mod library_ops;
 mod mini_player;
@@ -71,7 +72,10 @@ struct Views {
     lyrics_panel: Entity<LyricsPanel>,
     _watcher: Entity<FolderWatcher>,
     _now_playing: Option<Entity<NowPlaying>>,
-    _menubar: Option<Entity<MenuBarController>>,
+    /// The menu bar icon, while Settings › General shows it.
+    menubar: Option<Entity<MenuBarController>>,
+    /// What the menu bar's mini player button does, kept to start the icon again.
+    toggle_mini: Rc<dyn Fn(&mut App)>,
     _discord: Entity<DiscordPresence>,
 }
 
@@ -102,6 +106,8 @@ pub struct PlayheadApp {
     widened_for_sound: Option<(f32, f32)>,
     /// `(width without the card, until)` while the window resizes for the Sound card.
     sound_resize: Option<(f32, std::time::Instant)>,
+    /// Settings › General as last applied, so a change to another setting leaves it alone.
+    applied_general: Option<playhead_model::settings::GeneralSettings>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -276,8 +282,17 @@ impl PlayheadApp {
                         });
                     });
                 });
-                let menubar =
-                    MenuBarController::start(library.clone(), playback.clone(), on_toggle_mini, cx);
+                let general = library.read(cx).shell().settings.general.clone();
+                crate::platform::menu::set_keep_playing_on_close(general.keep_playing_on_close);
+                let menubar = general.menu_bar_icon.then(|| {
+                    MenuBarController::start(
+                        library.clone(),
+                        playback.clone(),
+                        on_toggle_mini.clone(),
+                        cx,
+                    )
+                });
+                subscriptions.push(cx.observe_in(&library, window, Self::apply_general));
                 Ok(Views {
                     library,
                     integrations,
@@ -298,7 +313,8 @@ impl PlayheadApp {
                     lyrics_panel,
                     _watcher: watcher,
                     _now_playing: now_playing,
-                    _menubar: menubar,
+                    menubar: menubar.flatten(),
+                    toggle_mini: on_toggle_mini,
                     _discord: discord,
                 })
             }
@@ -326,6 +342,7 @@ impl PlayheadApp {
             full_size_before_mini: None,
             widened_for_sound: None,
             sound_resize: None,
+            applied_general: None,
             _subscriptions: subscriptions,
         }
     }

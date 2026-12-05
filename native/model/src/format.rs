@@ -81,7 +81,11 @@ pub fn sample_rate(hz: f64) -> String {
 
 /// The player's info line (`Player.tsx`): format, bit depth / sample rate (when lossless/hi-res),
 /// bit rate and BPM, e.g. `FLAC · 24-bit / 96 kHz · 2840 kbps · 128 BPM`.
-pub fn track_info(track: &crate::records::LibraryTrack) -> Vec<String> {
+/// Tempos read in `bpm_range` (Settings › DJ).
+pub fn track_info(
+    track: &crate::records::LibraryTrack,
+    bpm_range: crate::settings::BpmRange,
+) -> Vec<String> {
     let mut parts = Vec::new();
     if track.is_soundcloud() {
         if track.bpm.is_none_or(|bpm| bpm == 0.0) {
@@ -120,7 +124,7 @@ pub fn track_info(track: &crate::records::LibraryTrack) -> Vec<String> {
         parts.push(format!("{} kbps", (rate / 1000.0).round()));
     }
     if let Some(bpm) = track.bpm.filter(|bpm| *bpm > 0.0) {
-        parts.push(format!("{} BPM", bpm.round()));
+        parts.push(format!("{} BPM", bpm_range.fold(bpm).round()));
     }
     parts
 }
@@ -138,7 +142,7 @@ mod info_tests {
             ..Default::default()
         };
         assert_eq!(
-            super::track_info(&track).join(" · "),
+            super::track_info(&track, crate::settings::BpmRange::AsDetected).join(" · "),
             "WAV · 1411 kbps · 140 BPM"
         );
 
@@ -150,7 +154,7 @@ mod info_tests {
             ..Default::default()
         };
         assert_eq!(
-            super::track_info(&hires).join(" · "),
+            super::track_info(&hires, crate::settings::BpmRange::AsDetected).join(" · "),
             "FLAC · 24-bit / 96 kHz · 2840 kbps"
         );
 
@@ -161,6 +165,9 @@ mod info_tests {
             sample_rate: Some(2_822_400.0),
             ..Default::default()
         };
-        assert_eq!(super::track_info(&dsd).join(" · "), "DSD64 · 2.8 MHz");
+        assert_eq!(
+            super::track_info(&dsd, crate::settings::BpmRange::AsDetected).join(" · "),
+            "DSD64 · 2.8 MHz"
+        );
     }
 }

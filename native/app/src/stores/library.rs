@@ -193,6 +193,24 @@ impl LibraryStore {
         cx.notify();
     }
 
+    /// Empties Recently Played.
+    pub fn clear_play_history(&mut self, cx: &mut Context<Self>) {
+        if let Err(error) = self.store.clear_play_history() {
+            log::warn!("could not clear play history: {error}");
+            return;
+        }
+        self.refresh_counts();
+        if self
+            .shell
+            .selected_source
+            .as_ref()
+            .is_some_and(|src| src.kind == playhead_model::records::SourceType::RecentlyPlayed)
+        {
+            cx.emit(LibraryEvent::ListChanged);
+        }
+        cx.notify();
+    }
+
     /// Relinks one or more moved local tracks in SQLite, preserving their IDs, playlists,
     /// favorites, tags, hot cues, and play history. Returns how many tracks were updated.
     pub fn relink_tracks(&mut self, pairs: &[(String, String)], cx: &mut Context<Self>) -> usize {

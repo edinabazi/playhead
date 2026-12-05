@@ -1,9 +1,12 @@
 //! Folder scanning and merging, ported from `native-scanner.ts` and `mergeScannedFolder`.
 
+mod folder_art;
 mod merge;
+mod options;
 mod reader;
 
 pub use merge::{merge_scanned_folder, MergedScan};
+pub use options::ScanOptions;
 pub use reader::{read_track, scan_folder, ScanError, ScanPhase, ScanProgress, ScannedFolder};
 
 /// Version of the track fields the scanner fills; older tracks are read again.

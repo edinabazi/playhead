@@ -171,6 +171,10 @@ impl Store {
         Ok(self.db.count_duplicate_groups()?)
     }
 
+    pub fn clear_play_history(&self) -> Result<()> {
+        Ok(self.db.clear_play_history()?)
+    }
+
     pub fn record_play(&self, track_id: &str, played_at_ms: i64) -> Result<()> {
         Ok(self.db.record_play(track_id, played_at_ms)?)
     }

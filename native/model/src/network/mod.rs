@@ -214,7 +214,7 @@ pub fn sync_server(
             let mounted_str = mounted.to_string_lossy().into_owned();
             let scanned = scan_folder(
                 &mounted_str,
-                extensions,
+                &crate::scan::ScanOptions::formats(extensions),
                 &Default::default(),
                 artwork_dir,
                 &AtomicBool::new(false),

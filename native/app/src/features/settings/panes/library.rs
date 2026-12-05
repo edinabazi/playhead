@@ -2,7 +2,7 @@
 
 use gpui_kit::{div, px, Context, IntoElement, ParentElement, SharedString, Styled};
 use playhead_model::records::{SelectedSource, SourceType};
-use playhead_model::settings::{toggle_extension, LibraryMode, FILE_FORMATS};
+use playhead_model::settings::LibraryMode;
 
 use super::{choose, position, toggle};
 use crate::features::settings::dialog::SettingsDialog;
@@ -10,7 +10,6 @@ use crate::features::settings::rows::{
     button, row, section, segmented, switch, text, Item, Section,
 };
 use crate::theme;
-use crate::widgets::chip::Chip;
 use crate::widgets::icon::Icon;
 use crate::widgets::{Button, ButtonVariant};
 
@@ -19,7 +18,7 @@ const MODE_WIDTH: f32 = 80.0;
 pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<Section> {
     vec![
         listing(this, cx),
-        scanning(this, cx),
+        super::scanning::section(this, cx),
         care(cx),
         section("Watched folders", watched_folders(this, cx)),
         section("Network sources", network_sources(this, cx)),
@@ -49,50 +48,6 @@ fn listing(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Section {
         ));
     }
     section("Listing", items)
-}
-
-/// The file formats as chips under the row's text. Leaving the dialog with others reads every
-/// folder again.
-fn formats(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Item {
-    let enabled = this.saved(cx).library.enabled_audio_extensions.clone();
-    let chips = FILE_FORMATS.iter().map(|&(extension, label)| {
-        let on = enabled.iter().any(|value| value == extension);
-        Chip::new(extension, label, on).on_click(cx.listener(move |this, _, _, cx| {
-            this.set(cx, |s| toggle_extension(&mut s.library, extension))
-        }))
-    });
-    let title = "File formats";
-    let description = "Which audio files Playhead reads";
-    let element = row(
-        text(title, description).child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(theme::SPACE_2))
-                .mt(px(theme::SPACE_4))
-                .children(chips),
-        ),
-        None,
-    );
-    let names: Vec<&str> = FILE_FORMATS.iter().map(|&(_, label)| label).collect();
-    Item::new(title, description, element).also(&names.join(" "))
-}
-
-fn scanning(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Section {
-    let library = this.saved(cx).library.clone();
-    section(
-        "Scanning",
-        vec![
-            formats(this, cx),
-            switch(
-                "rescan-on-launch",
-                "Rescan on launch",
-                "Read every folder again each time Playhead opens",
-                library.rescan_on_launch,
-                toggle(cx, |s, on| s.library.rescan_on_launch = on),
-            ),
-        ],
-    )
 }
 
 /// Where the care tools went: a page of their own in the sidebar.

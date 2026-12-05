@@ -4,6 +4,8 @@ mod advanced;
 mod app;
 mod category;
 mod choices;
+mod dj;
+mod general;
 mod look;
 mod session;
 mod shortcut_list;
@@ -11,11 +13,13 @@ mod tools;
 
 pub use advanced::{AdvancedAction, Confirmation};
 pub use app::{
-    AppSettings, AppearanceSettings, DeviceEqProfile, EqualizerSettings, LastfmSettings,
+    AppSettings, AppearanceSettings, DeviceEqProfile, DoubleClick, EqualizerSettings, LastfmSettings,
     LibraryMode, LibrarySettings, PlaybackSettings, ReplayGainMode, SoundCloudSettings,
     ToggleSettings, EQ_BAND_COUNT,
 };
 pub use category::SettingsCategory;
+pub use dj::{BpmRange, DjSettings, KeyNotation, JUMP_SIZES, LOOP_LENGTHS};
+pub use general::{GeneralSettings, HistorySettings, PlayCounts};
 pub use choices::{
     set_remember_positions, toggle_extension, CROSSFADE_STEPS, FILE_FORMATS, SEEK_STEPS,
     TRANSPARENCY_RANGE, VOLUME_STEPS,

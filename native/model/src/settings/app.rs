@@ -27,6 +27,31 @@ impl ReplayGainMode {
     }
 }
 
+/// What double-clicking a track (or pressing Return) does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DoubleClick {
+    /// The list from that track on becomes the queue.
+    #[default]
+    PlayFromHere,
+    /// The track plays after the current one.
+    PlayNext,
+    /// The track goes to the end of the queue.
+    AddToQueue,
+}
+
+impl DoubleClick {
+    pub const ALL: [Self; 3] = [Self::PlayFromHere, Self::PlayNext, Self::AddToQueue];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PlayFromHere => "Play",
+            Self::PlayNext => "Play next",
+            Self::AddToQueue => "Queue",
+        }
+    }
+}
+
 /// Saved parametric EQ + crossfeed profile for a specific audio output device (e.g., headphone DAC).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -62,6 +87,13 @@ pub struct AppSettings {
     pub discord: ToggleSettings,
     #[serde(default)]
     pub session: SessionSettings,
+    /// Native only, like the three below.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub general: super::GeneralSettings,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub dj: super::DjSettings,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub history: super::HistorySettings,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -77,6 +109,9 @@ impl Default for AppSettings {
             soundcloud: SoundCloudSettings::default(),
             discord: ToggleSettings::default(),
             session: SessionSettings::default(),
+            general: super::GeneralSettings::default(),
+            dj: super::DjSettings::default(),
+            history: super::HistorySettings::default(),
             extra: Extra::new(),
         }
     }
@@ -98,6 +133,12 @@ pub struct LibrarySettings {
     pub watch_folders: bool,
     pub rescan_on_launch: bool,
     pub show_subfolders: bool,
+    /// Folder names never read, wherever they are ("Samples", "_old"). Native only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ignored_folders: Vec<String>,
+    /// A cover.jpg or folder.jpg beside a file stands in when it has no artwork. Native only.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub folder_artwork: bool,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -115,6 +156,8 @@ impl Default for LibrarySettings {
             watch_folders: true,
             rescan_on_launch: false,
             show_subfolders: false,
+            ignored_folders: Vec::new(),
+            folder_artwork: true,
             extra: Extra::new(),
         }
     }
@@ -187,6 +230,16 @@ fn is_default_quality(value: &ResamplerQuality) -> bool {
     *value == ResamplerQuality::default()
 }
 
+/// Leaves a native-only group out of the file while it is untouched, so Electron's settings
+/// round-trip as they were.
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+fn is_default_double_click(value: &DoubleClick) -> bool {
+    *value == DoubleClick::default()
+}
+
 fn is_default_rg_mode(value: &ReplayGainMode) -> bool {
     *value == ReplayGainMode::default()
 }
@@ -238,6 +291,9 @@ pub struct PlaybackSettings {
     /// Pause playback automatically when headphones or an external DAC disconnect. Native only.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub auto_pause_on_disconnect: bool,
+    /// What double-clicking a track does. Native only.
+    #[serde(default, skip_serializing_if = "is_default_double_click")]
+    pub double_click: DoubleClick,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -264,6 +320,7 @@ impl Default for PlaybackSettings {
             replay_gain_mode: ReplayGainMode::default(),
             crossfeed_enabled: false,
             auto_pause_on_disconnect: true,
+            double_click: DoubleClick::default(),
             extra: Extra::new(),
         }
     }

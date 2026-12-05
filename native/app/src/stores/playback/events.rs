@@ -219,6 +219,10 @@ impl PlaybackStore {
         let Some(track) = self.track.as_ref().filter(|track| !track.is_remote()) else {
             return;
         };
+        let history = self.library.read(cx).shell().settings.history.clone();
+        if !history.enabled {
+            return;
+        }
         let status = self.player.status();
         if !status.playing {
             return;
@@ -228,7 +232,8 @@ impl PlaybackStore {
             _ => self.play_recorded = Some((track.id.clone(), false)),
         }
         let duration = if status.duration > 0.0 { status.duration } else { track.duration };
-        let heard = playhead_model::history::counts_as_play(status.position, duration);
+        let heard =
+            playhead_model::history::counts_as_play(status.position, duration, history.counts);
         if let Some((id, recorded @ false)) = self.play_recorded.as_mut() {
             if heard {
                 *recorded = true;

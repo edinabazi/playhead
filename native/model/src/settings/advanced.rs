@@ -8,6 +8,7 @@ pub enum AdvancedAction {
     ResetAppState,
     ExportLibraryBackup,
     ImportLibraryBackup,
+    ClearPlayHistory,
 }
 
 /// The confirmation a destructive action asks for first.
@@ -18,22 +19,24 @@ pub struct Confirmation {
 }
 
 impl AdvancedAction {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::OpenDataFolder,
         Self::ClearWaveformCache,
         Self::RebuildLibraryIndex,
         Self::ResetAppState,
         Self::ExportLibraryBackup,
         Self::ImportLibraryBackup,
+        Self::ClearPlayHistory,
     ];
 
     /// The order the Advanced pane lists them in: the one that removes something last.
-    pub const LISTED: [Self; 6] = [
+    pub const LISTED: [Self; 7] = [
         Self::OpenDataFolder,
         Self::ClearWaveformCache,
         Self::RebuildLibraryIndex,
         Self::ExportLibraryBackup,
         Self::ImportLibraryBackup,
+        Self::ClearPlayHistory,
         Self::ResetAppState,
     ];
 
@@ -46,12 +49,13 @@ impl AdvancedAction {
             Self::ResetAppState => "Reset",
             Self::ExportLibraryBackup => "Export",
             Self::ImportLibraryBackup => "Import",
+            Self::ClearPlayHistory => "Clear",
         }
     }
 
     /// Whether it throws something away, so its button is a danger word.
     pub fn is_destructive(self) -> bool {
-        self == Self::ResetAppState
+        matches!(self, Self::ResetAppState | Self::ClearPlayHistory)
     }
 
     pub fn title(self) -> &'static str {
@@ -62,6 +66,7 @@ impl AdvancedAction {
             Self::ResetAppState => "Reset app state",
             Self::ExportLibraryBackup => "Export library backup",
             Self::ImportLibraryBackup => "Import library backup",
+            Self::ClearPlayHistory => "Clear listening history",
         }
     }
 
@@ -73,6 +78,7 @@ impl AdvancedAction {
             Self::ResetAppState => "Playback and session state. Your library stays",
             Self::ExportLibraryBackup => "Your library and settings as JSON",
             Self::ImportLibraryBackup => "From an exported Playhead backup",
+            Self::ClearPlayHistory => "Recently Played starts empty. Play counts stay",
         }
     }
 
@@ -106,6 +112,12 @@ impl AdvancedAction {
                 "This replaces your current library and settings with the selected backup.",
                 "Import Backup",
             ),
+            Self::ClearPlayHistory => confirm(
+                "Clear listening history?",
+                "Recently Played empties and your listening summary starts again. Play counts \
+                 and Last.fm scrobbles stay.",
+                "Clear History",
+            ),
             Self::OpenDataFolder | Self::ExportLibraryBackup => None,
         }
     }
@@ -128,6 +140,7 @@ mod tests {
                 AdvancedAction::RebuildLibraryIndex,
                 AdvancedAction::ResetAppState,
                 AdvancedAction::ImportLibraryBackup,
+                AdvancedAction::ClearPlayHistory,
             ]
         );
     }

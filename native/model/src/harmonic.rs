@@ -47,6 +47,28 @@ impl CamelotKey {
         format!("{}{}", self.number, if self.major { 'B' } else { 'A' })
     }
 
+    /// The Open Key name: Camelot 8A is 1m, 8B is 1d.
+    pub fn open_key(self) -> String {
+        let number = (self.number + 4) % 12 + 1;
+        format!("{number}{}", if self.major { 'd' } else { 'm' })
+    }
+
+    /// The musical name: 8A is Am, 8B is C.
+    pub fn musical(self) -> &'static str {
+        const MAJOR: [&str; 12] = [
+            "B", "F#", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E",
+        ];
+        const MINOR: [&str; 12] = [
+            "Abm", "Ebm", "Bbm", "Fm", "Cm", "Gm", "Dm", "Am", "Em", "Bm", "F#m", "C#m",
+        ];
+        let index = usize::from(self.number - 1);
+        if self.major {
+            MAJOR[index]
+        } else {
+            MINOR[index]
+        }
+    }
+
     /// Parses Camelot (`8A`, `08A`, `12B`), Open Key (`1m`, `4d`), or standard musical key strings
     /// (`Am`, `F#m`, `Gb`, `C major`, `8A · Am`, `Am (8A)`).
     pub fn parse(raw: &str) -> Option<Self> {

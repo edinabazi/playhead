@@ -35,6 +35,24 @@ pub fn set_resizable(window: &gpui_kit::Window, resizable: bool) {
     let _ = (window, resizable);
 }
 
+/// Keeps the window above other apps' windows (the mini player, when Settings › General says).
+pub fn set_floating(window: &gpui_kit::Window, floating: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::{NSFloatingWindowLevel, NSNormalWindowLevel};
+        if let Some(ns) = ns_window(window) {
+            let level = if floating {
+                NSFloatingWindowLevel
+            } else {
+                NSNormalWindowLevel
+            };
+            ns.setLevel(level);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, floating);
+}
+
 /// Hides or shows the close, minimize and zoom buttons.
 pub fn set_traffic_lights_hidden(window: &gpui_kit::Window, hidden: bool) {
     #[cfg(target_os = "macos")]

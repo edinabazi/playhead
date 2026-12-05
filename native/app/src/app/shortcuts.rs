@@ -3,8 +3,6 @@
 
 use gpui_kit::{actions, App, Context, KeyBinding, Window};
 
-use playhead_model::phrase::{JUMP_BARS, LONG_JUMP_BARS};
-
 use super::PlayheadApp;
 use crate::primary_key;
 
@@ -198,22 +196,23 @@ impl PlayheadApp {
     }
 
     fn hot_cue(&mut self, slot: u8, cx: &mut Context<Self>) {
-        if let Ok(views) = &self.views {
-            views
-                .playback
-                .update(cx, |playback, cx| playback.trigger_hot_cue(slot, cx));
-        }
+        self.with_dj_tools(cx, |playback, cx| playback.trigger_hot_cue(slot, cx));
     }
 
     fn clear_hot_cue(&mut self, slot: u8, cx: &mut Context<Self>) {
-        if let Ok(views) = &self.views {
-            views
-                .playback
-                .update(cx, |playback, cx| playback.clear_hot_cue(slot, cx));
-        }
+        self.with_dj_tools(cx, |playback, cx| playback.clear_hot_cue(slot, cx));
     }
 
-    fn with_playback(
+    /// How far `[` and `]` jump, in bars (Settings › DJ); with Option, twice as far.
+    fn jump(&mut self, direction: f64, long: bool, cx: &mut Context<Self>) {
+        let Ok(views) = &self.views else { return };
+        let bars = views.library.read(cx).shell().settings.dj.jump_bars;
+        let bars = if long { bars * 2.0 } else { bars };
+        self.with_dj_tools(cx, |playback, cx| playback.jump_bars(direction * bars, cx));
+    }
+
+    /// The hot cue, loop and jump keys, while Settings › DJ has them on.
+    fn with_dj_tools(
         &mut self,
         cx: &mut Context<Self>,
         change: impl FnOnce(
@@ -221,7 +220,8 @@ impl PlayheadApp {
             &mut Context<crate::stores::PlaybackStore>,
         ),
     ) {
-        if let Ok(views) = &self.views {
+        let Ok(views) = &self.views else { return };
+        if views.library.read(cx).shell().settings.dj.tools {
             views.playback.update(cx, change);
         }
     }
@@ -280,26 +280,18 @@ impl PlayheadApp {
             .on_action(cx.listener(|this, _: &ClearHotCue6, _, cx| this.clear_hot_cue(6, cx)))
             .on_action(cx.listener(|this, _: &ClearHotCue7, _, cx| this.clear_hot_cue(7, cx)))
             .on_action(cx.listener(|this, _: &ClearHotCue8, _, cx| this.clear_hot_cue(8, cx)))
-            .on_action(cx.listener(|this, _: &JumpBarsBack, _, cx| {
-                this.with_playback(cx, |playback, cx| playback.jump_bars(-JUMP_BARS, cx))
-            }))
-            .on_action(cx.listener(|this, _: &JumpBarsForward, _, cx| {
-                this.with_playback(cx, |playback, cx| playback.jump_bars(JUMP_BARS, cx))
-            }))
-            .on_action(cx.listener(|this, _: &JumpBarsBackLong, _, cx| {
-                this.with_playback(cx, |playback, cx| playback.jump_bars(-LONG_JUMP_BARS, cx))
-            }))
-            .on_action(cx.listener(|this, _: &JumpBarsForwardLong, _, cx| {
-                this.with_playback(cx, |playback, cx| playback.jump_bars(LONG_JUMP_BARS, cx))
-            }))
+            .on_action(cx.listener(|this, _: &JumpBarsBack, _, cx| this.jump(-1.0, false, cx)))
+            .on_action(cx.listener(|this, _: &JumpBarsForward, _, cx| this.jump(1.0, false, cx)))
+            .on_action(cx.listener(|this, _: &JumpBarsBackLong, _, cx| this.jump(-1.0, true, cx)))
+            .on_action(cx.listener(|this, _: &JumpBarsForwardLong, _, cx| this.jump(1.0, true, cx)))
             .on_action(cx.listener(|this, _: &ToggleBarLoop, _, cx| {
-                this.with_playback(cx, |playback, cx| playback.toggle_bar_loop(cx))
+                this.with_dj_tools(cx, |playback, cx| playback.toggle_bar_loop(cx))
             }))
             .on_action(cx.listener(|this, _: &HalveLoop, _, cx| {
-                this.with_playback(cx, |playback, cx| playback.resize_loop(0.5, cx))
+                this.with_dj_tools(cx, |playback, cx| playback.resize_loop(0.5, cx))
             }))
             .on_action(cx.listener(|this, _: &DoubleLoop, _, cx| {
-                this.with_playback(cx, |playback, cx| playback.resize_loop(2.0, cx))
+                this.with_dj_tools(cx, |playback, cx| playback.resize_loop(2.0, cx))
             }))
             .on_action(cx.listener(|this, _: &RevealPlaying, _, cx| this.reveal_playing(cx)))
             .on_action(cx.listener(|this, _: &ToggleQueue, _, cx| {

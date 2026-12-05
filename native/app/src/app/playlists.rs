@@ -111,7 +111,14 @@ impl PlayheadApp {
             Err(error) => return self.playlist_toast(error.to_string(), Tone::Error, cx),
         };
         let name = export_file_name(&playlist.name, format);
-        let target = cx.prompt_for_new_path(&documents_dir(), Some(&name));
+        // rekordbox and Traktor exports start where Settings › DJ says, when that folder exists.
+        let dj_folder = matches!(format, PlaylistFormat::Rekordbox | PlaylistFormat::Traktor)
+            .then(|| library.shell().settings.dj.export_folder.clone())
+            .flatten()
+            .map(std::path::PathBuf::from)
+            .filter(|folder| folder.is_dir());
+        let start = dj_folder.unwrap_or_else(documents_dir);
+        let target = cx.prompt_for_new_path(&start, Some(&name));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(target))) = target.await else {
                 return;

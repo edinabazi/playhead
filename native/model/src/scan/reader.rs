@@ -8,7 +8,7 @@ use playhead_core::scan::{FolderWalker, FoundFile, WalkError};
 use playhead_core::tags::{read_track_tags, TagReadError, TrackTags};
 use thiserror::Error;
 
-use super::METADATA_VERSION;
+use super::{folder_art, ScanOptions, METADATA_VERSION};
 use crate::ids::{artwork_src, clean_title, make_id};
 use crate::records::{LibraryArtwork, LibraryFolder, LibraryTrack};
 
@@ -176,12 +176,13 @@ fn read_batch(
     files: &[&FoundFile],
     include_picture: &[bool],
     artwork_dir: &Path,
+    folder_artwork: bool,
 ) -> Vec<TagReadOutcome> {
     if files.len() <= 1 {
         return files
             .iter()
             .zip(include_picture)
-            .map(|(file, picture)| read_one_file(file, *picture, artwork_dir))
+            .map(|(file, picture)| read_one_file(file, *picture, artwork_dir, folder_artwork))
             .collect();
     }
     let threads = std::thread::available_parallelism()
@@ -199,7 +200,12 @@ fn read_batch(
                 if idx >= files.len() {
                     break;
                 }
-                let result = read_one_file(files[idx], include_picture[idx], artwork_dir);
+                let result = read_one_file(
+                    files[idx],
+                    include_picture[idx],
+                    artwork_dir,
+                    folder_artwork,
+                );
                 if let Ok(mut slot) = results[idx].lock() {
                     *slot = Some(result);
                 }
@@ -221,11 +227,18 @@ fn read_one_file(
     file: &FoundFile,
     include_picture: bool,
     artwork_dir: &Path,
+    folder_artwork: bool,
 ) -> Result<(TrackTags, Option<String>), TagReadError> {
-    read_track_tags(Path::new(&file.path), include_picture).map(|mut tags| {
-        let cover = tags
-            .picture
-            .take()
+    let path = Path::new(&file.path);
+    read_track_tags(path, include_picture).map(|mut tags| {
+        let embedded = tags.picture.take();
+        let beside = || {
+            (include_picture && folder_artwork)
+                .then(|| folder_art::read_beside(path))
+                .flatten()
+        };
+        let cover = embedded
+            .or_else(beside)
             .and_then(|bytes| playhead_core::artwork::store_cover(artwork_dir, &bytes).ok())
             .map(|path| path.to_string_lossy().into_owned());
         (tags, cover)
@@ -255,7 +268,7 @@ pub fn read_track(
                 time.as_secs() as f64 * 1000.0 + f64::from(time.subsec_nanos()) / 1e6
             }),
     };
-    let tags = read_batch(&[&file], &[true], artwork_dir)
+    let tags = read_batch(&[&file], &[true], artwork_dir, true)
         .pop()
         .unwrap_or_else(|| Err(TagReadError::Format("reader stopped".into())));
     track_from_tags(&file, tags, folder_id, None, existing)
@@ -264,7 +277,7 @@ pub fn read_track(
 /// Walks `folder_path` and reads every changed audio file's tags. Unchanged tracks are reused.
 pub fn scan_folder(
     folder_path: &str,
-    extensions: &[String],
+    options: &ScanOptions,
     existing: &HashMap<String, LibraryTrack>,
     artwork_dir: &Path,
     cancel: &AtomicBool,
@@ -285,11 +298,20 @@ pub fn scan_folder(
         .map(|n| n.get())
         .unwrap_or(4)
         .min(8);
-    let mut walk_extensions: Vec<String> = extensions.iter().map(|e| e.to_lowercase()).collect();
+    let mut walk_extensions: Vec<String> = options
+        .extensions
+        .iter()
+        .map(|e| e.to_lowercase())
+        .collect();
     if !walk_extensions.iter().any(|e| e == ".cue") {
         walk_extensions.push(".cue".into());
     }
-    let mut walker = FolderWalker::start(Path::new(folder_path), walk_extensions, threads);
+    let mut walker = FolderWalker::start_ignoring(
+        Path::new(folder_path),
+        walk_extensions,
+        options.ignored_folders.iter().cloned(),
+        threads,
+    );
     let mut all_files: Vec<FoundFile> = Vec::new();
     let mut last_report = Instant::now();
     loop {
@@ -354,7 +376,7 @@ pub fn scan_folder(
             .map(|file| available_artwork(existing.get(&make_id(&file.path))))
             .collect();
         let pictures: Vec<bool> = stored.iter().map(Option::is_none).collect();
-        let results = read_batch(&batch_files, &pictures, artwork_dir);
+        let results = read_batch(&batch_files, &pictures, artwork_dir, options.folder_artwork);
         for ((&index, result), stored) in batch.iter().zip(results).zip(stored) {
             let file = &files[index];
             tracks[index] = Some(track_from_tags(

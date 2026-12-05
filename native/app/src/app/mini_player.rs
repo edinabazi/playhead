@@ -27,6 +27,7 @@ impl PlayheadApp {
             self.mini_player = false;
             native::set_traffic_lights_hidden(window, false);
             native::set_resizable(window, true);
+            native::set_floating(window, false);
             if let Some(prev) = self.full_size_before_mini.take() {
                 frame::resize_animated(window, prev, animate);
             }
@@ -35,6 +36,7 @@ impl PlayheadApp {
             self.mini_player = true;
             native::set_traffic_lights_hidden(window, true);
             native::set_resizable(window, false);
+            native::set_floating(window, self.mini_player_on_top(cx));
             frame::resize_animated(window, size(px(WIDTH), px(HEIGHT)), animate);
         }
         cx.notify();

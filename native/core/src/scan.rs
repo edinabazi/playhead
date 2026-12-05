@@ -123,6 +123,8 @@ struct Shared {
     stop: AtomicBool,
     directories: AtomicU64,
     extensions: HashSet<String>,
+    /// Folder names (lower-case) skipped wherever they are, as Settings › Library lists them.
+    ignored: HashSet<String>,
 }
 
 enum Message {
@@ -146,6 +148,16 @@ impl FolderWalker {
         extensions: impl IntoIterator<Item = String>,
         threads: usize,
     ) -> Self {
+        Self::start_ignoring(root, extensions, Vec::new(), threads)
+    }
+
+    /// Starts walking `root`, skipping every folder named one of `ignored` (any case).
+    pub fn start_ignoring(
+        root: &Path,
+        extensions: impl IntoIterator<Item = String>,
+        ignored: impl IntoIterator<Item = String>,
+        threads: usize,
+    ) -> Self {
         let shared = Arc::new(Shared {
             queue: Mutex::new(Queue {
                 pending: vec![root.to_path_buf()],
@@ -155,6 +167,10 @@ impl FolderWalker {
             stop: AtomicBool::new(false),
             directories: AtomicU64::new(0),
             extensions: extensions.into_iter().map(|e| e.to_lowercase()).collect(),
+            ignored: ignored
+                .into_iter()
+                .map(|name| name.to_lowercase())
+                .collect(),
         });
         let (sender, receiver) = crossbeam_channel::unbounded();
         let threads = (0..threads.max(1))
@@ -315,7 +331,9 @@ fn read_directory(
             if BLOCKED_DIRECTORY_NAMES.contains(&name.as_ref()) {
                 return Err(WalkError::CodeFolder);
             }
-            if !IGNORED_DIRECTORY_NAMES.contains(&name.as_ref()) {
+            if !IGNORED_DIRECTORY_NAMES.contains(&name.as_ref())
+                && !shared.ignored.contains(&name.to_lowercase())
+            {
                 subdirectories.push(entry.path());
             }
             continue;
@@ -425,6 +443,21 @@ mod tests {
         );
         assert!(files.iter().all(|f| f.modified_ms > 1.0e12));
         assert_eq!(directories, 3);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn skips_folders_named_in_settings_in_any_case() {
+        let root = temp_tree("ignore");
+        let (files, _) = FolderWalker::start_ignoring(&root, extensions(), ["B".to_string()], 2)
+            .collect_all()
+            .unwrap();
+        let mut names: Vec<_> = files
+            .iter()
+            .map(|f| f.path.rsplit('/').next().unwrap().to_string())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["one.MP3", "two.flac"]);
         fs::remove_dir_all(root).unwrap();
     }
 

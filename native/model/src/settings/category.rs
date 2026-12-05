@@ -6,6 +6,7 @@ pub enum SettingsCategory {
     Library,
     Playback,
     Sound,
+    Dj,
     Appearance,
     Shortcuts,
     Accounts,
@@ -13,11 +14,12 @@ pub enum SettingsCategory {
 }
 
 impl SettingsCategory {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::General,
         Self::Library,
         Self::Playback,
         Self::Sound,
+        Self::Dj,
         Self::Appearance,
         Self::Shortcuts,
         Self::Accounts,
@@ -30,6 +32,7 @@ impl SettingsCategory {
             Self::Library => "Library",
             Self::Playback => "Playback",
             Self::Sound => "Sound",
+            Self::Dj => "DJ",
             Self::Appearance => "Appearance",
             Self::Shortcuts => "Shortcuts",
             Self::Accounts => "Accounts",
@@ -43,6 +46,7 @@ impl SettingsCategory {
             Self::Library => "Your folders, what gets scanned and how it's listed.",
             Self::Playback => "What happens between, during and after tracks.",
             Self::Sound => "How audio reaches your output.",
+            Self::Dj => "Hot cues, loops and jumps, and how keys and BPM read.",
             Self::Appearance => "Theme, transparency, motion and the player's buttons.",
             Self::Shortcuts => "The keyboard, and how far each key moves.",
             Self::Accounts => "Last.fm, SoundCloud and Discord.",

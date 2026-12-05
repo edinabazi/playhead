@@ -2,7 +2,7 @@
 
 use gpui_kit::Context;
 use playhead_model::actions::Tone;
-use playhead_model::phrase::{self, LOOP_BARS};
+use playhead_model::phrase;
 
 use super::PlaybackStore;
 
@@ -51,7 +51,8 @@ impl PlaybackStore {
         self.seek_to(target, cx);
     }
 
-    /// `O`: a four-bar loop from the playhead, or off when one is playing.
+    /// `O`: a loop from the playhead as long as Settings › DJ says (four bars to start), or
+    /// off when one is playing.
     pub fn toggle_bar_loop(&mut self, cx: &mut Context<Self>) {
         if self.section.is_some() {
             self.set_section(None, cx);
@@ -61,7 +62,8 @@ impl PlaybackStore {
             return;
         };
         let (position, duration) = (self.status().position, self.track_length());
-        let section = phrase::bar_loop(position, LOOP_BARS, bar, duration);
+        let bars = self.library.read(cx).shell().settings.dj.loop_bars;
+        let section = phrase::bar_loop(position, bars, bar, duration);
         self.set_section(section, cx);
     }
 

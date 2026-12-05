@@ -14,6 +14,7 @@ use playhead_model::harmonic::{HarmonicMatchMode, HarmonicTarget, MatchStrength}
 use playhead_model::list::DropEdge;
 use playhead_model::motion::Transition;
 use playhead_model::records::{SelectedSource, SourceType};
+use playhead_model::settings::DoubleClick;
 use playhead_model::source;
 use playhead_model::track_list::{self, TrackColumn};
 
@@ -185,6 +186,17 @@ impl TrackList {
         self.store.update(cx, |store, cx| {
             store.click(index, track_id, toggle, extend, cx)
         });
+    }
+
+    /// A double-clicked row plays from there, plays next or joins the queue, as Settings ›
+    /// Playback says.
+    pub fn double_click(&mut self, id: String, cx: &mut Context<Self>) {
+        let action = match self.library.read(cx).shell().settings.playback.double_click {
+            DoubleClick::PlayFromHere => RowAction::Play(id),
+            DoubleClick::PlayNext => RowAction::PlayNext(vec![id]),
+            DoubleClick::AddToQueue => RowAction::PlayLater(vec![id]),
+        };
+        self.run(action, cx);
     }
 
     pub fn run(&mut self, action: RowAction, cx: &mut Context<Self>) {
@@ -457,6 +469,8 @@ impl Render for TrackList {
                                 bpm_matched,
                                 key_matched,
                                 musical_key,
+                                notation: shell.settings.dj.key_notation,
+                                bpm_range: shell.settings.dj.bpm_range,
                                 layout: layout.clone(),
                                 list: list.clone(),
                                 drag_ids,

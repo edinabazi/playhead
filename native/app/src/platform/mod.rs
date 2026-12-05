@@ -15,6 +15,7 @@ pub mod about;
 pub mod airplay;
 pub mod deep_link;
 pub mod discord;
+pub mod login_item;
 pub mod menu;
 pub mod menubar;
 pub mod now_playing;

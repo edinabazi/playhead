@@ -1011,6 +1011,15 @@ impl LibraryDb {
         Ok(())
     }
 
+    /// Forgets every play: Recently Played empties. Play counts go with it.
+    pub fn clear_play_history(&self) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute("DELETE FROM play_history", [])?;
+        tx.execute("DELETE FROM meta WHERE key = 'summary'", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Returns `(id, path)` for every track stored in SQLite (fast scan for missing-file checks).
     pub fn all_track_paths(&self) -> Result<Vec<(String, String)>> {
         let mut stmt = self

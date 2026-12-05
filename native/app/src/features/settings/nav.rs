@@ -21,6 +21,7 @@ pub fn category_icon(category: SettingsCategory) -> Icon {
         SettingsCategory::Library => Icon::FolderOpen,
         SettingsCategory::Playback => Icon::Play,
         SettingsCategory::Sound => Icon::Volume2,
+        SettingsCategory::Dj => Icon::Disc3,
         SettingsCategory::Appearance => Icon::Palette,
         SettingsCategory::Shortcuts => Icon::Keyboard,
         SettingsCategory::Accounts => Icon::UserRound,

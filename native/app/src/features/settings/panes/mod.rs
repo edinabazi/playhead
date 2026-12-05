@@ -4,9 +4,11 @@
 mod accounts;
 mod appearance;
 mod data;
+mod dj;
 mod general;
 mod library;
 mod playback;
+mod scanning;
 mod shortcuts;
 mod sound;
 
@@ -27,6 +29,7 @@ pub fn sections(
         SettingsCategory::Library => library::sections(this, cx),
         SettingsCategory::Playback => playback::sections(this, cx),
         SettingsCategory::Sound => sound::sections(this, cx),
+        SettingsCategory::Dj => dj::sections(this, cx),
         SettingsCategory::Appearance => appearance::sections(this, window, cx),
         SettingsCategory::Shortcuts => shortcuts::sections(this, cx),
         SettingsCategory::Accounts => accounts::sections(this, cx),

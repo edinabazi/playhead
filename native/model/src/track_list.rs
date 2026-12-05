@@ -2,7 +2,7 @@
 
 use crate::format;
 use crate::records::LibraryTrack;
-use crate::settings::TrackListSettings;
+use crate::settings::{BpmRange, KeyNotation, TrackListSettings};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TrackColumn {
@@ -85,6 +85,29 @@ impl TrackColumn {
             180.0
         } else {
             60.0
+        }
+    }
+
+    /// Cell text with keys and tempos as Settings › DJ asks.
+    pub fn format_as(
+        self,
+        track: &LibraryTrack,
+        musical_key: Option<&str>,
+        notation: KeyNotation,
+        bpm_range: BpmRange,
+    ) -> String {
+        match self {
+            Self::Key => match musical_key.or(track.musical_key.as_deref()) {
+                Some(raw) if !raw.trim().is_empty() => notation.format(raw),
+                _ => "—".into(),
+            },
+            Self::Bpm => match track.bpm.filter(|bpm| *bpm > 0.0) {
+                Some(bpm) if bpm_range != BpmRange::AsDetected => {
+                    format_number((bpm_range.fold(bpm) * 10.0).round() / 10.0)
+                }
+                _ => self.format(track, musical_key),
+            },
+            _ => self.format(track, musical_key),
         }
     }
 

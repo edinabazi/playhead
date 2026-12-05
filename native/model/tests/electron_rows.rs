@@ -175,7 +175,7 @@ fn rescans_match_electron_tracks_when_available() {
         let stored = store.tracks_by_ids(&folder.track_ids).unwrap();
         let scanned = playhead_model::scan::scan_folder(
             &folder.path,
-            &extensions,
+            &playhead_model::scan::ScanOptions::formats(&extensions),
             &Default::default(),
             temp.path(),
             &cancel,

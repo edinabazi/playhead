@@ -25,6 +25,7 @@ impl PlayheadApp {
         let Ok(views) = &self.views else { return };
         let library = views.library.clone();
         let integrations = views.integrations.clone();
+        let playback = views.playback.clone();
         let app = cx.entity().downgrade();
         let hooks = SettingsHooks {
             preview_transparency: Rc::new({
@@ -85,7 +86,8 @@ impl PlayheadApp {
                     .ok();
             }),
         };
-        let dialog = cx.new(|cx| SettingsDialog::new(library, integrations, hooks, window, cx));
+        let dialog =
+            cx.new(|cx| SettingsDialog::new(library, integrations, playback, hooks, window, cx));
         self.show_dialog(dialog, window, cx);
     }
 
@@ -158,6 +160,12 @@ impl PlayheadApp {
             AdvancedAction::RebuildLibraryIndex => self.rescan_library(window, cx),
             AdvancedAction::ExportLibraryBackup => self.export_backup(window, cx),
             AdvancedAction::ImportLibraryBackup => self.import_backup(window, cx),
+            AdvancedAction::ClearPlayHistory => {
+                views
+                    .library
+                    .update(cx, |library, cx| library.clear_play_history(cx));
+                toast(&toasts, "Listening history cleared.", Tone::Success, cx);
+            }
         }
     }
 

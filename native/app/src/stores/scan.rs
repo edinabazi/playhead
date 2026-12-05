@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use gpui_kit::{Context, Entity, EventEmitter, Task};
 use playhead_model::records::LibraryTrack;
-use playhead_model::scan::{scan_folder, ScanError, ScannedFolder};
+use playhead_model::scan::{scan_folder, ScanError, ScanOptions, ScannedFolder};
 
 use super::{LibraryStore, SearchDb};
 
@@ -87,7 +87,7 @@ impl ScanStore {
         if unique.is_empty() {
             return false;
         }
-        let (jobs, extensions, artwork, search_db) = {
+        let (jobs, options, artwork, search_db) = {
             let library = self.library.read(cx);
             let jobs: Vec<Job> = unique
                 .into_iter()
@@ -102,15 +102,10 @@ impl ScanStore {
                     Job { path, existing_ids }
                 })
                 .collect();
-            let extensions = library
-                .shell()
-                .settings
-                .library
-                .enabled_audio_extensions
-                .clone();
+            let options = ScanOptions::from_settings(&library.shell().settings.library);
             (
                 jobs,
-                extensions,
+                options,
                 library.paths().artwork(),
                 library.search_db().clone(),
             )
@@ -124,7 +119,7 @@ impl ScanStore {
             for (index, job) in jobs.into_iter().enumerate() {
                 let result = read_folder(
                     job,
-                    extensions.clone(),
+                    options.clone(),
                     artwork.clone(),
                     search_db.clone(),
                     cancel.clone(),
@@ -193,7 +188,7 @@ impl ScanStore {
 
 async fn read_folder(
     job: Job,
-    extensions: Vec<String>,
+    options: ScanOptions,
     artwork: PathBuf,
     search_db: SearchDb,
     cancel: Arc<AtomicBool>,
@@ -215,7 +210,7 @@ async fn read_folder(
                     .map(|track| (track.id.clone(), track))
                     .collect()
             };
-            scan_folder(&path, &extensions, &existing, &artwork, &cancel, |_| {})
+            scan_folder(&path, &options, &existing, &artwork, &cancel, |_| {})
                 .map(|scanned| (scanned, existing))
         })
         .await
