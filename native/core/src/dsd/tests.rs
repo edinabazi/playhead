@@ -277,7 +277,7 @@ fn check_dop_round_trip(file: Vec<u8>, dsd_rate: u32, bytes_per_channel: usize) 
     assert_eq!(dec.total_frames(), bytes_per_channel as u64 / 2);
     let samples = decode_all(dec);
     assert_eq!(samples.len(), bytes_per_channel); // 2 channels × bytes / 2 per frame
-    for (frame, pair) in samples.chunks_exact(2).enumerate() {
+    for (frame, pair) in samples.as_chunks::<2>().0.iter().enumerate() {
         let marker = if frame % 2 == 0 {
             DOP_MARKER_FIRST
         } else {

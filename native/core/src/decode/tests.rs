@@ -104,7 +104,7 @@ fn dsd_files_switch_to_dop_at_the_carrier_rate() {
     assert_eq!(file.num_frames, Some(17_640));
     let (frames, samples) = drain(&mut file);
     assert_eq!(frames, 17_640);
-    for (frame, pair) in samples.chunks_exact(2).enumerate() {
+    for (frame, pair) in samples.as_chunks::<2>().0.iter().enumerate() {
         for (c, &sample) in pair.iter().enumerate() {
             let word = crate::dsd::f32_to_dop_word(sample);
             let marker = if frame % 2 == 0 { 0x05 } else { 0xFA };
@@ -145,7 +145,7 @@ fn transcoding_to_wav_dithers_to_16_bits() {
     // A constant half-LSB signal: plain rounding would turn it into all zeros or all ones.
     let half_lsb = 0.5 / 32_767.0;
     let mut wav = ramp_wav(8_000, 8_000);
-    for chunk in wav[44..].chunks_exact_mut(4) {
+    for chunk in wav[44..].as_chunks_mut::<4>().0 {
         chunk.copy_from_slice(&(half_lsb as f32).to_le_bytes());
     }
     std::fs::write(&source, wav).unwrap();
@@ -153,8 +153,10 @@ fn transcoding_to_wav_dithers_to_16_bits() {
     let out = std::fs::read(&dest).unwrap();
     std::fs::remove_dir_all(&dir).ok();
     let samples: Vec<i16> = out[44..]
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&b| i16::from_le_bytes(b))
         .collect();
     assert_eq!(samples.len(), 8_000);
     let mean = samples.iter().map(|&s| f64::from(s)).sum::<f64>() / samples.len() as f64;

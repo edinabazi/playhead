@@ -92,7 +92,9 @@ impl DecimationLut {
     fn build(decimation: usize) -> Self {
         let taps = design_taps(decimation);
         let rows = taps
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|byte_taps| {
                 let mut row = [0.0f32; 256];
                 for (value, slot) in row.iter_mut().enumerate() {
@@ -119,7 +121,12 @@ impl DecimationLut {
     pub(super) fn filter(&self, window: &[u8]) -> f32 {
         debug_assert_eq!(window.len(), self.rows.len());
         let mut acc = [0.0f32; 4];
-        let rows = self.rows.chunks_exact(4).zip(window.chunks_exact(4));
+        let rows = self
+            .rows
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(window.as_chunks::<4>().0);
         for (row4, bytes4) in rows {
             acc[0] += row4[0][bytes4[0] as usize];
             acc[1] += row4[1][bytes4[1] as usize];

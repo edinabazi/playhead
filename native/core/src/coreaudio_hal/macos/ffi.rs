@@ -27,6 +27,7 @@ pub const PROP_AVAILABLE_PHYSICAL_FORMATS: u32 = u32::from_be_bytes(*b"pft#");
 
 pub const AUDIO_FORMAT_LINEAR_PCM: u32 = u32::from_be_bytes(*b"lpcm");
 pub const AUDIO_FORMAT_FLAG_IS_FLOAT: u32 = 1 << 0;
+pub const AUDIO_FORMAT_FLAG_IS_NON_MIXABLE: u32 = 1 << 6;
 
 #[repr(C)]
 #[derive(Clone, Copy)]

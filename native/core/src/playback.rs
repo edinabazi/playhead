@@ -776,11 +776,17 @@ struct Output {
     hal_status: HalStatus,
     /// The stream carries DoP words.
     dop: bool,
+    /// DoP carrier rate that failed on this output and fell back to PCM, so we don't repeatedly
+    /// tear down and retry DoP on non-DoP devices or break DSD→PCM gapless transitions.
+    dop_failed_rate: Option<u32>,
     /// RAII CoreAudio Hog Mode guard — releases the DAC automatically when `Output` is dropped.
     _hog: Option<HogGuard>,
 }
 
 impl Output {
+    fn dop_already_failed(&self, dop_rate: u32) -> bool {
+        Engine::dop_already_failed_on(&self.hal_status, self.dop_failed_rate, dop_rate)
+    }
     fn build(
         shared: &Arc<Shared>,
         host: &cpal::Host,
@@ -890,6 +896,7 @@ impl Output {
             running: false,
             hal_status,
             dop,
+            dop_failed_rate: None,
             _hog: hog,
         })
     }
@@ -1312,16 +1319,37 @@ impl Engine {
                 let prev = self.audiophile;
                 if prev != config {
                     self.audiophile = config;
+                    // Turning DoP on or off only matters for a DSD track, and then it always
+                    // reopens, so a DoP that failed before gets another try.
+                    let dop_toggled_on_dsd = prev.dop != config.dop
+                        && self
+                            .track
+                            .as_ref()
+                            .is_some_and(|track| track.file.dop_sample_rate().is_some());
                     let hal_changed = prev.exclusive_mode != config.exclusive_mode
-                        || prev.auto_sample_rate != config.auto_sample_rate;
+                        || prev.auto_sample_rate != config.auto_sample_rate
+                        || dop_toggled_on_dsd;
+                    let restore_rates = (prev.auto_sample_rate && !config.auto_sample_rate)
+                        || (prev.dop && !config.dop && !config.auto_sample_rate);
                     if (hal_changed || self.dop_mode_changed()) && self.output.is_some() {
                         let resume = self.track.as_ref().map(|_| self.consumed_position());
+                        self.output = None;
+                        if restore_rates {
+                            coreaudio_hal::restore_sample_rates();
+                        }
                         self.rebuild_output(resume);
-                    } else if prev.resampler_quality != config.resampler_quality && self.track.is_some() {
-                        let resume = self.consumed_position();
-                        self.restart_at(resume);
                     } else {
-                        self.publish_signal_path();
+                        if restore_rates {
+                            coreaudio_hal::restore_sample_rates();
+                        }
+                        if prev.resampler_quality != config.resampler_quality
+                            && self.track.is_some()
+                        {
+                            let resume = self.consumed_position();
+                            self.restart_at(resume);
+                        } else {
+                            self.publish_signal_path();
+                        }
                     }
                 }
             }
@@ -1423,14 +1451,18 @@ impl Engine {
         position: f64,
         fallback_duration: Option<f64>,
     ) {
-        let dop = self.wants_dop(&file);
+        let dop = self.dop_for_output(&file);
         file.set_dop(dop);
         let desired_rate = file.sample_rate;
         let needs_rate_switch = self.output.as_ref().is_some_and(|out| {
-            out.dop != dop
-                || (self.audiophile.auto_sample_rate
-                    && out.hal_status.transport.supports_direct_hal()
-                    && out.sample_rate != desired_rate)
+            Self::needs_output_reopen(
+                out.dop,
+                out.sample_rate,
+                out.hal_status.transport.supports_direct_hal(),
+                dop,
+                desired_rate,
+                self.audiophile.auto_sample_rate,
+            )
         });
         let duration = file
             .duration
@@ -1490,8 +1522,9 @@ impl Engine {
             file.set_cue_bounds(cue_start, cue_end);
         }
         // Gapless only within one mode: a switch between DoP and PCM, or between DoP rates,
-        // reopens the output when the track starts.
-        file.set_dop(self.wants_dop(&file));
+        // reopens the output when the track starts. If DoP already fell back to PCM on this
+        // output, keep the next DSD track in PCM so DSD albums still play gapless.
+        file.set_dop(self.dop_for_output(&file));
         if self.output.as_ref().is_some_and(|out| {
             out.dop != file.is_dop() || (out.dop && out.sample_rate != file.sample_rate)
         }) {
@@ -1843,6 +1876,7 @@ impl Engine {
                     if let Some(out) = self.output.as_mut() {
                         if out.push_transition(0.0, next_spf, next.token, next.duration) {
                             self.track = Some(next);
+                            self.publish_signal_path();
                             return;
                         }
                     }

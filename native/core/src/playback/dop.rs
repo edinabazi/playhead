@@ -26,7 +26,7 @@ impl DopStamp {
     /// Re-stamps every frame of `block` with the next marker. The first `live_frames` keep their
     /// DSD bits; the rest become DSD silence.
     pub(super) fn stamp(&mut self, block: &mut [f32], live_frames: usize) {
-        for (index, frame) in block.chunks_exact_mut(CHANNELS).enumerate() {
+        for (index, frame) in block.as_chunks_mut::<CHANNELS>().0.iter_mut().enumerate() {
             let marker = if self.second_next {
                 DOP_MARKER_SECOND
             } else {
@@ -75,14 +75,55 @@ impl Engine {
             && file.dop_sample_rate().is_some()
     }
 
+    /// Whether an active output already failed DoP for `dop_rate` (or cannot carry DoP at all).
+    pub(super) fn dop_already_failed_on(
+        hal: &HalStatus,
+        dop_failed_rate: Option<u32>,
+        dop_rate: u32,
+    ) -> bool {
+        let device_cannot_carry_dop =
+            !hal.exclusive_active || hal.os_processing || !hal.transport.supports_direct_hal();
+        dop_failed_rate == Some(dop_rate) || (dop_failed_rate.is_some() && device_cannot_carry_dop)
+    }
+
+    /// Whether an existing output must be reopened for a newly loaded track.
+    /// DoP always requires the DAC to match the track's exact DoP carrier rate even when
+    /// `auto_sample_rate` is off, so raw DoP words are never resampled.
+    pub(super) fn needs_output_reopen(
+        out_dop: bool,
+        out_rate: u32,
+        out_direct_hal: bool,
+        want_dop: bool,
+        desired_rate: u32,
+        auto_sample_rate: bool,
+    ) -> bool {
+        out_dop != want_dop
+            || (want_dop && out_rate != desired_rate)
+            || (auto_sample_rate && out_direct_hal && out_rate != desired_rate)
+    }
+
+    /// Whether `file` should play as DoP on the current output: it wants DoP, unless this output
+    /// already tried DoP at the file's rate (or can't carry it at all) and fell back to PCM. That
+    /// keeps a DSD album gapless in PCM instead of retrying DoP for every track.
+    pub(super) fn dop_for_output(&self, file: &AudioFile) -> bool {
+        self.wants_dop(file)
+            && !self.output.as_ref().is_some_and(|out| {
+                !out.dop
+                    && file
+                        .dop_sample_rate()
+                        .is_some_and(|rate| out.dop_already_failed(rate))
+            })
+    }
+
     /// The output is in a different mode (DoP or PCM) from the one the current track wants.
     pub(super) fn dop_mode_changed(&self) -> bool {
-        let wanted = self
-            .track
+        let Some(track) = self.track.as_ref() else {
+            return false;
+        };
+        let wanted = self.dop_for_output(&track.file);
+        self.output
             .as_ref()
-            .is_some_and(|track| self.wants_dop(&track.file));
-        let current = self.output.as_ref().is_some_and(|output| output.dop);
-        self.track.is_some() && wanted != current
+            .map_or(wanted, |output| wanted != output.dop)
     }
 
     /// Opens the output for the current track, as DoP when it wants it and the device carries
@@ -92,19 +133,32 @@ impl Engine {
             .track
             .as_ref()
             .is_some_and(|track| self.wants_dop(&track.file));
+        let dop_rate = self
+            .track
+            .as_ref()
+            .and_then(|track| track.file.dop_sample_rate());
         if let Some(track) = self.track.as_mut() {
             track.file.set_dop(wanted);
         }
+        let mut failed_dop_rate = None;
         if wanted {
             match self.build_output(true) {
                 Ok(output) => return Ok(output),
                 Err(error) => eprintln!("DoP output unavailable, playing DSD as PCM: {error}"),
             }
+            failed_dop_rate = dop_rate;
+            // A failed DoP attempt may have re-clocked the DAC to the DoP rate; restore it if
+            // the user hasn't asked for automatic sample-rate switching.
+            if !self.audiophile.auto_sample_rate {
+                coreaudio_hal::restore_sample_rates();
+            }
             if let Some(track) = self.track.as_mut() {
                 track.file.set_dop(false);
             }
         }
-        self.build_output(false)
+        let mut output = self.build_output(false)?;
+        output.dop_failed_rate = failed_dop_rate;
+        Ok(output)
     }
 
     fn build_output(&self, dop: bool) -> Result<Output> {
@@ -187,5 +241,50 @@ mod tests {
         assert!(format_carries_dop(SampleFormat::F32, 2));
         assert!(!format_carries_dop(SampleFormat::I16, 2));
         assert!(!format_carries_dop(SampleFormat::F32, 1));
+    }
+
+    #[test]
+    fn switching_dop_rates_always_reopens_even_with_auto_rate_off() {
+        // DSD64 (176.4 kHz DoP) -> DSD128 (352.8 kHz DoP) must reopen so DoP is never resampled.
+        assert!(Engine::needs_output_reopen(
+            true, 176_400, true, true, 352_800, false
+        ));
+        assert!(!Engine::needs_output_reopen(
+            true, 176_400, true, true, 176_400, false
+        ));
+        // PCM with auto_sample_rate off stays open at its current rate.
+        assert!(!Engine::needs_output_reopen(
+            false, 48_000, true, false, 96_000, false
+        ));
+    }
+
+    #[test]
+    fn dop_failure_suppresses_retries_for_same_rate_or_non_dop_devices() {
+        let direct_dac = HalStatus {
+            exclusive_active: true,
+            transport: coreaudio_hal::TransportKind::DirectHardware,
+            ..HalStatus::default()
+        };
+        // DAC failed 352.8 kHz (DSD128), so don't retry 352.8 kHz, but DO try 176.4 kHz (DSD64).
+        assert!(Engine::dop_already_failed_on(
+            &direct_dac,
+            Some(352_800),
+            352_800
+        ));
+        assert!(!Engine::dop_already_failed_on(
+            &direct_dac,
+            Some(352_800),
+            176_400
+        ));
+        // Built-in speakers (os_processing) can never carry DoP at any rate.
+        let speakers = HalStatus {
+            os_processing: true,
+            ..direct_dac
+        };
+        assert!(Engine::dop_already_failed_on(
+            &speakers,
+            Some(352_800),
+            176_400
+        ));
     }
 }
