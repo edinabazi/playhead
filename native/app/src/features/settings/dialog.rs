@@ -15,6 +15,7 @@ use playhead_model::source;
 
 use super::{panes, rows, search};
 use crate::features::dialogs::Accept;
+use crate::platform::login_item::{self, LoginItem};
 use crate::stores::{IntegrationsStore, LibraryStore, PlaybackStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::Icon;
@@ -60,6 +61,10 @@ pub struct SettingsDialog {
     /// The output devices and the chosen one when last drawn; playback redraws the dialog
     /// only when these change, not on every tick.
     outputs_seen: (usize, Option<String>),
+    /// Whether Playhead opens at login, as macOS last answered. Asking is a call to a system
+    /// service, too slow for every frame, so it's asked off the main thread when the dialog
+    /// opens and after each change.
+    pub(super) login_item: LoginItem,
     focus: FocusHandle,
 }
 
@@ -95,6 +100,7 @@ impl SettingsDialog {
         })
         .detach();
         playback.update(cx, |playback, cx| playback.refresh_output_devices(cx));
+        Self::ask_login_item(None, cx);
         let soundcloud_callback_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Paste playhead://soundcloud/callback?code=…")
         });
@@ -120,8 +126,32 @@ impl SettingsDialog {
             pill: SelectionPill::default(),
             opened_scan,
             outputs_seen: (0, None),
+            login_item: LoginItem::Unavailable,
             focus,
         }
+    }
+
+    /// Turns opening at login on or off (`Some`), or only asks (`None`), off the main thread,
+    /// then redraws with macOS's answer.
+    pub(super) fn ask_login_item(change: Option<bool>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let status = cx
+                .background_executor()
+                .spawn(async move {
+                    if let Some(on) = change {
+                        if !login_item::set(on) {
+                            log::warn!("macOS refused to change Playhead's login item");
+                        }
+                    }
+                    login_item::status()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.login_item = status;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn saved<'a>(&self, cx: &'a App) -> &'a AppSettings {
