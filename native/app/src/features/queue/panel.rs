@@ -38,6 +38,8 @@ pub struct QueuePanel {
     /// The row being dragged and where it would land.
     pub(super) dragging: Option<String>,
     pub(super) drop: Option<(String, DropEdge)>,
+    /// The row under the pointer, whose remove button shows over its text.
+    pub(super) hovered: Option<String>,
     bars: BarsTicker,
     /// Where the now-playing bars are in their motion this frame.
     pub(super) bars_time: Option<f64>,
@@ -70,6 +72,7 @@ impl QueuePanel {
             tracks: HashMap::new(),
             dragging: None,
             drop: None,
+            hovered: None,
             bars: BarsTicker::default(),
             bars_time: None,
             shown: None,

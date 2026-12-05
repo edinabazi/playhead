@@ -24,9 +24,14 @@ use crate::widgets::{icon::icon, Icon};
 const DRAGGING_OPACITY: f32 = 0.35;
 
 pub const ROW_HEIGHT: f32 = 56.0;
-/// The remove button at a row's right end, shown on hover.
+/// The remove button, laid over a row's right end on hover.
 const REMOVE: f32 = 24.0;
 const REMOVE_ICON: f32 = 14.0;
+/// The button's inset from the row's right edge.
+const REMOVE_INSET: f32 = theme::SPACE_3;
+/// On hover the text stops this far short of its usual end, so it truncates before the button
+/// instead of running under it. Away from the pointer it uses the whole row.
+const REMOVE_CLEARANCE: f32 = REMOVE_INSET + REMOVE - theme::SPACE_4 + theme::SPACE_2;
 
 impl QueuePanel {
     /// A queue row or tracks from the list are over `id`'s upper or lower half, or have left it.
@@ -73,7 +78,7 @@ impl QueuePanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = item.id.clone();
-        let group = SharedString::from(format!("queue-row-{id}"));
+        let hovered = !now_playing && self.hovered.as_deref() == Some(id.as_str());
         let dragging = self.dragging.as_deref() == Some(id.as_str());
         let drop = self
             .drop
@@ -103,6 +108,7 @@ impl QueuePanel {
             .flex_1()
             .min_w_0()
             .overflow_hidden()
+            .when(hovered, |text| text.pr(px(REMOVE_CLEARANCE)))
             .child(
                 div()
                     .text_style(if now_playing {
@@ -124,7 +130,6 @@ impl QueuePanel {
         let play_id = id.clone();
         let mut row = div()
             .id(SharedString::from(format!("queue-{id}")))
-            .group(group.clone())
             .relative()
             .w_full()
             .h(px(ROW_HEIGHT))
@@ -135,6 +140,20 @@ impl QueuePanel {
             .rounded(px(theme::RADIUS_MD))
             .hover(|style| style.bg(theme::hover_tint()))
             .when(dragging, |row| row.opacity(DRAGGING_OPACITY))
+            .on_hover(cx.listener({
+                let id = id.clone();
+                move |this, hovering: &bool, _, cx| {
+                    // Leaving a row clears it only if the pointer hasn't already reached another.
+                    let mine = this.hovered.as_deref() == Some(id.as_str());
+                    if *hovering && !mine {
+                        this.hovered = Some(id.clone());
+                        cx.notify();
+                    } else if !*hovering && mine {
+                        this.hovered = None;
+                        cx.notify();
+                    }
+                }
+            }))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if event.click_count() >= 2 {
                     let id = play_id.clone();
@@ -197,30 +216,29 @@ impl QueuePanel {
                 cx.notify();
             }))
             .children(drop.map(|edge| drop_line(edge, theme::SPACE_3)))
-            // Its own slot at the row's end, kept while hidden, so the title truncates before it
-            // and doesn't reflow when the pointer arrives.
-            .child(
-                div()
-                    .id("remove")
-                    .flex_none()
-                    .size(px(REMOVE))
-                    .ml(px(-theme::SPACE_2))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(theme::RADIUS_FULL))
-                    .opacity(0.0)
-                    .group_hover(group, |style| style.opacity(1.0))
-                    .hover(|style| style.bg(theme::hover_tint()))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        let id = remove_id.clone();
-                        this.playback
-                            .update(cx, |playback, cx| playback.remove_from_queue(&id, cx));
-                    }))
-                    .child(icon(Icon::X, REMOVE_ICON, theme::muted())),
-            );
+            .when(hovered, |row| {
+                row.child(
+                    div()
+                        .id("remove")
+                        .absolute()
+                        .right(px(REMOVE_INSET))
+                        .top(px((ROW_HEIGHT - REMOVE) / 2.0))
+                        .size(px(REMOVE))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(theme::RADIUS_FULL))
+                        .hover(|style| style.bg(theme::hover_tint()))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            let id = remove_id.clone();
+                            this.playback
+                                .update(cx, |playback, cx| playback.remove_from_queue(&id, cx));
+                        }))
+                        .child(icon(Icon::X, REMOVE_ICON, theme::muted())),
+                )
+            });
         row.into_any_element()
     }
 }
