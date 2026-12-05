@@ -12,7 +12,7 @@ use objc2_app_kit::{
     NSApplication, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
     NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSObject, NSObjectProtocol, NSRect, NSString};
+use objc2_foundation::{NSData, NSObject, NSObjectProtocol, NSRect, NSString};
 
 /// `NSEventTypeRightMouseUp`, and `NSEventModifierFlagControl`.
 const RIGHT_MOUSE_UP: usize = 4;
@@ -141,6 +141,16 @@ fn menu_item(
     item
 }
 
+/// The app icon's waveform and marker, drawn small by `scripts/menubar-icon.py`: a template
+/// image with 1x and 2x representations, which macOS tints for light and dark menu bars.
+fn icon(mtm: MainThreadMarker) -> Option<Retained<NSImage>> {
+    let bytes = include_bytes!("../../../assets/images/menubar-icon.tiff");
+    let data = NSData::with_bytes(bytes);
+    let image = NSImage::initWithData(mtm.alloc(), &data)?;
+    image.setAccessibilityDescription(Some(&NSString::from_str("Playhead")));
+    Some(image)
+}
+
 impl StatusItem {
     pub fn install() -> Option<(Self, UnboundedReceiver<Action>)> {
         let mtm = MainThreadMarker::new()?;
@@ -155,11 +165,7 @@ impl StatusItem {
 
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         let button = item.button(mtm)?;
-        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-            &NSString::from_str("waveform"),
-            Some(&NSString::from_str("Playhead")),
-        );
-        match image {
+        match icon(mtm) {
             Some(image) => {
                 image.setTemplate(true);
                 button.setImage(Some(&image));
