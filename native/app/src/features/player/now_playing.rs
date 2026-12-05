@@ -1,12 +1,9 @@
 //! The player's top row: cover, title and artist, then the Sound, Levels, Lyrics, sleep timer
 //! and heart buttons. Levels and Lyrics show only while Settings offers them.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
 use gpui_kit::{
-    div, prelude::*, px, App, Bounds, ClickEvent, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, RenderOnce, Styled, Window,
+    div, prelude::*, px, App, ClickEvent, IntoElement, MouseButton, MouseDownEvent, ParentElement,
+    RenderOnce, Styled, Window,
 };
 use playhead_model::motion::buttons::IconMotion;
 use playhead_model::records::LibraryTrack;
@@ -42,13 +39,12 @@ pub struct NowPlaying {
     pub favorite: bool,
     /// Names of the tags holding the track; three show, then `+N`.
     pub tags: Vec<String>,
-    pub sound_active: bool,
+    /// Whether the Sound card is open: the button is lit, and its tooltip says Hide.
+    pub sound_open: bool,
     pub levels_open: bool,
     pub lyrics_open: bool,
     pub tools: PlayerTools,
     pub sleep: SleepButton,
-    /// Where the Sound button is, for the panel that hangs from it.
-    pub sound_anchor: Rc<Cell<Bounds<Pixels>>>,
     pub actions: NowPlayingActions,
 }
 
@@ -67,8 +63,7 @@ impl RenderOnce for NowPlaying {
             favorite,
             context_menu,
         } = self.actions;
-        let anchor = self.sound_anchor;
-        let sound_tooltip = if self.sound_active {
+        let sound_tooltip = if self.sound_open {
             "Hide sound"
         } else {
             "Show sound"
@@ -102,21 +97,13 @@ impl RenderOnce for NowPlaying {
                     .mr(px(-crate::widgets::heart::BLEED))
                     .when(self.tools.equalizer, |row| {
                         row.child(
-                            div()
-                                .on_children_prepainted(move |children, _, _| {
-                                    if let Some(button) = children.first() {
-                                        anchor.set(*button);
-                                    }
-                                })
-                                .child(
-                                    player_button(
-                                        "sound",
-                                        Icon::SlidersHorizontal,
-                                        self.sound_active,
-                                        sound_tooltip,
-                                    )
-                                    .on_click(sound),
-                                ),
+                            player_button(
+                                "sound",
+                                Icon::SlidersHorizontal,
+                                self.sound_open,
+                                sound_tooltip,
+                            )
+                            .on_click(sound),
                         )
                     })
                     .when(self.tools.level_meters, |row| {

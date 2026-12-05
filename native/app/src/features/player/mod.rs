@@ -1,4 +1,5 @@
-//! The player section: now playing, waveform, transport, level meters and the Sound panel.
+//! The player section: now playing, waveform, transport, level meters, and the Sound card
+//! the root view docks at the window's right edge.
 
 mod cast_button;
 mod eq;
@@ -21,4 +22,5 @@ mod volume;
 mod waveform;
 mod waveform_motion;
 
+pub use sound::{dock as sound_dock, DockEvent, SoundDock};
 pub use view::Player;

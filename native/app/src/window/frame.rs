@@ -6,9 +6,7 @@ use gpui_kit::{
     WindowBounds, WindowOptions,
 };
 use playhead_model::paths::DataPaths;
-use playhead_model::window_state::{
-    WindowState, WorkArea, DEFAULT_HEIGHT, DEFAULT_WIDTH,
-};
+use playhead_model::window_state::{WindowState, WorkArea, DEFAULT_HEIGHT, DEFAULT_WIDTH};
 
 /// Minimum window dimensions that allow Mini-Player mode (`440 × 236`).
 const MINI_MIN_WIDTH: f32 = 420.0;
@@ -111,12 +109,20 @@ pub fn resize_animated(
                     let current = ns_win.frame();
                     let new_w = f64::from(f32::from(target.width));
                     let new_h = f64::from(f32::from(target.height));
-                    // Keep the top-left corner fixed in AppKit's bottom-left screen coordinates.
+                    // Keep the top-left corner fixed in AppKit's bottom-left screen coordinates,
+                    // unless that would push the window past its screen's right edge: then it
+                    // moves left, as far as the screen's left edge.
                     let top = current.origin.y + current.size.height;
-                    let rect = NSRect::new(
-                        NSPoint::new(current.origin.x, top - new_h),
-                        NSSize::new(new_w, new_h),
-                    );
+                    let mut x = current.origin.x;
+                    let mut new_w = new_w;
+                    if let Some(screen) = ns_win.screen() {
+                        let visible = screen.visibleFrame();
+                        new_w = new_w.min(visible.size.width);
+                        let right = visible.origin.x + visible.size.width;
+                        x = x.min(right - new_w).max(visible.origin.x);
+                    }
+                    let rect = NSRect::new(NSPoint::new(x, top - new_h), NSSize::new(new_w, new_h));
+                    pin_contents(&ns_win, new_h == current.size.height);
                     if let Some(ctx_cls) = AnyClass::get(c"NSAnimationContext") {
                         let duration = crate::theme::curves::settle().length(0.0);
                         // SAFETY: Documented non-blocking AppKit animator API on the main thread.
@@ -126,8 +132,7 @@ pub fn resize_animated(
                             let _: () = msg_send![&ctx, setDuration: duration];
                             let _: () = msg_send![&ctx, setAllowsImplicitAnimation: Bool::YES];
                             let animator: Retained<AnyObject> = msg_send![&ns_win, animator];
-                            let _: () =
-                                msg_send![&animator, setFrame: rect, display: Bool::YES];
+                            let _: () = msg_send![&animator, setFrame: rect, display: Bool::YES];
                             let _: () = msg_send![ctx_cls, endGrouping];
                         }
                         return;
@@ -138,4 +143,37 @@ pub fn resize_animated(
     }
     let _ = animate;
     window.resize(target);
+}
+
+/// While AppKit animates the window's frame, a step can reach the screen before GPUI has drawn
+/// at the new size, and the Metal layer then stretches its last frame to fill the window: the
+/// page seems to jump sideways for a frame. When only the width changes, `left` pins that frame
+/// at its own size to the left edge instead, where the page stays put anyway; any other resize
+/// keeps AppKit's default stretch.
+#[cfg(target_os = "macos")]
+fn pin_contents(ns_win: &objc2_app_kit::NSWindow, width_only: bool) {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    use objc2_foundation::NSString;
+
+    let Some(metal) = AnyClass::get(c"CAMetalLayer") else {
+        return;
+    };
+    let Some(content) = ns_win.contentView() else {
+        return;
+    };
+    let gravity = NSString::from_str(if width_only { "left" } else { "resize" });
+    for view in content.subviews().iter() {
+        // SAFETY: Plain AppKit / Core Animation getters and a setter on the main thread.
+        unsafe {
+            let layer: *mut AnyObject = msg_send![&*view, layer];
+            if layer.is_null() {
+                continue;
+            }
+            let is_metal: Bool = msg_send![layer, isKindOfClass: metal];
+            if is_metal.as_bool() {
+                let _: () = msg_send![layer, setContentsGravity: &*gravity];
+            }
+        }
+    }
 }

@@ -190,8 +190,10 @@ fn paint_curve(
             window.paint_quad(ring);
         }
         let r = if is_selected { NODE_RADIUS + 0.5 } else { NODE_RADIUS };
+        // `muted`, not `faint`: on the docked Sound card's tint `faint` all but vanishes, and
+        // the dots read as gaps in the line.
         let fill_color = if !settings.enabled || !band.enabled {
-            theme::faint()
+            theme::muted()
         } else if is_selected {
             theme::brand()
         } else {

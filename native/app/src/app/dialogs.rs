@@ -28,6 +28,14 @@ pub(super) struct OpenDialog {
 }
 
 impl PlayheadApp {
+    /// Whether a dialog of type `V` is open and not already playing its exit, so a second
+    /// shortcut press does not stack another copy on top.
+    pub(super) fn dialog_open<V: 'static>(&self) -> bool {
+        self.dialogs
+            .iter()
+            .any(|open| !open.closing && open.view.clone().downcast::<V>().is_ok())
+    }
+
     /// Shows `dialog` over everything until it emits `DismissEvent`, then gives focus back to
     /// the dialog under it, or to the app.
     pub(super) fn show_dialog<V: Render + Focusable + EventEmitter<DismissEvent>>(

@@ -1,5 +1,6 @@
 //! The root view: the sidebar column straight on the window's frame, and the page card beside it
-//! (ground, a hairline, 8 px in from the window's edges) holding the player and the list.
+//! (ground, a hairline, 8 px in from the window's edges) holding the player and the list, and the
+//! Sound card docked on the right while it is open (`app/sound_card.rs` sizes the window for it).
 
 mod dialogs;
 mod editors;
@@ -9,6 +10,7 @@ mod playlists;
 mod search;
 mod settings;
 mod shortcuts;
+mod sound_card;
 
 pub use shortcuts::bind as bind_keys;
 
@@ -26,7 +28,7 @@ use playhead_model::window_state::WindowState;
 
 use crate::features::library::{detail_header, LibraryBrowser};
 use crate::features::lyrics::LyricsPanel;
-use crate::features::player::Player;
+use crate::features::player::{Player, SoundDock};
 use crate::features::queue::QueuePanel;
 use crate::features::sidebar::Sidebar;
 use crate::features::toasts::Toasts;
@@ -50,6 +52,7 @@ struct Views {
     browser: Entity<LibraryBrowser>,
     playback: Entity<PlaybackStore>,
     player: Entity<Player>,
+    sound_dock: Entity<SoundDock>,
     toasts: Entity<ToastStore>,
     toast_view: Entity<Toasts>,
     scan: Entity<ScanStore>,
@@ -83,6 +86,11 @@ pub struct PlayheadApp {
     mini_player: bool,
     mini_anim_gen: u64,
     full_size_before_mini: Option<Size<Pixels>>,
+    /// `(width before, width set)` when opening the Sound card widened the window, to give the
+    /// width back on close if it was not resized meanwhile.
+    widened_for_sound: Option<(f32, f32)>,
+    /// `(width without the card, until)` while the window resizes for the Sound card.
+    sound_resize: Option<(f32, std::time::Instant)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -124,12 +132,14 @@ impl PlayheadApp {
                 let lyrics_panel =
                     cx.new(|cx| LyricsPanel::new(lyrics.clone(), playback.clone(), cx));
                 subscriptions.push(cx.observe(&lyrics, |_, _, cx| cx.notify()));
+                let sound_dock = cx.new(|cx| SoundDock::new(library.clone(), playback.clone(), cx));
                 let player = cx.new(|cx| {
                     Player::new(
                         library.clone(),
                         playback.clone(),
                         lyrics.clone(),
                         tracks.clone(),
+                        sound_dock.clone(),
                         cx,
                     )
                 });
@@ -148,6 +158,7 @@ impl PlayheadApp {
                 subscriptions.push(cx.subscribe(&integrations, Self::on_integrations));
                 subscriptions.push(cx.subscribe_in(&sidebar, window, Self::on_sidebar));
                 subscriptions.push(cx.subscribe_in(&tracks, window, Self::on_tracks));
+                subscriptions.push(cx.subscribe_in(&sound_dock, window, Self::on_sound_dock));
                 // Reduce motion and the theme follow the saved settings; the theme also follows
                 // the system's appearance while it is Auto.
                 let look = |library: &Entity<LibraryStore>, cx: &mut App| {
@@ -207,6 +218,7 @@ impl PlayheadApp {
                     browser,
                     playback,
                     player,
+                    sound_dock,
                     toasts,
                     toast_view,
                     scan,
@@ -240,6 +252,8 @@ impl PlayheadApp {
             mini_player: false,
             mini_anim_gen: 0,
             full_size_before_mini: None,
+            widened_for_sound: None,
+            sound_resize: None,
             _subscriptions: subscriptions,
         }
     }
@@ -314,6 +328,33 @@ impl PlayheadApp {
         overlays
     }
 
+    /// The Sound card's column on the right; empty, and no width, while it is closed. When the
+    /// window cannot spare its width and still give the page `PAGE_MIN` (the window was made
+    /// narrower after the card opened), it floats full height over the page's right edge.
+    fn sound_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let (floating, following) = self.sound_dock_layout(window);
+        let Ok(views) = &self.views else {
+            return div().into_any_element();
+        };
+        views.sound_dock.update(cx, |dock, _| {
+            dock.set_floating(floating);
+            dock.set_following_window(following);
+        });
+        let dock = views.sound_dock.clone();
+        if floating {
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .bottom_0()
+                .flex()
+                .child(dock)
+                .into_any_element()
+        } else {
+            dock.into_any_element()
+        }
+    }
+
     fn sidebar_content(&self) -> AnyElement {
         match &self.views {
             Ok(views) => views.sidebar.clone().into_any_element(),
@@ -384,7 +425,8 @@ impl PlayheadApp {
 }
 
 impl Render for PlayheadApp {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sound_dock = self.sound_dock(window, cx);
         let transparency = self.app_transparency(cx);
         let sidebar_width = self.sidebar_width;
         let dragging_sidebar = self.sidebar_drag.is_some();
@@ -526,6 +568,7 @@ impl Render for PlayheadApp {
                                     .h(px(theme::SPACE_8)),
                             ),
                     )
+                    .child(sound_dock)
                     // The strip above the sidebar card moves the window too.
                     .child(
                         frame::drag_region(div())

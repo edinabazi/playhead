@@ -468,7 +468,7 @@ impl SoundPanel {
                     .px(px(FADER_INSET_X))
                     .font_family(theme::mono_family())
                     .text_size(px(9.5))
-                    .text_color(theme::faint())
+                    .text_color(theme::muted())
                     .child(min_label)
                     .child("0%")
                     .child(max_label),

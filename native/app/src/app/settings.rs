@@ -18,6 +18,10 @@ fn toast(toasts: &Entity<ToastStore>, text: impl Into<String>, tone: Tone, cx: &
 
 impl PlayheadApp {
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // ⌘, while Settings is already up leaves the one that is open.
+        if self.dialog_open::<SettingsDialog>() {
+            return;
+        }
         let Ok(views) = &self.views else { return };
         let library = views.library.clone();
         let analysis = views.analysis.clone();

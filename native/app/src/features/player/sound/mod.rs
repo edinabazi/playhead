@@ -1,4 +1,4 @@
-//! The Sound popover under the player's Sound button: Parametric EQ (with draggable curve nodes,
+//! The Sound panel inside the right-hand Sound card (`dock`): Parametric EQ (with draggable curve nodes,
 //! AutoEQ `.txt` import, and per-device profiles), BS2B headphone crossfeed, volume boost, and speed.
 
 use std::cell::Cell;
@@ -16,18 +16,17 @@ use playhead_model::settings::EqualizerSettings;
 
 use super::eq;
 
+pub mod dock;
 mod parts;
 mod sections;
+
+pub use dock::{DockEvent, SoundDock};
 use crate::stores::{LibraryStore, PlaybackStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::chip::Chip;
 use crate::widgets::segmented::Segmented;
-use crate::widgets::{surface, Button, ButtonVariant, Switch};
+use crate::widgets::{Button, ButtonVariant, Icon, IconButton, Switch};
 
-const PANEL_WIDTH: f32 = 480.0;
-const WINDOW_MARGIN: f32 = 340.0;
-const MIN_WIDTH: f32 = 340.0;
-const HEIGHT_MARGIN: f32 = 180.0;
 const STRENGTH_SEGMENT: f32 = 72.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -682,6 +681,7 @@ impl SoundPanel {
         let preamp_row = div()
             .mt(px(theme::SPACE_4))
             .flex()
+            .flex_wrap()
             .items_end()
             .justify_between()
             .gap(px(theme::SPACE_3))
@@ -774,21 +774,16 @@ impl SoundPanel {
 }
 
 impl Render for SoundPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = self.draft.clone().unwrap_or_else(|| self.saved(cx));
-        let width = PANEL_WIDTH
-            .min(f32::from(window.viewport_size().width) - WINDOW_MARGIN)
-            .max(MIN_WIDTH);
-        let max_height = f32::from(window.viewport_size().height) - HEIGHT_MARGIN;
-        surface::panel(
-            div()
-                .id("sound-panel")
-                .occlude()
-                .w(px(width))
-                .max_h(px(max_height))
-                .overflow_y_scroll(),
-        )
-        .p(px(theme::SPACE_7))
+        div()
+            .id("sound-panel")
+            .occlude()
+            .flex_1()
+            .min_h_0()
+            .size_full()
+            .overflow_y_scroll()
+            .p(px(theme::SPACE_6))
         .on_mouse_move(
             cx.listener(|this, event: &gpui_kit::MouseMoveEvent, _, cx| {
                 if let Some(band_idx) = this.dragging_band {
@@ -814,11 +809,26 @@ impl Render for SoundPanel {
             MouseButton::Left,
             cx.listener(|this, _, _, cx| this.end_drag(cx)),
         )
-        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-            if this.dragging_band.is_none() && !this.dragging_tempo {
-                cx.emit(SoundEvent::Close);
-            }
-        }))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .mb(px(theme::SPACE_6))
+                .child(
+                    div()
+                        .text_style(TextStyle::Callout)
+                        .text_color(theme::ink())
+                        .child("Sound"),
+                )
+                .child(
+                    IconButton::new("sound-close", Icon::X)
+                        .size(24.0)
+                        .icon_size(14.0)
+                        .tooltip("Hide sound")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SoundEvent::Close))),
+                ),
+        )
         .child(self.equalizer_section(&settings, cx))
         .child(self.crossfeed_section(cx))
         .child(self.boost_section(cx))
