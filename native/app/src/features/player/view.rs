@@ -168,7 +168,7 @@ impl Player {
                         in_tag: None,
                         file_actions: !track.is_remote(),
                         library_mode,
-                        selection: false,
+                        in_player: true,
                     };
                     let list = tracks.clone();
                     menu::open(

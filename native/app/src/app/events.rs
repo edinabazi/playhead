@@ -135,9 +135,11 @@ impl PlayheadApp {
     ) {
         let Ok(views) = &self.views else { return };
         match event {
-            PlaybackEvent::TrackChanged(id) => views
-                .tracks
-                .update(cx, |tracks, cx| tracks.reveal(id, false, cx)),
+            PlaybackEvent::TrackChanged(id) => {
+                views
+                    .tracks
+                    .update(cx, |tracks, cx| tracks.reveal(id, false, cx));
+            }
             PlaybackEvent::SleepStopped => views.toasts.update(cx, |toasts, cx| {
                 toasts.message("Sleep timer stopped playback.", Tone::Info, cx)
             }),
@@ -167,6 +169,7 @@ impl PlayheadApp {
             }),
             TrackListEvent::Metadata(ids) => self.metadata_dialog(ids, window, cx),
             TrackListEvent::Spectrogram(id) => self.open_spectrogram(id, window, cx),
+            TrackListEvent::ShowInList(id) => self.show_in_list(id, cx),
             TrackListEvent::RemoveFromPlaylist { ids, playlist_id } => {
                 self.remove_tracks_dialog(ids.clone(), playlist_id.clone(), window, cx)
             }

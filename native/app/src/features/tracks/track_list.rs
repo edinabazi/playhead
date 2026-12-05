@@ -43,6 +43,7 @@ pub enum RowAction {
     ShowInFolder(String),
     Metadata(Vec<String>),
     Spectrogram(String),
+    ShowInList(String),
 }
 
 /// What the list hands to the app: playback, the queue and the metadata editor.
@@ -57,6 +58,8 @@ pub enum TrackListEvent {
     Metadata(Vec<String>),
     /// Draw one file's spectrogram.
     Spectrogram(String),
+    /// Bring a track into view in the list, switching to its folder or the library if needed.
+    ShowInList(String),
     /// Remove several tracks from a playlist, after confirming.
     RemoveFromPlaylist {
         ids: Vec<String>,
@@ -141,7 +144,8 @@ impl TrackList {
     }
 
     /// Selects the track that started playing; `scroll` also brings it into view (⌘J).
-    pub fn reveal(&mut self, track_id: &str, scroll: bool, cx: &mut Context<Self>) {
+    /// Whether the list holds it.
+    pub fn reveal(&mut self, track_id: &str, scroll: bool, cx: &mut Context<Self>) -> bool {
         let index = self
             .store
             .update(cx, |store, cx| store.select_only(track_id, cx));
@@ -149,6 +153,7 @@ impl TrackList {
             self.scroll
                 .scroll_to_item(index, gpui_kit::ScrollStrategy::Center);
         }
+        index.is_some()
     }
 
     /// Moves list selection by `delta` rows (↑/↓, ⇧↑/⇧↓) without changing playback, scrolling
@@ -202,6 +207,7 @@ impl TrackList {
             RowAction::PlayLater(ids) => cx.emit(TrackListEvent::PlayLater(ids)),
             RowAction::Metadata(ids) => cx.emit(TrackListEvent::Metadata(ids)),
             RowAction::Spectrogram(id) => cx.emit(TrackListEvent::Spectrogram(id)),
+            RowAction::ShowInList(id) => cx.emit(TrackListEvent::ShowInList(id)),
             RowAction::ToggleFavorite(id) => {
                 edit(cx, Box::new(move |shell| toggle_favorite(shell, &id)))
             }

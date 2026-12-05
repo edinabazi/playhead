@@ -193,9 +193,7 @@ impl PlayheadApp {
             .track()
             .map(|track| track.id.clone());
         if let Some(id) = id {
-            views
-                .tracks
-                .update(cx, |tracks, cx| tracks.reveal(&id, true, cx));
+            self.show_in_list(&id, cx);
         }
     }
 

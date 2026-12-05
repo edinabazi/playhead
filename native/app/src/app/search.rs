@@ -80,10 +80,36 @@ fn pick(
     });
     // The list reloads for the new source after this update; scroll to the track once it has.
     let tracks = tracks.clone();
-    cx.defer(move |cx| tracks.update(cx, |tracks, cx| tracks.reveal(&track.id, true, cx)));
+    cx.defer(move |cx| {
+        tracks.update(cx, |tracks, cx| {
+            tracks.reveal(&track.id, true, cx);
+        })
+    });
 }
 
 impl PlayheadApp {
+    /// Selects a track in the list and scrolls to it. When the list on screen doesn't hold it,
+    /// switches to the track's folder (or the whole library) first, the way search does.
+    pub(super) fn show_in_list(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Ok(views) = &self.views else { return };
+        let (library, tracks) = (views.library.clone(), views.tracks.clone());
+        if tracks.update(cx, |tracks, cx| tracks.reveal(id, true, cx)) {
+            return;
+        }
+        let Ok(Some(track)) = library.read(cx).store().track(id) else {
+            return;
+        };
+        let mode = library.read(cx).shell().settings.library.mode;
+        let source = search::source_for_track(mode, &track);
+        library.update(cx, |library, cx| library.select(source, cx));
+        // The list reloads for the new source after this update; scroll once it has.
+        cx.defer(move |cx| {
+            tracks.update(cx, |tracks, cx| {
+                tracks.reveal(&track.id, true, cx);
+            })
+        });
+    }
+
     pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(views) = &self.views else { return };
         let title = scope_title(views.library.read(cx));

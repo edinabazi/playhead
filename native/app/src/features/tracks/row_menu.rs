@@ -17,9 +17,9 @@ pub struct RowMenuState {
     pub in_tag: Option<String>,
     pub file_actions: bool,
     pub library_mode: bool,
-    /// Whether the menu acts on the list's selection when the row is part of it. The player's
-    /// menu is always about the playing track alone.
-    pub selection: bool,
+    /// Opened from the player: it's about the playing track alone, so there's no queueing it
+    /// again, and it offers to show the track in the list instead.
+    pub in_player: bool,
 }
 
 fn item(list: &Entity<TrackList>, icon: Icon, label: &str, action: RowAction) -> MenuItem {
@@ -52,15 +52,23 @@ fn collections(
 }
 
 pub fn spec(list: &Entity<TrackList>, state: &RowMenuState, cx: &App) -> MenuSpec {
-    let ids = if state.selection {
-        list.read(cx).selection_for(&state.track_id, cx)
-    } else {
+    let ids = if state.in_player {
         vec![state.track_id.clone()]
+    } else {
+        list.read(cx).selection_for(&state.track_id, cx)
     };
     let shell = list.read(cx).library.read(cx).shell();
     let (playlists, tags) = (shell.playlists.clone(), shell.tags.clone());
-    let mut menu = MenuSpec::new(224.0)
-        .item(item(
+    let mut menu = MenuSpec::new(224.0);
+    menu = if state.in_player {
+        menu.item(item(
+            list,
+            Icon::ListOrdered,
+            "Show in List",
+            RowAction::ShowInList(state.track_id.clone()),
+        ))
+    } else {
+        menu.item(item(
             list,
             Icon::ListStart,
             "Play Next",
@@ -72,7 +80,8 @@ pub fn spec(list: &Entity<TrackList>, state: &RowMenuState, cx: &App) -> MenuSpe
             "Play Later",
             RowAction::PlayLater(ids.clone()),
         ))
-        .separator();
+    }
+    .separator();
     let (playlist_list, playlist_ids) = (list.clone(), ids.clone());
     menu = menu.item(
         MenuItem::new(Icon::ListPlus, "Add to Playlist").submenu(move |_| {
@@ -181,7 +190,7 @@ impl TrackList {
             in_tag: in_kind(SourceType::Tag),
             file_actions: true,
             library_mode: shell.settings.library.mode == LibraryMode::Library,
-            selection: true,
+            in_player: false,
         }
     }
 }
