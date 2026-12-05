@@ -130,6 +130,40 @@ pub fn clear_hot_cue(shell: &mut LibraryShell, track_id: &str, slot: u8) -> Chan
         .with_toast(Toast::message(format!("Hot cue {slot} cleared")))
 }
 
+/// A hot cue to bring in from elsewhere (a DJ library file).
+pub struct IncomingCue<'a> {
+    pub slot: u8,
+    pub time: f64,
+    pub label: Option<&'a str>,
+    pub color: Option<MarkerColor>,
+}
+
+/// Puts each incoming cue into its slot when that slot is free, never moving a cue the track
+/// already has. Returns how many were added.
+pub fn import_hot_cues(shell: &mut LibraryShell, track_id: &str, cues: &[IncomingCue]) -> usize {
+    let mut added = 0;
+    update(shell, track_id, |markers| {
+        for cue in cues {
+            if !(1..=MAX_HOT_CUES).contains(&cue.slot) || hot_cue_at(markers, cue.slot).is_some() {
+                continue;
+            }
+            markers.push(TrackMarker {
+                id: uuid::Uuid::new_v4().to_string(),
+                time: cue.time.max(0.0),
+                label: cue
+                    .label
+                    .filter(|label| !label.trim().is_empty())
+                    .map_or_else(|| format!("Cue {}", cue.slot), str::to_string),
+                color: cue.color.or_else(|| default_slot_color(cue.slot)),
+                slot: Some(cue.slot),
+                extra: Default::default(),
+            });
+            added += 1;
+        }
+    });
+    added
+}
+
 pub fn update_marker(
     shell: &mut LibraryShell,
     track_id: &str,
@@ -222,5 +256,35 @@ mod tests {
         assert_eq!(marker_slot_map(&markers), vec![Some(2), Some(1)]);
         assert_eq!(hot_cue_at(&markers, 1).unwrap().id, "b");
         assert_eq!(hot_cue_at(&markers, 2).unwrap().id, "a");
+    }
+    #[test]
+    fn imported_cues_fill_only_free_slots() {
+        let mut shell = LibraryShell::default();
+        set_hot_cue(&mut shell, "t", 1, 12.0);
+        let incoming = [
+            IncomingCue {
+                slot: 1,
+                time: 99.0,
+                label: Some("Theirs"),
+                color: None,
+            },
+            IncomingCue {
+                slot: 2,
+                time: 30.0,
+                label: Some(" "),
+                color: Some(MarkerColor::Blue),
+            },
+            IncomingCue {
+                slot: 9,
+                time: 40.0,
+                label: None,
+                color: None,
+            },
+        ];
+        assert_eq!(import_hot_cues(&mut shell, "t", &incoming), 1);
+        assert_eq!(hot_cue_at(shell.markers("t"), 1).unwrap().time, 12.0);
+        let second = hot_cue_at(shell.markers("t"), 2).unwrap();
+        assert_eq!((second.time, second.label.as_str()), (30.0, "Cue 2"));
+        assert_eq!(second.color, Some(MarkerColor::Blue));
     }
 }

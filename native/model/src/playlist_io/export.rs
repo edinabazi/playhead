@@ -1,13 +1,15 @@
 //! Writing a playlist out (`buildPlaylistExportContent` and the export file name helpers).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Serialize;
 
+use super::cues::position_marks;
 use super::xml::escape;
 use super::PlaylistFileError;
 use crate::playlist_format::PlaylistFormat;
-use crate::records::{js_number, LibraryPlaylist, LibraryTrack};
+use crate::records::{js_number, LibraryPlaylist, LibraryTrack, TrackMarker};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportResult {
@@ -195,7 +197,14 @@ fn playhead(playlist: &LibraryPlaylist, tracks: &[&LibraryTrack]) -> ExportResul
     }
 }
 
-fn rekordbox(playlist: &LibraryPlaylist, tracks: &[&LibraryTrack]) -> ExportResult {
+/// Each track's markers, by track id.
+pub type Markers = BTreeMap<String, Vec<TrackMarker>>;
+
+fn rekordbox(
+    playlist: &LibraryPlaylist,
+    tracks: &[&LibraryTrack],
+    markers: &Markers,
+) -> ExportResult {
     let local: Vec<&&LibraryTrack> = tracks.iter().filter(|track| is_local(track)).collect();
     let entries: Vec<String> = local
         .iter()
@@ -217,7 +226,19 @@ fn rekordbox(playlist: &LibraryPlaylist, tracks: &[&LibraryTrack]) -> ExportResu
                 attrs.push(format!("Kind=\"{}\"", escape(kind)));
             }
             attrs.push(format!("Location=\"{}\"", escape(&file_url(&track.path))));
-            format!("    <TRACK {} />", attrs.join(" "))
+            let marks = markers
+                .get(&track.id)
+                .map(|markers| position_marks(markers, "      "))
+                .unwrap_or_default();
+            if marks.is_empty() {
+                format!("    <TRACK {} />", attrs.join(" "))
+            } else {
+                format!(
+                    "    <TRACK {}>\n{}\n    </TRACK>",
+                    attrs.join(" "),
+                    marks.join("\n")
+                )
+            }
         })
         .collect();
     let keys: Vec<String> = (1..=local.len())
@@ -343,10 +364,11 @@ pub fn build_export(
     playlist: &LibraryPlaylist,
     tracks: &[&LibraryTrack],
     format: PlaylistFormat,
+    markers: &Markers,
 ) -> Result<ExportResult, PlaylistFileError> {
     let mut result = match format {
         PlaylistFormat::Playhead => playhead(playlist, tracks),
-        PlaylistFormat::Rekordbox => rekordbox(playlist, tracks),
+        PlaylistFormat::Rekordbox => rekordbox(playlist, tracks, markers),
         PlaylistFormat::Traktor => traktor(playlist, tracks),
         PlaylistFormat::M3u | PlaylistFormat::M3u8 => m3u(playlist, tracks),
         PlaylistFormat::SeratoCrate => return Err(PlaylistFileError::Unsupported),
@@ -413,6 +435,7 @@ mod tests {
             &playlist(&["a", "b", "gone"]),
             &[&local, &cloud],
             PlaylistFormat::M3u,
+            &Markers::new(),
         )
         .expect("one local track");
         assert_eq!(
@@ -425,8 +448,14 @@ mod tests {
     #[test]
     fn rekordbox_writes_escaped_names_and_file_urls() {
         let local = track("a", "/m/My Song.mp3", "Kick & Snare", "A");
-        let result =
-            build_export(&playlist(&["a"]), &[&local], PlaylistFormat::Rekordbox).expect("exports");
+        let none = Markers::new();
+        let result = build_export(
+            &playlist(&["a"]),
+            &[&local],
+            PlaylistFormat::Rekordbox,
+            &none,
+        )
+        .expect("exports");
         assert!(result.content.contains(
             r#"<TRACK TrackID="1" Name="Kick &amp; Snare" Artist="A" TotalTime="242" AverageBpm="174" Location="file://localhost/m/My%20Song.mp3" />"#
         ));
@@ -438,10 +467,21 @@ mod tests {
     #[test]
     fn empty_dj_exports_fail_and_names_are_cleaned() {
         assert_eq!(
-            build_export(&playlist(&[]), &[], PlaylistFormat::Traktor),
+            build_export(
+                &playlist(&[]),
+                &[],
+                PlaylistFormat::Traktor,
+                &Markers::new()
+            ),
             Err(PlaylistFileError::NoLocalTracks)
         );
-        assert!(build_export(&playlist(&[]), &[], PlaylistFormat::Playhead).is_ok());
+        assert!(build_export(
+            &playlist(&[]),
+            &[],
+            PlaylistFormat::Playhead,
+            &Markers::new()
+        )
+        .is_ok());
         assert_eq!(
             export_file_name(" a/b:c ", PlaylistFormat::Playhead),
             "a b c.playhead-playlist.json"

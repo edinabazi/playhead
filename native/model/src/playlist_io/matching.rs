@@ -4,9 +4,12 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{ImportTrack, ParsedImport};
-use crate::actions::{create_collection, Change, CollectionKind, Toast, Tone};
+use crate::actions::{
+    create_collection, import_hot_cues, Change, CollectionKind, IncomingCue, Toast, Tone,
+};
 use crate::records::LibraryTrack;
 use crate::shell::LibraryShell;
+use crate::shell::ShellKey;
 
 fn text(value: Option<&str>) -> String {
     value.unwrap_or("").trim().to_lowercase()
@@ -129,6 +132,9 @@ pub struct ImportOutcome {
     pub playlists: usize,
     pub tracks: usize,
     pub unmatched: usize,
+    /// Hot cues added to library tracks, and how many tracks got them.
+    pub cues: usize,
+    pub cued_tracks: usize,
 }
 
 fn plural(count: usize, one: &str, many: &str) -> String {
@@ -147,6 +153,8 @@ pub fn import_playlists(
         playlists: 0,
         tracks: 0,
         unmatched: 0,
+        cues: 0,
+        cued_tracks: 0,
     };
     let mut change = Change::none();
     for playlist in &parsed.playlists {
@@ -174,7 +182,39 @@ pub fn import_playlists(
         outcome.playlists += 1;
         outcome.tracks += ids.len();
     }
-    let toast = if outcome.playlists == 0 {
+    for track in &parsed.cued {
+        let Some(id) = indexes.find(track) else {
+            continue;
+        };
+        let incoming: Vec<IncomingCue> = track
+            .cues
+            .iter()
+            .map(|cue| IncomingCue {
+                slot: cue.slot,
+                time: cue.time,
+                label: cue.label.as_deref(),
+                color: cue.color,
+            })
+            .collect();
+        let added = import_hot_cues(shell, &id, &incoming);
+        if added > 0 {
+            outcome.cues += added;
+            outcome.cued_tracks += 1;
+        }
+    }
+    if outcome.cues > 0 && !change.keys.contains(&ShellKey::TrackMarkers) {
+        change.keys.push(ShellKey::TrackMarkers);
+    }
+    let cue_note = (outcome.cues > 0).then(|| {
+        format!(
+            "Added {} to {}.",
+            plural(outcome.cues, "hot cue", "hot cues"),
+            plural(outcome.cued_tracks, "track", "tracks")
+        )
+    });
+    let toast = if outcome.playlists == 0 && cue_note.is_some() {
+        Toast::message(cue_note.clone().unwrap_or_default())
+    } else if outcome.playlists == 0 {
         let text = if outcome.unmatched > 0 {
             "No imported tracks matched your Playhead library."
         } else {
@@ -190,8 +230,9 @@ pub fn import_playlists(
         } else {
             String::new()
         };
+        let cues = cue_note.map(|note| format!(" {note}")).unwrap_or_default();
         Toast::message(format!(
-            "Imported {} with {}.{skipped}",
+            "Imported {} with {}.{skipped}{cues}",
             plural(outcome.playlists, "playlist", "playlists"),
             plural(outcome.tracks, "track", "tracks"),
         ))
@@ -242,6 +283,7 @@ mod tests {
                     wanted(None, Some("coco"), Some("alix perez")),
                 ],
             }],
+            cued: Vec::new(),
         };
         let mut shell = LibraryShell::default();
         let (change, outcome) = import_playlists(&mut shell, &parsed, &library);
@@ -250,7 +292,9 @@ mod tests {
             ImportOutcome {
                 playlists: 1,
                 tracks: 1,
-                unmatched: 1
+                unmatched: 1,
+                cues: 0,
+                cued_tracks: 0,
             }
         );
         assert_eq!(shell.playlists[0].name, "Set");

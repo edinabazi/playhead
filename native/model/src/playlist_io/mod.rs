@@ -1,6 +1,7 @@
 //! Playlist files in and out (`playlist-export.ts`, and `importPlaylist` in `App.tsx`): M3U,
 //! M3U8, Playhead JSON, rekordbox XML and Traktor NML both ways, Serato crates in only.
 
+mod cues;
 mod dj;
 mod export;
 mod import;
@@ -8,7 +9,8 @@ mod matching;
 mod paths;
 mod xml;
 
-pub use export::{build_export, export_file_name, ExportResult};
+pub use cues::ImportCue;
+pub use export::{build_export, export_file_name, ExportResult, Markers};
 pub use import::parse_import;
 pub use matching::{import_playlists, ImportOutcome};
 
@@ -23,6 +25,8 @@ pub struct ImportTrack {
     pub album: Option<String>,
     pub duration: Option<f64>,
     pub bpm: Option<f64>,
+    /// Hot cues the file stores for this track (rekordbox only).
+    pub cues: Vec<ImportCue>,
 }
 
 impl ImportTrack {
@@ -52,6 +56,8 @@ pub struct ImportPlaylist {
 pub struct ParsedImport {
     pub format: PlaylistFormat,
     pub playlists: Vec<ImportPlaylist>,
+    /// Every track in the file's collection that has hot cues, in or out of a playlist.
+    pub cued: Vec<ImportTrack>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]

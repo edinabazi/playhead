@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf, MAIN_SEPARATOR, MAIN_SEPARATOR_STR};
 
+use super::cues::read_position_marks;
 use super::paths::{normalize, path_value, stem};
 use super::xml::{attribute, attributes, blocks, tags};
 use super::{leading_number, ImportPlaylist, ImportTrack, ParsedImport};
@@ -10,6 +11,26 @@ use crate::playlist_format::PlaylistFormat;
 
 pub(super) fn rekordbox(file: &Path, text: &str) -> ParsedImport {
     let base = file.parent();
+    // Collection tracks with children carry their hot cues; self-closing ones have none.
+    let has_identity = |attrs: &str| {
+        let attrs = attributes(attrs);
+        attribute(&attrs, "TrackID").is_some() || attribute(&attrs, "Location").is_some()
+    };
+    let mut cues_of: HashMap<String, Vec<_>> = HashMap::new();
+    for (raw, body) in blocks(text, "TRACK", has_identity) {
+        let cues = read_position_marks(body);
+        if cues.is_empty() {
+            continue;
+        }
+        let attrs = attributes(raw);
+        for key in [attribute(&attrs, "TrackID"), attribute(&attrs, "Location")]
+            .into_iter()
+            .flatten()
+        {
+            cues_of.insert(key.to_string(), cues.clone());
+        }
+    }
+    let mut cued = Vec::new();
     let mut by_id: Vec<(String, ImportTrack)> = Vec::new();
     let mut by_location: HashMap<String, ImportTrack> = HashMap::new();
     for raw in tags(text, "TRACK") {
@@ -25,8 +46,16 @@ pub(super) fn rekordbox(file: &Path, text: &str) -> ParsedImport {
             album: attribute(&attrs, "Album").map(String::from),
             duration: attribute(&attrs, "TotalTime").and_then(leading_number),
             bpm: attribute(&attrs, "AverageBpm").and_then(leading_number),
+            cues: id
+                .or(location)
+                .and_then(|key| cues_of.get(key))
+                .cloned()
+                .unwrap_or_default(),
         }
         .compact();
+        if !track.cues.is_empty() && !cued.contains(&track) {
+            cued.push(track.clone());
+        }
         if let Some(id) = id {
             by_id.retain(|(key, _)| key != id);
             by_id.push((id.to_string(), track.clone()));
@@ -83,6 +112,7 @@ pub(super) fn rekordbox(file: &Path, text: &str) -> ParsedImport {
     ParsedImport {
         format: PlaylistFormat::Rekordbox,
         playlists,
+        cued,
     }
 }
 
@@ -139,6 +169,7 @@ pub(super) fn traktor(file: &Path, text: &str) -> ParsedImport {
                 .or_else(|| attribute(&info, "PLAYTIME"))
                 .and_then(leading_number),
             bpm: attribute(&first_tag_attrs(body, "TEMPO"), "BPM").and_then(leading_number),
+            cues: Vec::new(),
         }
         .compact();
         collection.push(track.clone());
@@ -187,6 +218,7 @@ pub(super) fn traktor(file: &Path, text: &str) -> ParsedImport {
     ParsedImport {
         format: PlaylistFormat::Traktor,
         playlists,
+        cued: Vec::new(),
     }
 }
 
@@ -267,5 +299,6 @@ pub(super) fn serato(file: &Path, bytes: &[u8]) -> ParsedImport {
             name: stem(file),
             tracks,
         }],
+        cued: Vec::new(),
     }
 }

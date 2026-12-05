@@ -105,7 +105,8 @@ impl PlayheadApp {
             .iter()
             .filter_map(|id| stored.iter().find(|track| &track.id == id))
             .collect();
-        let built = match build_export(&playlist, &tracks, format) {
+        let markers = &library.shell().track_markers;
+        let built = match build_export(&playlist, &tracks, format, markers) {
             Ok(built) => built,
             Err(error) => return self.playlist_toast(error.to_string(), Tone::Error, cx),
         };

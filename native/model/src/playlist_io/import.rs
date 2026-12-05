@@ -69,6 +69,7 @@ fn m3u(file: &Path, text: &str, format: PlaylistFormat) -> ParsedImport {
     ParsedImport {
         format,
         playlists: vec![ImportPlaylist { name, tracks }],
+        cued: Vec::new(),
     }
 }
 
@@ -95,6 +96,7 @@ fn json_track(raw: Option<&Value>) -> Option<ImportTrack> {
             album: text("album"),
             duration: json_number(raw.get("duration")),
             bpm: json_number(raw.get("bpm")),
+            cues: Vec::new(),
         }
         .compact(),
     )
@@ -121,6 +123,7 @@ fn playhead_json(text: &str) -> Result<ParsedImport, PlaylistFileError> {
                     name: playlist_name(playlist),
                     tracks: tracks.iter().filter_map(|t| json_track(Some(t))).collect(),
                 }],
+                cued: Vec::new(),
             });
         }
     }
@@ -151,6 +154,7 @@ fn playhead_json(text: &str) -> Result<ParsedImport, PlaylistFileError> {
         return Ok(ParsedImport {
             format: PlaylistFormat::Playhead,
             playlists,
+            cued: Vec::new(),
         });
     }
     Err(PlaylistFileError::NotPlayhead)
@@ -243,7 +247,8 @@ mod tests {
             (PlaylistFormat::Traktor, "/x/set.nml"),
             (PlaylistFormat::Playhead, "/x/set.playhead-playlist.json"),
         ] {
-            let written = build_export(&playlist, &[&track], format).expect("exports");
+            let written =
+                build_export(&playlist, &[&track], format, &Default::default()).expect("exports");
             let parsed = parse_import(Path::new(file), written.content.as_bytes()).expect("parses");
             assert_eq!(parsed.format, format);
             assert_eq!(parsed.playlists.len(), 1, "{format:?}");
@@ -285,6 +290,40 @@ mod tests {
         assert_eq!(
             parse_import(Path::new("/x/a.json"), b"{\"a\":1}"),
             Err(PlaylistFileError::NotPlayhead)
+        );
+    }
+
+    #[test]
+    fn rekordbox_hot_cues_survive_export_and_import() {
+        use crate::actions::{hot_cue_at, set_hot_cue};
+        use crate::playlist_io::import_playlists;
+        use crate::shell::LibraryShell;
+
+        let (playlist, track) = sample();
+        let mut ours = LibraryShell::default();
+        set_hot_cue(&mut ours, &track.id, 1, 0.5);
+        set_hot_cue(&mut ours, &track.id, 4, 96.125);
+        let written = build_export(
+            &playlist,
+            &[&track],
+            PlaylistFormat::Rekordbox,
+            &ours.track_markers,
+        )
+        .expect("exports");
+        let parsed =
+            parse_import(Path::new("/x/set.xml"), written.content.as_bytes()).expect("parses");
+        assert_eq!(parsed.cued.len(), 1);
+        assert_eq!(parsed.playlists[0].tracks[0].cues.len(), 2);
+
+        // Another library with this track: slot 1 is taken, so only cue 4 comes in.
+        let mut theirs = LibraryShell::default();
+        set_hot_cue(&mut theirs, &track.id, 1, 10.0);
+        let (_, outcome) = import_playlists(&mut theirs, &parsed, std::slice::from_ref(&track));
+        assert_eq!((outcome.cues, outcome.cued_tracks), (1, 1));
+        assert_eq!(hot_cue_at(theirs.markers(&track.id), 1).unwrap().time, 10.0);
+        assert_eq!(
+            hot_cue_at(theirs.markers(&track.id), 4).unwrap().time,
+            96.125
         );
     }
 }
