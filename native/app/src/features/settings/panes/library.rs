@@ -1,10 +1,10 @@
 //! Library: how it's listed, what gets scanned, the watched folders and network sources.
 
 use gpui_kit::{div, px, Context, IntoElement, ParentElement, SharedString, Styled};
+use playhead_model::records::{SelectedSource, SourceType};
 use playhead_model::settings::{toggle_extension, LibraryMode, FILE_FORMATS};
 
 use super::{choose, position, toggle};
-use crate::features::settings::analysis::analysis_item;
 use crate::features::settings::dialog::SettingsDialog;
 use crate::features::settings::rows::{
     button, row, section, segmented, switch, text, Item, Section,
@@ -20,7 +20,7 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
     vec![
         listing(this, cx),
         scanning(this, cx),
-        care(this, cx),
+        care(cx),
         section("Watched folders", watched_folders(this, cx)),
         section("Network sources", network_sources(this, cx)),
     ]
@@ -95,40 +95,27 @@ fn scanning(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Section 
     )
 }
 
-/// The library's care tools, here until they have a page of their own.
-fn care(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Section {
-    let duplicates = this.hooks.find_duplicates.clone();
-    let missing = this.hooks.find_missing_files.clone();
-    let lossless = this.hooks.check_lossless.clone();
+/// Where the care tools went: a page of their own in the sidebar.
+fn care(cx: &mut Context<SettingsDialog>) -> Section {
+    let entity = cx.entity();
     section(
         "Library care",
-        vec![
-            button(
-                "find-duplicates",
-                "Find duplicate tracks",
-                "Compare quality and clean up copies",
-                "Find",
-                ButtonVariant::Secondary,
-                Box::new(move |_, window, cx| duplicates(window, cx)),
-            ),
-            button(
-                "find-missing-files",
-                "Find missing files",
-                "Relink moved files without losing playlists or hot cues",
-                "Scan",
-                ButtonVariant::Secondary,
-                Box::new(move |_, window, cx| missing(window, cx)),
-            ),
-            button(
-                "check-lossless",
-                "Check lossless files",
-                "Find FLAC and WAV files that were made from MP3s",
-                "Check",
-                ButtonVariant::Secondary,
-                Box::new(move |_, window, cx| lossless(window, cx)),
-            ),
-            analysis_item(this, cx),
-        ],
+        vec![button(
+            "open-library-health",
+            "Library health",
+            "Duplicates, missing files, lossless checks and analysis, on their own page",
+            "Open",
+            ButtonVariant::Secondary,
+            Box::new(move |_, window, cx| {
+                entity.update(cx, |this, cx| {
+                    let page = SelectedSource::new(SourceType::LibraryHealth, None);
+                    this.library
+                        .update(cx, |library, cx| library.select(page, cx));
+                    this.close(window, cx);
+                })
+            }),
+        )
+        .also("duplicates missing files relink lossless fake flac analyse analysis bpm waveform")],
     )
 }
 

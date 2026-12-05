@@ -284,6 +284,7 @@ impl PlayheadApp {
         let Ok(views) = &self.views else { return };
         let (library, playback) = (views.library.clone(), views.playback.clone());
         let dialog = cx.new(|cx| DuplicatesDialog::new(&library, playback, window, cx));
+        self.recount_health_after(&dialog, cx);
         self.show_dialog(dialog, window, cx);
     }
 
@@ -291,10 +292,16 @@ impl PlayheadApp {
         let Ok(views) = &self.views else { return };
         let (library, playback) = (views.library.clone(), views.playback.clone());
         let dialog = cx.new(|cx| LosslessCheckDialog::new(&library, playback, window, cx));
+        self.recount_health_after(&dialog, cx);
         self.show_dialog(dialog, window, cx);
     }
 
-    pub(super) fn open_spectrogram(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_spectrogram(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Ok(views) = &self.views else { return };
         let library = views.library.clone();
         let Ok(Some(track)) = library.read(cx).store().track(id) else {
@@ -308,6 +315,7 @@ impl PlayheadApp {
         let Ok(views) = &self.views else { return };
         let (library, playback) = (views.library.clone(), views.playback.clone());
         let dialog = cx.new(|cx| MissingFilesDialog::new(library, playback, window, cx));
+        self.recount_health_after(&dialog, cx);
         self.show_dialog(dialog, window, cx);
     }
 }

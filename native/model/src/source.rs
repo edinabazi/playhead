@@ -39,7 +39,7 @@ pub fn normalize_for_mode(shell: &mut LibraryShell) -> bool {
 }
 
 /// The paged query for a source, or `None` for sources that are not track lists (artist and
-/// album grids, SoundCloud).
+/// album grids, SoundCloud, Library health).
 pub fn track_query(
     source: &SelectedSource,
     sort: Option<&TrackListSort>,
@@ -47,7 +47,10 @@ pub fn track_query(
 ) -> Option<TrackQuery> {
     if matches!(
         source.kind,
-        SourceType::Soundcloud | SourceType::LibraryArtists | SourceType::LibraryAlbums
+        SourceType::Soundcloud
+            | SourceType::LibraryArtists
+            | SourceType::LibraryAlbums
+            | SourceType::LibraryHealth
     ) {
         return None;
     }
@@ -101,6 +104,7 @@ pub fn title(shell: &LibraryShell, source: &SelectedSource) -> String {
             id.split("::").last().unwrap_or(id).to_string()
         }
         SourceType::Soundcloud => "SoundCloud".into(),
+        SourceType::LibraryHealth => "Library health".into(),
     }
 }
 

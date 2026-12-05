@@ -1174,9 +1174,9 @@ impl LibraryDb {
         Ok(serde_json::to_string(&trees).unwrap_or_else(|_| "[]".to_string()))
     }
 
-    /// Finds duplicate local tracks (matching `duplicates.ts`: normalized artist+title and
-    /// duration within 3 s). Returns groups of raw track JSON strings, largest groups first.
-    pub fn find_duplicate_groups(&self) -> Result<Vec<Vec<String>>> {
+    /// Runs of local tracks with the same normalized artist and title and durations within
+    /// 3 s, by id, each with its first title in lower case.
+    fn duplicate_id_groups(&self) -> Result<Vec<(String, Vec<String>)>> {
         let mut stmt = self.connection.prepare_cached(
             "SELECT id, title, artist, duration, path FROM tracks WHERE title != ''",
         )?;
@@ -1204,7 +1204,6 @@ impl LibraryDb {
 
         // First collect only candidate duplicate runs by ID so we never load JSON for singletons.
         let mut id_groups: Vec<(String, Vec<String>)> = Vec::new();
-        let mut needed_ids: Vec<String> = Vec::new();
         for mut candidates in by_name.into_values() {
             if candidates.len() < 2 {
                 continue;
@@ -1218,7 +1217,6 @@ impl LibraryDb {
                     if run.len() > 1 {
                         let first_title = run[0].1.to_lowercase();
                         let ids: Vec<String> = run.into_iter().map(|r| r.2).collect();
-                        needed_ids.extend(ids.iter().cloned());
                         id_groups.push((first_title, ids));
                     }
                     run = vec![item];
@@ -1227,10 +1225,26 @@ impl LibraryDb {
             if run.len() > 1 {
                 let first_title = run[0].1.to_lowercase();
                 let ids: Vec<String> = run.into_iter().map(|r| r.2).collect();
-                needed_ids.extend(ids.iter().cloned());
                 id_groups.push((first_title, ids));
             }
         }
+        Ok(id_groups)
+    }
+
+    /// How many sets of duplicates `find_duplicate_groups` would find, without loading any
+    /// track. (It may find a few fewer: it also drops SoundCloud tracks by their JSON.)
+    pub fn count_duplicate_groups(&self) -> Result<usize> {
+        Ok(self.duplicate_id_groups()?.len())
+    }
+
+    /// Finds duplicate local tracks (matching `duplicates.ts`: normalized artist+title and
+    /// duration within 3 s). Returns groups of raw track JSON strings, largest groups first.
+    pub fn find_duplicate_groups(&self) -> Result<Vec<Vec<String>>> {
+        let id_groups = self.duplicate_id_groups()?;
+        let needed_ids: Vec<String> = id_groups
+            .iter()
+            .flat_map(|(_, ids)| ids.iter().cloned())
+            .collect();
         if id_groups.is_empty() {
             return Ok(Vec::new());
         }
@@ -2104,6 +2118,35 @@ mod tests {
         assert_eq!(value["folders"], serde_json::json!([]));
         assert!(value["selectedSource"].is_null());
         assert_eq!(db.track_count().unwrap(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn counts_duplicate_sets_like_the_finder() {
+        let (mut db, dir) = temp_db();
+        let track = |id: &str, title: &str, artist: &str, duration: f64, path: &str| {
+            (
+                id.to_string(),
+                format!(
+                    r#"{{"id":"{id}","title":"{title}","artist":"{artist}","duration":{duration},"path":"{path}"}}"#
+                ),
+            )
+        };
+        db.apply(&LibraryPatch {
+            replace_tracks: true,
+            upserts: vec![
+                track("a1", "Alpha", "DJ A", 300.0, "/m/a1.flac"),
+                track("a2", "alpha", "dj a", 301.5, "/m/a2.mp3"),
+                track("a3", "Alpha", "DJ A", 360.0, "/m/a3.mp3"),
+                track("b1", "Beta", "DJ B", 200.0, "/m/b1.mp3"),
+                track("b2", "Beta", "DJ B", 199.0, "/m/b2.mp3"),
+                track("c1", "Gamma", "DJ C", 100.0, "/m/c1.mp3"),
+            ],
+            ..LibraryPatch::default()
+        })
+        .unwrap();
+        assert_eq!(db.count_duplicate_groups().unwrap(), 2);
+        assert_eq!(db.find_duplicate_groups().unwrap().len(), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

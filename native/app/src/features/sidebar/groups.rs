@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, IntoElement, ParentElement, Window};
+use gpui_kit::{
+    prelude::*, AnyElement, App, ClickEvent, Context, Entity, IntoElement, ParentElement, Window,
+};
 use playhead_model::actions::{add_to_collection, CollectionKind};
 use playhead_model::records::{SelectedSource, SourceType};
 use playhead_model::settings::{LibraryMode, SidebarGroupId};
@@ -11,16 +13,17 @@ use super::folders::folder_items;
 use super::group::{GroupAction, SidebarGroup};
 use super::item::{sidebar_empty, DropHandler, SidebarItem};
 use super::menus;
-use crate::widgets::pill::PillProbe;
 use super::view::{Sidebar, SidebarEvent};
-use crate::stores::{IntegrationsStore, LibraryStore};
+use crate::stores::{HealthStore, IntegrationsStore, LibraryStore};
 use crate::widgets::disclosure::Disclosure;
+use crate::widgets::pill::PillProbe;
 use crate::widgets::Icon;
 
 pub struct GroupContext {
     pub sidebar: Entity<Sidebar>,
     pub library: Entity<LibraryStore>,
     pub integrations: Entity<IntegrationsStore>,
+    pub health: Entity<HealthStore>,
     /// The group whose header is being dragged.
     pub dragged: Option<SidebarGroupId>,
     pub disclosures: HashMap<SidebarGroupId, Disclosure>,
@@ -135,6 +138,7 @@ fn library_group(collapsed: bool, context: &GroupContext, cx: &mut Context<Sideb
             .group(SidebarGroupId::Library, group)
             .action(add_folder)
             .children(items)
+            .child(health_item(context, selected, cx))
             .into_any_element();
     }
     let group = SidebarGroup::new("library", "Folders", collapsed, toggle);
@@ -149,7 +153,22 @@ fn library_group(collapsed: bool, context: &GroupContext, cx: &mut Context<Sideb
         };
         return group.child(sidebar_empty(empty)).into_any_element();
     }
-    group.children(folder_items(context, cx)).into_any_element()
+    let health = health_item(context, shell.selected_source.as_ref(), cx);
+    group
+        .children(folder_items(context, cx))
+        .child(health)
+        .into_any_element()
+}
+
+/// Library health, with how many things want a look once there are any.
+fn health_item(context: &GroupContext, selected: Option<&SelectedSource>, cx: &App) -> AnyElement {
+    let problems = context.health.read(cx).counts().problems().unwrap_or(0);
+    SidebarItem::new("library-health", Icon::Activity, "Library health")
+        .when(problems > 0, |item| item.detail(problems.to_string()))
+        .pill(&context.pill)
+        .active(is_source(selected, SourceType::LibraryHealth, None))
+        .on_click(context.select(SelectedSource::new(SourceType::LibraryHealth, None)))
+        .into_any_element()
 }
 
 fn playlists_group(

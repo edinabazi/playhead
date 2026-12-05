@@ -1,4 +1,5 @@
 pub mod dialogs;
+pub mod health;
 pub mod library;
 pub mod lyrics;
 pub mod metadata;

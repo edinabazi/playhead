@@ -49,6 +49,8 @@ pub enum SourceType {
     LibraryAlbum,
     LibraryTracks,
     SmartPlaylist,
+    /// The library's care page: duplicates, missing files, lossless checks, analysis.
+    LibraryHealth,
 }
 
 impl SourceType {
@@ -67,6 +69,7 @@ impl SourceType {
             Self::LibraryAlbum => "library-album",
             Self::LibraryTracks => "library-tracks",
             Self::SmartPlaylist => "smart-playlist",
+            Self::LibraryHealth => "library-health",
         }
     }
 }

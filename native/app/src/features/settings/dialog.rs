@@ -14,7 +14,7 @@ use playhead_model::source;
 
 use super::{panes, rows, search};
 use crate::features::dialogs::Accept;
-use crate::stores::{AnalysisQueue, IntegrationsStore, LibraryStore};
+use crate::stores::{IntegrationsStore, LibraryStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::Icon;
 use crate::widgets::modal::CloseHandler;
@@ -38,15 +38,11 @@ pub struct SettingsHooks {
     pub add_network_source: CloseHandler,
     pub sync_network_source: Accept<String>,
     pub remove_network_source: Accept<String>,
-    pub find_duplicates: CloseHandler,
-    pub find_missing_files: CloseHandler,
-    pub check_lossless: CloseHandler,
     pub advanced: Accept<AdvancedAction>,
 }
 
 pub struct SettingsDialog {
     pub(super) library: Entity<LibraryStore>,
-    pub(super) analysis: Entity<AnalysisQueue>,
     pub(super) integrations: Entity<IntegrationsStore>,
     pub(super) soundcloud_callback_input: Entity<InputState>,
     pub(super) query: Entity<InputState>,
@@ -71,14 +67,12 @@ impl Focusable for SettingsDialog {
 impl SettingsDialog {
     pub fn new(
         library: Entity<LibraryStore>,
-        analysis: Entity<AnalysisQueue>,
         integrations: Entity<IntegrationsStore>,
         hooks: SettingsHooks,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
-        cx.observe(&analysis, |_, _, cx| cx.notify()).detach();
         cx.observe(&integrations, |_, _, cx| cx.notify()).detach();
         let soundcloud_callback_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Paste playhead://soundcloud/callback?code=…")
@@ -101,7 +95,6 @@ impl SettingsDialog {
             .clone();
         Self {
             library,
-            analysis,
             integrations,
             soundcloud_callback_input,
             query,

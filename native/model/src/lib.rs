@@ -12,6 +12,7 @@ pub mod error;
 pub mod failure;
 pub mod format;
 pub mod harmonic;
+pub mod health;
 pub mod history;
 pub mod ids;
 pub mod levels;

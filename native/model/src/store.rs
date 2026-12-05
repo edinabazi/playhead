@@ -166,6 +166,11 @@ impl Store {
             .collect()
     }
 
+    /// How many sets of duplicates there are, without loading them.
+    pub fn duplicate_count(&self) -> Result<usize> {
+        Ok(self.db.count_duplicate_groups()?)
+    }
+
     pub fn record_play(&self, track_id: &str, played_at_ms: i64) -> Result<()> {
         Ok(self.db.record_play(track_id, played_at_ms)?)
     }

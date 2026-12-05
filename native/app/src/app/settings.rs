@@ -24,7 +24,6 @@ impl PlayheadApp {
         }
         let Ok(views) = &self.views else { return };
         let library = views.library.clone();
-        let analysis = views.analysis.clone();
         let integrations = views.integrations.clone();
         let app = cx.entity().downgrade();
         let hooks = SettingsHooks {
@@ -81,34 +80,12 @@ impl PlayheadApp {
                         .ok();
                 }
             }),
-            find_duplicates: Rc::new({
-                let app = app.clone();
-                move |window, cx| {
-                    app.update(cx, |this, cx| this.open_duplicates(window, cx))
-                        .ok();
-                }
-            }),
-            check_lossless: Rc::new({
-                let app = app.clone();
-                move |window, cx| {
-                    app.update(cx, |this, cx| this.open_lossless_check(window, cx))
-                        .ok();
-                }
-            }),
-            find_missing_files: Rc::new({
-                let app = app.clone();
-                move |window, cx| {
-                    app.update(cx, |this, cx| this.open_missing_files(window, cx))
-                        .ok();
-                }
-            }),
             advanced: Rc::new(move |action, window, cx| {
                 app.update(cx, |this, cx| this.advanced_action(action, window, cx))
                     .ok();
             }),
         };
-        let dialog =
-            cx.new(|cx| SettingsDialog::new(library, analysis, integrations, hooks, window, cx));
+        let dialog = cx.new(|cx| SettingsDialog::new(library, integrations, hooks, window, cx));
         self.show_dialog(dialog, window, cx);
     }
 
