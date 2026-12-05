@@ -1,10 +1,13 @@
 //! Streaming sample-rate conversion over rubato, for interleaved `f32` audio of any length.
 
+mod filter;
+#[cfg(test)]
+mod tests;
+
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{
-    Adjustable,
-    Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters, SincInterpolationType,
-    WindowFunction,
+    Adjustable, Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters,
+    SincInterpolationType, WindowFunction,
 };
 use serde::{Deserialize, Serialize};
 
@@ -16,10 +19,10 @@ const CHUNK_FRAMES: usize = 1024;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ResamplerQuality {
-    /// 128-tap Blackman-Harris sinc (fast, transparent).
+    /// Flat to 20 kHz (±0.1 dB) with aliases into 0–20 kHz at least 100 dB down, at any ratio.
     #[default]
     Standard,
-    /// 256-tap Blackman-Harris2 sinc with 256x oversampling (audiophile steep stopband).
+    /// A longer filter: flatter passband and a deeper stopband (see `filter`).
     High,
 }
 
@@ -49,52 +52,31 @@ pub struct StreamResampler {
 
 impl StreamResampler {
     /// `max_relative` is how far `set_ratio` may later move the ratio (1.0 for fixed ratios).
-    pub fn new(input_rate: u32, output_rate: u32, channels: usize, max_relative: f64) -> Result<Self> {
-        Self::with_ratio(output_rate as f64 / input_rate as f64, channels, max_relative)
+    pub fn new(
+        input_rate: u32,
+        output_rate: u32,
+        channels: usize,
+        max_relative: f64,
+    ) -> Result<Self> {
+        Self::with_ratio(
+            output_rate as f64 / input_rate as f64,
+            channels,
+            max_relative,
+        )
     }
 
     /// Lighter sinc settings for offline audio analysis (waveform, BPM, key, loudness), where
     /// audiophile playback stopband attenuation is unnecessary and throughput matters.
     pub fn new_fast(input_rate: u32, output_rate: u32, channels: usize) -> Result<Self> {
         let ratio = output_rate as f64 / input_rate as f64;
-        if !ratio.is_finite() || ratio <= 0.0 {
-            return Err(CoreError::Other(format!("Invalid resampling ratio {ratio}")));
-        }
-        let channels = channels.max(1);
-        let inner = if (ratio - 1.0).abs() < 1e-12 {
-            None
-        } else {
-            let parameters = SincInterpolationParameters {
-                sinc_len: 24,
-                f_cutoff: Some(0.90),
-                interpolation: SincInterpolationType::Linear,
-                oversampling_factor: 64,
-                window: WindowFunction::Hann,
-            };
-            Some(
-                Async::<f32>::new_sinc(
-                    ratio,
-                    1.0,
-                    &parameters,
-                    CHUNK_FRAMES,
-                    channels,
-                    FixedAsync::Input,
-                )
-                .map_err(|error| CoreError::Other(error.to_string()))?,
-            )
+        let parameters = SincInterpolationParameters {
+            sinc_len: 24,
+            f_cutoff: Some(0.90),
+            interpolation: SincInterpolationType::Linear,
+            oversampling_factor: 64,
+            window: WindowFunction::Hann,
         };
-        let delay_to_trim = inner.as_ref().map(|resampler| resampler.output_delay()).unwrap_or(0);
-        Ok(Self {
-            inner,
-            channels,
-            ratio,
-            pending: Vec::with_capacity(CHUNK_FRAMES * channels * 2),
-            pending_offset: 0,
-            scratch: Vec::new(),
-            delay_to_trim,
-            input_frames_total: 0,
-            output_frames_total: 0,
-        })
+        Self::build(ratio, channels, 1.0, |_| parameters)
     }
 
     /// Like `new`, with an arbitrary ratio (output frames per input frame).
@@ -102,41 +84,41 @@ impl StreamResampler {
         Self::with_ratio_quality(ratio, channels, max_relative, ResamplerQuality::Standard)
     }
 
-    /// Like `with_ratio`, selecting either Standard (128-tap) or High (256-tap) sinc precision.
+    /// Like `with_ratio`, at the given filter quality. The filter is scaled to the ratio, so a
+    /// quality means the same passband and alias rejection whether up- or downsampling.
     pub fn with_ratio_quality(
         ratio: f64,
         channels: usize,
         max_relative: f64,
         quality: ResamplerQuality,
     ) -> Result<Self> {
+        Self::build(ratio, channels, max_relative, |ratio| {
+            filter::sinc_parameters(quality, ratio)
+        })
+    }
+
+    /// A unity ratio with no planned ratio changes is a bit-exact bypass; anything else gets a
+    /// sinc resampler with `parameters(ratio)`.
+    fn build(
+        ratio: f64,
+        channels: usize,
+        max_relative: f64,
+        parameters: impl FnOnce(f64) -> SincInterpolationParameters,
+    ) -> Result<Self> {
         if !ratio.is_finite() || ratio <= 0.0 {
-            return Err(CoreError::Other(format!("Invalid resampling ratio {ratio}")));
+            return Err(CoreError::Other(format!(
+                "Invalid resampling ratio {ratio}"
+            )));
         }
         let channels = channels.max(1);
         let inner = if (ratio - 1.0).abs() < 1e-12 && max_relative <= 1.0 {
             None
         } else {
-            let parameters = match quality {
-                ResamplerQuality::Standard => SincInterpolationParameters {
-                    sinc_len: 128,
-                    f_cutoff: Some(0.95),
-                    interpolation: SincInterpolationType::Cubic,
-                    oversampling_factor: 128,
-                    window: WindowFunction::BlackmanHarris2,
-                },
-                ResamplerQuality::High => SincInterpolationParameters {
-                    sinc_len: 256,
-                    f_cutoff: Some(0.96),
-                    interpolation: SincInterpolationType::Cubic,
-                    oversampling_factor: 256,
-                    window: WindowFunction::BlackmanHarris2,
-                },
-            };
             Some(
                 Async::<f32>::new_sinc(
                     ratio,
                     max_relative.max(1.0),
-                    &parameters,
+                    &parameters(ratio),
                     CHUNK_FRAMES,
                     channels,
                     FixedAsync::Input,
@@ -144,7 +126,10 @@ impl StreamResampler {
                 .map_err(|error| CoreError::Other(error.to_string()))?,
             )
         };
-        let delay_to_trim = inner.as_ref().map(|resampler| resampler.output_delay()).unwrap_or(0);
+        let delay_to_trim = inner
+            .as_ref()
+            .map(|resampler| resampler.output_delay())
+            .unwrap_or(0);
         Ok(Self {
             inner,
             channels,
@@ -177,7 +162,9 @@ impl StreamResampler {
             Some(inner) => inner
                 .set_resample_ratio(ratio, false)
                 .map_err(|error| CoreError::Other(error.to_string())),
-            None => Err(CoreError::Other("Fixed resampler cannot change ratio".into())),
+            None => Err(CoreError::Other(
+                "Fixed resampler cannot change ratio".into(),
+            )),
         }
     }
 
@@ -195,7 +182,8 @@ impl StreamResampler {
             self.pending_offset = 0;
         } else if self.pending_offset >= CHUNK_FRAMES * self.channels * 2 {
             self.pending.copy_within(self.pending_offset.., 0);
-            self.pending.truncate(self.pending.len() - self.pending_offset);
+            self.pending
+                .truncate(self.pending.len() - self.pending_offset);
             self.pending_offset = 0;
         }
     }
@@ -260,7 +248,11 @@ impl StreamResampler {
                 self.channels,
                 &chunk,
                 needed,
-                if available < needed { Some(available) } else { None },
+                if available < needed {
+                    Some(available)
+                } else {
+                    None
+                },
                 &mut self.scratch,
                 output,
                 &mut self.delay_to_trim,
@@ -268,7 +260,10 @@ impl StreamResampler {
             )?;
             if self.output_frames_total > expected_total {
                 let extra = (self.output_frames_total - expected_total) as usize;
-                let keep = output.len().saturating_sub(extra * self.channels).max(before);
+                let keep = output
+                    .len()
+                    .saturating_sub(extra * self.channels)
+                    .max(before);
                 output.truncate(keep);
                 self.output_frames_total = expected_total;
             }
@@ -322,45 +317,5 @@ impl StreamResampler {
         output.extend_from_slice(&scratch[trim * channels..written * channels]);
         *output_total += (written - trim) as u64;
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unity_ratio_is_bit_exact_passthrough() {
-        let mut r = StreamResampler::with_ratio_quality(1.0, 2, 1.0, ResamplerQuality::High).unwrap();
-        assert!(r.is_bypassed());
-        let input = vec![0.123_456f32, -0.654_321, 0.5, -0.25];
-        let mut out = Vec::new();
-        r.process(&input, &mut out).unwrap();
-        r.flush(&mut out).unwrap();
-        assert_eq!(out, input);
-    }
-
-    #[test]
-    fn high_quality_resamples_44100_to_96000_cleanly() {
-        let mut r = StreamResampler::with_ratio_quality(
-            96_000.0 / 44_100.0,
-            2,
-            1.0,
-            ResamplerQuality::High,
-        )
-        .unwrap();
-        assert!(!r.is_bypassed());
-        let frames = 4410;
-        let mut input = Vec::with_capacity(frames * 2);
-        for i in 0..frames {
-            let s = (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 44_100.0).sin() * 0.5;
-            input.push(s);
-            input.push(s);
-        }
-        let mut out = Vec::new();
-        r.process(&input, &mut out).unwrap();
-        r.flush(&mut out).unwrap();
-        let out_frames = out.len() / 2;
-        assert!((out_frames as isize - 9600).abs() <= 4, "got {out_frames} frames");
     }
 }
