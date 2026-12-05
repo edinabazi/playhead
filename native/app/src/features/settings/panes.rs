@@ -112,6 +112,13 @@ pub fn playback(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyE
             playback.skip_unavailable_tracks,
             toggle(|p| &mut p.skip_unavailable_tracks, cx),
         ),
+        switch_row(
+            "auto-pause-disconnect",
+            "Pause on headphone disconnect",
+            "Pause playback if headphones or an external DAC disconnect",
+            playback.auto_pause_on_disconnect,
+            toggle(|p| &mut p.auto_pause_on_disconnect, cx),
+        ),
     ];
     let mut engine = Vec::new();
     if playhead_core::coreaudio_hal::is_supported() {

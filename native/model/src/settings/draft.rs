@@ -117,6 +117,7 @@ impl SettingsDraft {
             || draft.dop_output != saved.dop_output
             || draft.resampler_quality != saved.resampler_quality
             || draft.replay_gain_mode != saved.replay_gain_mode
+            || draft.auto_pause_on_disconnect != saved.auto_pause_on_disconnect
     }
 
     pub fn appearance_changed(&self, saved: &AppSettings) -> bool {
@@ -196,6 +197,7 @@ impl SettingsDraft {
         saved.dop_output = draft.dop_output;
         saved.resampler_quality = draft.resampler_quality;
         saved.replay_gain_mode = draft.replay_gain_mode;
+        saved.auto_pause_on_disconnect = draft.auto_pause_on_disconnect;
         if !draft.remember_track_positions {
             settings.session.track_positions.clear();
         }

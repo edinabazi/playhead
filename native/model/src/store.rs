@@ -165,6 +165,18 @@ impl Store {
             .map(|group| parse_tracks(group))
             .collect()
     }
+
+    pub fn record_play(&self, track_id: &str, played_at_ms: i64) -> Result<()> {
+        Ok(self.db.record_play(track_id, played_at_ms)?)
+    }
+
+    pub fn all_track_paths(&self) -> Result<Vec<(String, String)>> {
+        Ok(self.db.all_track_paths()?)
+    }
+
+    pub fn relink_track_path(&self, track_id: &str, new_path: &str) -> Result<bool> {
+        Ok(self.db.relink_track_path(track_id, new_path)?)
+    }
 }
 
 fn parse_tracks(rows: &[String]) -> Result<Vec<LibraryTrack>> {

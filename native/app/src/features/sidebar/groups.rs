@@ -161,6 +161,7 @@ fn playlists_group(
     let shell = library.shell();
     let selected = shell.selected_source.as_ref();
     let loved_count = shell.favorite_track_ids.len();
+    let recent_count = library.summary().recently_played_count;
     let group = SidebarGroup::new(
         "playlists",
         "Playlists",
@@ -184,7 +185,11 @@ fn playlists_group(
             Icon::Plus,
             context.emit(SidebarEvent::CreatePlaylist),
         ));
-    if loved_count == 0 && shell.playlists.is_empty() && shell.smart_playlists.is_empty() {
+    if loved_count == 0
+        && recent_count == 0
+        && shell.playlists.is_empty()
+        && shell.smart_playlists.is_empty()
+    {
         return group
             .child(sidebar_empty("No playlists yet"))
             .into_any_element();
@@ -196,6 +201,15 @@ fn playlists_group(
                 .pill(&context.pill)
                 .active(is_source(selected, SourceType::Loved, None))
                 .on_click(context.select(SelectedSource::new(SourceType::Loved, None))),
+        );
+    }
+    if recent_count > 0 {
+        group = group.child(
+            SidebarItem::new("recently-played", Icon::Clock, "Recently Played")
+                .detail(recent_count.to_string())
+                .pill(&context.pill)
+                .active(is_source(selected, SourceType::RecentlyPlayed, None))
+                .on_click(context.select(SelectedSource::new(SourceType::RecentlyPlayed, None))),
         );
     }
     for playlist in &shell.playlists {

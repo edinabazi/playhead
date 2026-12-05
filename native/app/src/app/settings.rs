@@ -88,6 +88,13 @@ impl PlayheadApp {
                         .ok();
                 }
             }),
+            find_missing_files: Rc::new({
+                let app = app.clone();
+                move |window, cx| {
+                    app.update(cx, |this, cx| this.open_missing_files(window, cx))
+                        .ok();
+                }
+            }),
             advanced: Rc::new(move |action, window, cx| {
                 app.update(cx, |this, cx| this.advanced_action(action, window, cx))
                     .ok();

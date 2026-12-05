@@ -119,6 +119,8 @@ pub enum PlaybackEvent {
     #[serde(rename_all = "camelCase")]
     Output { device: String, sample_rate: u32, channels: u16 },
     #[serde(rename_all = "camelCase")]
+    OutputDisconnected { device: String },
+    #[serde(rename_all = "camelCase")]
     OutputFailed { message: String },
 }
 
@@ -168,6 +170,7 @@ enum Command {
     SetRate { rate: f64, preserve_pitch: bool },
     SetOutputDevice(Option<String>),
     SetAudiophileConfig(AudiophileConfig),
+    SetAutoPauseOnDisconnect(bool),
     QueueNext {
         path: PathBuf,
         token: u64,
@@ -419,6 +422,11 @@ impl PlaybackEngine {
     /// Updates audiophile output configuration (Exclusive Mode, Auto Sample-Rate, Memory Play, Resampler Quality).
     pub fn set_audiophile_config(&self, config: AudiophileConfig) {
         self.send(Command::SetAudiophileConfig(config));
+    }
+
+    /// Controls whether playback automatically pauses when headphones or an external DAC disconnect.
+    pub fn set_auto_pause_on_disconnect(&self, enabled: bool) {
+        self.send(Command::SetAutoPauseOnDisconnect(enabled));
     }
 
     /// Returns a snapshot of the live audio signal path (source → DSP → resampler → output hardware).
@@ -1179,6 +1187,7 @@ struct Engine {
     output: Option<Output>,
     preferred_output_device: Option<String>,
     audiophile: AudiophileConfig,
+    auto_pause_on_disconnect: bool,
     track: Option<Track>,
     next_track: Option<Track>,
     crossfade_seconds: f64,
@@ -1200,6 +1209,7 @@ impl Engine {
             output: None,
             preferred_output_device: None,
             audiophile: AudiophileConfig::default(),
+            auto_pause_on_disconnect: true,
             track: None,
             next_track: None,
             crossfade_seconds: 0.0,
@@ -1352,6 +1362,9 @@ impl Engine {
                         }
                     }
                 }
+            }
+            Command::SetAutoPauseOnDisconnect(enabled) => {
+                self.auto_pause_on_disconnect = enabled;
             }
             Command::QueueNext {
                 path,
@@ -2032,8 +2045,26 @@ impl Engine {
             }
         }
 
-        let playing = self.shared.playing.load(Ordering::Relaxed);
+        let mut playing = self.shared.playing.load(Ordering::Relaxed);
         if self.shared.stream_failed.load(Ordering::Acquire) {
+            if playing && self.auto_pause_on_disconnect {
+                if let Some(prev_name) = self.output.as_ref().and_then(|out| {
+                    is_private_output(&out.device_name, &out.hal_status)
+                        .then(|| out.device_name.clone())
+                }) {
+                    // If the active external device disappeared, pause before falling back to speakers.
+                    let still_present = self.host.output_devices().ok().is_some_and(|mut devs| {
+                        devs.any(|d| d.description().is_ok_and(|desc| desc.name() == prev_name))
+                    });
+                    if !still_present {
+                        playing = false;
+                        self.shared.playing.store(false, Ordering::Release);
+                        self.paused_at = Some(now);
+                        self.shared
+                            .emit(PlaybackEvent::OutputDisconnected { device: prev_name });
+                    }
+                }
+            }
             let resume = self.track.as_ref().map(|_| self.consumed_position());
             self.rebuild_output(resume);
         } else if playing
@@ -2047,8 +2078,27 @@ impl Engine {
             #[cfg(not(target_os = "linux"))]
             {
                 let current = self.output.as_ref().and_then(|output| output.device_id.clone());
-                let default = self.host.default_output_device().and_then(|device| device.id().ok());
-                if default.is_some() && default != current {
+                let default_device = self.host.default_output_device();
+                let default_id = default_device.as_ref().and_then(|device| device.id().ok());
+                if default_id.is_some() && default_id != current {
+                    let next_name = default_device
+                        .as_ref()
+                        .and_then(|d| d.description().ok())
+                        .map(|desc| desc.name().to_string())
+                        .unwrap_or_default();
+                    if self.auto_pause_on_disconnect {
+                        let disconnected = self.output.as_ref().and_then(|out| {
+                            should_pause_on_switch(&out.device_name, &out.hal_status, &next_name)
+                                .then(|| out.device_name.clone())
+                        });
+                        if let Some(device) = disconnected {
+                            playing = false;
+                            self.shared.playing.store(false, Ordering::Release);
+                            self.paused_at = Some(now);
+                            self.shared
+                                .emit(PlaybackEvent::OutputDisconnected { device });
+                        }
+                    }
                     let resume = self.track.as_ref().map(|_| self.consumed_position());
                     self.rebuild_output(resume);
                 }
@@ -2169,6 +2219,38 @@ fn to_stereo(input: &[f32], channels: usize, out: &mut Vec<f32>) {
     }
 }
 
+/// True when an output is a private or removable listening device (Bluetooth/AirPods, wired
+/// headphones, AirPlay, or an external DAC) rather than built-in speakers.
+fn is_private_output(device_name: &str, hal: &HalStatus) -> bool {
+    if hal.os_processing || is_speaker_name(device_name) {
+        return false;
+    }
+    matches!(
+        hal.transport,
+        coreaudio_hal::TransportKind::Bluetooth
+            | coreaudio_hal::TransportKind::AirPlay
+            | coreaudio_hal::TransportKind::DirectHardware
+    ) || is_headphone_name(device_name)
+}
+
+fn is_speaker_name(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("speaker")
+}
+
+fn is_headphone_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    ["headphone", "earphone", "airpod", "earpod", "headset", "buds"]
+        .iter()
+        .any(|needle| lower.contains(needle))
+}
+
+/// Pauses playback when macOS falls back from headphones/AirPods/external DAC onto built-in
+/// speakers, while letting you plug headphones IN seamlessly while speakers are playing.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn should_pause_on_switch(prev_name: &str, prev_hal: &HalStatus, next_name: &str) -> bool {
+    is_private_output(prev_name, prev_hal) && is_speaker_name(next_name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2183,4 +2265,26 @@ mod tests {
         assert!((out[1] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
     }
 
+    #[test]
+    fn pauses_when_headphones_or_dac_fall_back_to_speakers() {
+        let bt = HalStatus {
+            transport: coreaudio_hal::TransportKind::Bluetooth,
+            ..HalStatus::default()
+        };
+        let dac = HalStatus {
+            transport: coreaudio_hal::TransportKind::DirectHardware,
+            ..HalStatus::default()
+        };
+        let speakers = HalStatus {
+            transport: coreaudio_hal::TransportKind::DirectHardware,
+            os_processing: true,
+            ..HalStatus::default()
+        };
+        assert!(should_pause_on_switch("AirPods Pro", &bt, "MacBook Pro Speakers"));
+        assert!(should_pause_on_switch("Topping DX3 Pro+", &dac, "MacBook Pro Speakers"));
+        // Plugging AirPods in while speakers are playing should NOT pause.
+        assert!(!should_pause_on_switch("MacBook Pro Speakers", &speakers, "AirPods Pro"));
+        // Switching from AirPods directly to a USB DAC should NOT pause.
+        assert!(!should_pause_on_switch("AirPods Pro", &bt, "Topping DX3 Pro+"));
+    }
 }

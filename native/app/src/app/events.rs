@@ -73,6 +73,24 @@ impl PlayheadApp {
             SidebarEvent::CreatePlaylist => {
                 self.create_collection_dialog(CollectionKind::Playlist, Vec::new(), window, cx)
             }
+            SidebarEvent::SaveQueueAsPlaylist(ids) => {
+                let tracks: Vec<(String, String)> = ids
+                    .iter()
+                    .map(|id| {
+                        let title = views
+                            .library
+                            .read(cx)
+                            .store()
+                            .track(id)
+                            .ok()
+                            .flatten()
+                            .map(|t| t.display_title().to_string())
+                            .unwrap_or_default();
+                        (id.clone(), title)
+                    })
+                    .collect();
+                self.create_collection_dialog(CollectionKind::Playlist, tracks, window, cx)
+            }
             SidebarEvent::CreateTag => {
                 self.create_collection_dialog(CollectionKind::Tag, Vec::new(), window, cx)
             }

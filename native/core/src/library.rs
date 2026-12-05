@@ -123,6 +123,8 @@ pub struct LibrarySummary {
     pub artist_count: u64,
     pub album_count: u64,
     pub favorite_count: u64,
+    #[serde(default)]
+    pub recently_played_count: u64,
     pub total_duration: f64,
 }
 
@@ -425,7 +427,14 @@ impl LibraryDb {
              CREATE TABLE IF NOT EXISTS track_keys (
                  track_id TEXT PRIMARY KEY,
                  key_label TEXT NOT NULL
-             );",
+             );
+             CREATE TABLE IF NOT EXISTS play_history (
+                 track_id TEXT PRIMARY KEY,
+                 played_at INTEGER NOT NULL,
+                 play_count INTEGER NOT NULL DEFAULT 1
+             );
+             CREATE INDEX IF NOT EXISTS idx_play_history_played_at
+                 ON play_history(played_at DESC);",
         )?;
         ensure_track_columns(&connection)?;
         create_indexes(&connection)?;
@@ -594,8 +603,11 @@ impl LibraryDb {
                 ])?;
             }
             let mut delete = transaction.prepare_cached("DELETE FROM tracks WHERE id = ?1")?;
+            let mut delete_history =
+                transaction.prepare_cached("DELETE FROM play_history WHERE track_id = ?1")?;
             for id in &patch.deletes {
                 delete.execute(params![id])?;
+                delete_history.execute(params![id])?;
             }
             let mut read_state =
                 transaction.prepare_cached("SELECT json FROM state WHERE key = ?1")?;
@@ -952,11 +964,17 @@ impl LibraryDb {
             [],
             |row| row.get(0),
         )?;
+        let recently_played_count: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM play_history ph JOIN tracks t ON t.id = ph.track_id",
+            [],
+            |row| row.get(0),
+        )?;
         let summary = LibrarySummary {
             track_count: track_count.max(0) as u64,
             artist_count: artist_count.max(0) as u64,
             album_count: album_count.max(0) as u64,
             favorite_count: favorite_count.max(0) as u64,
+            recently_played_count: recently_played_count.max(0) as u64,
             total_duration,
         };
         if let Ok(json) = serde_json::to_string(&summary) {
@@ -967,6 +985,97 @@ impl LibraryDb {
             );
         }
         Ok(summary)
+    }
+
+    /// Records a playback event for `track_id`, updating its `played_at` timestamp and
+    /// incrementing `play_count`. Caps history to the 500 most recently played tracks.
+    pub fn record_play(&self, track_id: &str, played_at_ms: i64) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO play_history (track_id, played_at, play_count)
+             VALUES (?1, ?2, 1)
+             ON CONFLICT(track_id) DO UPDATE SET
+                 played_at = excluded.played_at,
+                 play_count = play_count + 1",
+            params![track_id, played_at_ms],
+        )?;
+        tx.execute(
+            "DELETE FROM play_history
+             WHERE track_id NOT IN (
+                 SELECT track_id FROM play_history ORDER BY played_at DESC LIMIT 500
+             )",
+            [],
+        )?;
+        tx.execute("DELETE FROM meta WHERE key = 'summary'", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Returns `(id, path)` for every track stored in SQLite (fast scan for missing-file checks).
+    pub fn all_track_paths(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .connection
+            .prepare("SELECT id, path FROM tracks ORDER BY title COLLATE NOCASE ASC")?;
+        let mut rows = stmt.query([])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push((row.get::<_, String>(0)?, row.get::<_, String>(1)?));
+        }
+        Ok(out)
+    }
+
+    /// Relinks an existing track to a new file path in place, preserving its `id` so playlists,
+    /// tags, favorites, hot cues, and play history remain intact.
+    pub fn relink_track_path(&self, track_id: &str, new_path: &str) -> Result<bool> {
+        let Some(raw_json) = self
+            .connection
+            .query_row("SELECT json FROM tracks WHERE id = ?1", params![track_id], |row| {
+                row.get::<_, String>(0)
+            })
+            .optional()?
+        else {
+            return Ok(false);
+        };
+        let mut value: serde_json::Value = serde_json::from_str(&raw_json)
+            .map_err(|error| crate::error::CoreError::Other(error.to_string()))?;
+        let Some(obj) = value.as_object_mut() else {
+            return Ok(false);
+        };
+        obj.insert("path".into(), serde_json::Value::String(new_path.to_string()));
+        if let Some(name) = Path::new(new_path).file_name().and_then(|n| n.to_str()) {
+            obj.insert("fileName".into(), serde_json::Value::String(name.to_string()));
+        }
+        if let Ok(meta) = std::fs::metadata(new_path) {
+            obj.insert("fileSize".into(), serde_json::json!(meta.len()));
+            if let Ok(modified) = meta.modified() {
+                if let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH) {
+                    obj.insert("fileModifiedAt".into(), serde_json::json!(dur.as_millis() as i64));
+                }
+            }
+        }
+        let updated_json = serde_json::to_string(&value)
+            .map_err(|error| crate::error::CoreError::Other(error.to_string()))?;
+        let cols = extract_track_columns(&updated_json);
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE tracks SET
+                 json = ?2,
+                 path = ?3,
+                 file_name = ?4,
+                 file_modified_at = ?5,
+                 search_text = ?6
+             WHERE id = ?1",
+            params![
+                track_id,
+                updated_json,
+                cols.path,
+                cols.file_name,
+                cols.file_modified_at,
+                cols.search_text,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Returns the 0-based index of `track_id` inside `query`, or `None` if absent.
@@ -1229,6 +1338,10 @@ impl LibraryDb {
             "loved" => (
                 format!("FROM favorite_tracks ft JOIN tracks t ON t.id = ft.track_id{key_join}"),
                 "ft.position ASC".to_string(),
+            ),
+            "recently-played" => (
+                format!("FROM play_history ph JOIN tracks t ON t.id = ph.track_id{key_join}"),
+                "ph.played_at DESC".to_string(),
             ),
             "tag" => {
                 let Some(id) = query.source_id.as_ref() else {
@@ -2147,6 +2260,23 @@ mod tests {
             })
             .unwrap();
         assert_eq!(with_playing, vec!["t1", "t2"]);
+
+        // Play history + Recently Played query
+        db.record_play("t2", 1_000).unwrap();
+        db.record_play("t1", 2_000).unwrap();
+        let recent = db
+            .query_track_ids(&TrackQuery {
+                source_type: "recently-played".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(recent, vec!["t1", "t2"]);
+        assert_eq!(db.library_summary().unwrap().recently_played_count, 2);
+
+        // Relink track path in place (preserving track_id)
+        assert!(db.relink_track_path("t1", "/moved/alpha.flac").unwrap());
+        let relinked = db.get_tracks_by_ids(&["t1".into()]).unwrap();
+        assert!(relinked[0].contains("/moved/alpha.flac"));
 
         // Fetch by ids preserves order
         let fetched = db.get_tracks_by_ids(&["t2".into(), "t1".into()]).unwrap();

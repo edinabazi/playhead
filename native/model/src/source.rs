@@ -93,6 +93,7 @@ pub fn title(shell: &LibraryShell, source: &SelectedSource) -> String {
             .map(|p| p.name.clone())
             .unwrap_or_default(),
         SourceType::Loved => "Loved".into(),
+        SourceType::RecentlyPlayed => "Recently Played".into(),
         SourceType::LibraryArtists => "Artists".into(),
         SourceType::LibraryAlbums => "Albums".into(),
         SourceType::LibraryTracks => "Tracks".into(),

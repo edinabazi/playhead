@@ -196,6 +196,31 @@ pub fn write_loudness(directory: &Path, track_id: &str, path: &str, loudness_db:
     write_atomically_no_sync(&loudness_path(directory, track_id), json.as_bytes())
 }
 
+/// Fast check whether a fresh cached loudness measurement exists, reusing known `(size, mtime_ms)`.
+pub fn has_valid_loudness(
+    directory: &Path,
+    track_id: &str,
+    path: &str,
+    known_stats: Option<(f64, f64)>,
+) -> bool {
+    let source = match known_stats {
+        Some((size, mtime_ms)) if size > 0.0 && mtime_ms > 0.0 => SourceStats { size, mtime_ms },
+        _ => match source_stats(path) {
+            Ok(stats) => stats,
+            Err(_) => return false,
+        },
+    };
+    let Ok(raw) = fs::read_to_string(loudness_path(directory, track_id)) else {
+        return false;
+    };
+    let Ok(entry) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    number(&entry, "version") == Some(CACHE_VERSION)
+        && matches_source(&entry, source)
+        && number(&entry, "loudnessDb").is_some_and(f64::is_finite)
+}
+
 /// Fast check whether a fresh cached BPM exists, reusing known `(size, mtime_ms)` when available
 /// to avoid extra `stat()` syscalls on large or network libraries.
 pub fn has_valid_bpm(
@@ -590,6 +615,10 @@ mod tests {
         assert!(directory.join("track%2F1.bpm.json").is_file());
         assert_eq!(read_bpm(&directory, "track/1", &source), Some(entry));
 
+        write_loudness(&directory, "track/1", &source, -14.2).unwrap();
+        assert_eq!(read_loudness(&directory, "track/1", &source), Some(-14.2));
+        assert!(has_valid_loudness(&directory, "track/1", &source, None));
+
         write_waveform(
             &directory,
             "track",
@@ -609,6 +638,7 @@ mod tests {
         // Rewriting the source invalidates both entries.
         fs::write(&source, b"longer audio").unwrap();
         assert_eq!(read_bpm(&directory, "track/1", &source), None);
+        assert_eq!(read_loudness(&directory, "track/1", &source), None);
         assert_eq!(read_waveform(&directory, "track", &source), None);
         fs::remove_dir_all(&directory).unwrap();
     }

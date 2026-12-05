@@ -10,7 +10,7 @@ use playhead_model::paths::documents_dir;
 use playhead_model::scan::METADATA_VERSION;
 
 use super::PlayheadApp;
-use crate::features::library::DuplicatesDialog;
+use crate::features::library::{DuplicatesDialog, MissingFilesDialog};
 use crate::stores::toasts::ToastKind;
 use crate::stores::{ScanEvent, ScanKind, ScanStore};
 
@@ -280,6 +280,13 @@ impl PlayheadApp {
         let Ok(views) = &self.views else { return };
         let (library, playback) = (views.library.clone(), views.playback.clone());
         let dialog = cx.new(|cx| DuplicatesDialog::new(&library, playback, window, cx));
+        self.show_dialog(dialog, window, cx);
+    }
+
+    pub(super) fn open_missing_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(views) = &self.views else { return };
+        let (library, playback) = (views.library.clone(), views.playback.clone());
+        let dialog = cx.new(|cx| MissingFilesDialog::new(library, playback, window, cx));
         self.show_dialog(dialog, window, cx);
     }
 }

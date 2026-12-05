@@ -41,6 +41,7 @@ pub struct SettingsHooks {
     pub sync_network_source: Accept<String>,
     pub remove_network_source: Accept<String>,
     pub find_duplicates: CloseHandler,
+    pub find_missing_files: CloseHandler,
     pub advanced: Accept<AdvancedAction>,
 }
 

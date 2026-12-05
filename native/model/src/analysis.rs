@@ -74,11 +74,14 @@ pub fn run(
         out.bpm = cache::read_bpm(&dirs.bpm, &track.id, &track.path)
             .map(|entry| entry.bpm.round() as u32);
     }
+    if wanted.loudness {
+        out.loudness_db = cache::read_loudness(&dirs.bpm, &track.id, &track.path);
+    }
     let options = AnalysisOptions {
         peaks: wanted.waveform && out.waveform.is_none(),
         bpm: wanted.bpm && out.bpm.is_none(),
         key: wanted.key,
-        loudness: wanted.loudness,
+        loudness: wanted.loudness && out.loudness_db.is_none(),
         fallback_duration: track.duration,
     };
     if !options.peaks && !options.bpm && !options.key && !options.loudness {
@@ -117,8 +120,18 @@ pub fn run(
         out.bpm = Some(bpm);
     }
     out.key = result.key.as_ref().map(format_key);
-    out.loudness_db = result.loudness_db.filter(|db| db.is_finite());
+    if let Some(db) = result.loudness_db.filter(|db| db.is_finite()) {
+        if let Err(error) = cache::write_loudness(&dirs.bpm, &track.id, &track.path, db) {
+            log::warn!("could not cache loudness of {}: {error}", track.path);
+        }
+        out.loudness_db = Some(db);
+    }
     Ok(out)
+}
+
+/// Tracks without ReplayGain tags benefit from cached integrated loudness measurement.
+pub fn needs_loudness(track: &LibraryTrack) -> bool {
+    !track.is_remote() && track.replay_gain_db.is_none()
 }
 
 /// Tracks without a tagged BPM, or with one we analysed before, get analysed.

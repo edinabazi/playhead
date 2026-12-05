@@ -175,6 +175,14 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+fn default_true() -> bool {
+    true
+}
+
 fn is_default_quality(value: &ResamplerQuality) -> bool {
     *value == ResamplerQuality::default()
 }
@@ -227,6 +235,9 @@ pub struct PlaybackSettings {
     /// BS2B headphone crossfeed (Sound panel). Native only.
     #[serde(default, skip_serializing_if = "is_false")]
     pub crossfeed_enabled: bool,
+    /// Pause playback automatically when headphones or an external DAC disconnect. Native only.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub auto_pause_on_disconnect: bool,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -252,6 +263,7 @@ impl Default for PlaybackSettings {
             resampler_quality: ResamplerQuality::default(),
             replay_gain_mode: ReplayGainMode::default(),
             crossfeed_enabled: false,
+            auto_pause_on_disconnect: true,
             extra: Extra::new(),
         }
     }

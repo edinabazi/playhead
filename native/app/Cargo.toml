@@ -47,6 +47,11 @@ objc2-app-kit = { version = "0.3", features = [
     "NSView",
     "NSControl",
     "NSButton",
+    "NSMenu",
+    "NSMenuItem",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
 ] }
 
 [target.'cfg(target_os = "windows")'.dependencies]

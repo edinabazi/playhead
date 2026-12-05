@@ -35,6 +35,7 @@ use crate::features::toasts::Toasts;
 use crate::features::tracks::TrackList;
 use crate::platform::discord::DiscordPresence;
 use crate::platform::menu::{CheckForUpdates, ToggleMiniPlayer};
+use crate::platform::menubar::MenuBarController;
 use crate::platform::now_playing::NowPlaying;
 use crate::stores::{
     AnalysisQueue, FolderWatcher, IntegrationsStore, LibraryStore, LyricsStore, PlaybackStore,
@@ -61,6 +62,7 @@ struct Views {
     lyrics_panel: Entity<LyricsPanel>,
     _watcher: Entity<FolderWatcher>,
     _now_playing: Option<Entity<NowPlaying>>,
+    _menubar: Option<Entity<MenuBarController>>,
     _discord: Entity<DiscordPresence>,
 }
 
@@ -246,6 +248,17 @@ impl PlayheadApp {
                     async {}
                 }));
                 let now_playing = NowPlaying::start(playback.clone(), window, cx);
+                let app_for_menu = cx.entity().downgrade();
+                let window_handle = window.window_handle();
+                let on_toggle_mini: Rc<dyn Fn(&mut App)> = Rc::new(move |cx: &mut App| {
+                    let _ = window_handle.update(cx, |_, window, cx| {
+                        let _ = app_for_menu.update(cx, |this, cx| {
+                            this.toggle_mini_player(window, cx);
+                        });
+                    });
+                });
+                let menubar =
+                    MenuBarController::start(library.clone(), playback.clone(), on_toggle_mini, cx);
                 Ok(Views {
                     library,
                     integrations,
@@ -263,6 +276,7 @@ impl PlayheadApp {
                     lyrics_panel,
                     _watcher: watcher,
                     _now_playing: now_playing,
+                    _menubar: menubar,
                     _discord: discord,
                 })
             }

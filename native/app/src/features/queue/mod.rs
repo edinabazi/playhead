@@ -5,4 +5,4 @@ mod motion;
 mod panel;
 mod row;
 
-pub use panel::QueuePanel;
+pub use panel::{QueueEvent, QueuePanel};

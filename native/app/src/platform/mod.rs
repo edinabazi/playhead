@@ -16,6 +16,7 @@ pub mod airplay;
 pub mod deep_link;
 pub mod discord;
 pub mod menu;
+pub mod menubar;
 pub mod now_playing;
 #[cfg(target_os = "windows")]
 pub mod tray;

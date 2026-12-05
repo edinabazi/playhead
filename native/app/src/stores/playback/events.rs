@@ -33,6 +33,15 @@ impl PlaybackStore {
                 PlayerEvent::OutputFailed(message) => {
                     self.error = Some(format!("No audio output: {message}"))
                 }
+                PlayerEvent::OutputDisconnected(device) => {
+                    self.library.update(cx, |library, cx| {
+                        library.toast(
+                            format!("Paused — {device} disconnected"),
+                            playhead_model::actions::Tone::Info,
+                            cx,
+                        );
+                    });
+                }
                 PlayerEvent::Loaded { .. } => {}
             }
         }
@@ -55,6 +64,16 @@ impl PlaybackStore {
         }
         if self.player.status().playing && self.last_position_save.elapsed() >= POSITION_SAVE {
             self.remember_position(cx);
+        }
+        if self.player.status().playing {
+            if let Some(track) = self.track.as_ref().filter(|t| !t.is_remote()) {
+                if self.last_recorded_play_id.as_deref() != Some(track.id.as_str()) {
+                    let id = track.id.clone();
+                    self.last_recorded_play_id = Some(id.clone());
+                    self.library
+                        .update(cx, |library, cx| library.record_play(&id, cx));
+                }
+            }
         }
         let status = self.player.status();
         if *status != before {

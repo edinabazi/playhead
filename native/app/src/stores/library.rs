@@ -171,6 +171,64 @@ impl LibraryStore {
         &self.summary
     }
 
+    /// Records a playback event in SQLite play history and refreshes the Recently Played count.
+    pub fn record_play(&mut self, track_id: &str, cx: &mut Context<Self>) {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        if let Err(error) = self.store.record_play(track_id, now_ms) {
+            log::warn!("could not record play history for {track_id}: {error}");
+            return;
+        }
+        self.refresh_counts();
+        if self
+            .shell
+            .selected_source
+            .as_ref()
+            .is_some_and(|src| src.kind == playhead_model::records::SourceType::RecentlyPlayed)
+        {
+            cx.emit(LibraryEvent::ListChanged);
+        }
+        cx.notify();
+    }
+
+    /// Relinks one or more moved local tracks in SQLite, preserving their IDs, playlists,
+    /// favorites, tags, hot cues, and play history. Returns how many tracks were updated.
+    pub fn relink_tracks(&mut self, pairs: &[(String, String)], cx: &mut Context<Self>) -> usize {
+        let mut updated = 0usize;
+        for (id, path) in pairs {
+            match self.store.relink_track_path(id, path) {
+                Ok(true) => updated += 1,
+                Ok(false) => {}
+                Err(error) => log::warn!("could not relink track {id} to {path}: {error}"),
+            }
+        }
+        if updated > 0 {
+            self.refresh_counts();
+            cx.emit(LibraryEvent::TracksChanged);
+            cx.notify();
+        }
+        updated
+    }
+
+    /// Removes `ids` from SQLite and every folder, playlist, tag, favorite, marker, and key entry
+    /// without touching the audio files on disk.
+    pub fn delete_tracks_from_library(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        if ids.is_empty() {
+            return;
+        }
+        let change = playhead_model::actions::remove_tracks(&mut self.shell, ids);
+        if let Err(error) = self.store.save_tracks(&[], ids) {
+            self.toast_error(format!("Could not remove tracks: {error}"), cx);
+            return;
+        }
+        self.commit(change, cx);
+        self.refresh_counts();
+        cx.emit(LibraryEvent::TracksChanged);
+        cx.notify();
+    }
+
     pub fn folder_trees(&self) -> &[FolderTreeNode] {
         &self.folder_trees
     }

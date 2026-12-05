@@ -88,10 +88,19 @@ fn files(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement 
     rows.push(button_row(
         "find-duplicates",
         "Find duplicate tracks",
-        "Same artist, title and length",
+        "Compare quality and clean up copies",
         "Find",
         ButtonVariant::Secondary,
         Box::new(move |_, window, cx| duplicates(window, cx)),
+    ));
+    let missing = this.hooks.find_missing_files.clone();
+    rows.push(button_row(
+        "find-missing-files",
+        "Find missing files",
+        "Relink moved files without losing playlists or hot cues",
+        "Scan",
+        ButtonVariant::Secondary,
+        Box::new(move |_, window, cx| missing(window, cx)),
     ));
     rows.push(analysis_row(this, cx));
     section("Files", rows).into_any_element()

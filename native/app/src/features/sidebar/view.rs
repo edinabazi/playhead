@@ -16,7 +16,7 @@ use super::group::DraggedGroup;
 use super::groups::{self, GroupContext};
 use crate::widgets::pill::SelectionPill;
 use super::SidebarHeader;
-use crate::features::queue::QueuePanel;
+use crate::features::queue::{QueueEvent, QueuePanel};
 use crate::stores::{IntegrationsStore, LibraryStore};
 use crate::theme;
 use crate::widgets::disclosure::Disclosure;
@@ -27,6 +27,7 @@ use crate::window::no_drag;
 pub enum SidebarEvent {
     AddFolder,
     CreatePlaylist,
+    SaveQueueAsPlaylist(Vec<String>),
     CreateSmartPlaylist,
     ImportPlaylist,
     CreateTag,
@@ -54,7 +55,7 @@ pub struct Sidebar {
     drag_order: Option<Vec<SidebarGroupId>>,
     dragged_group: Option<SidebarGroupId>,
     pill: SelectionPill,
-    _observe: [Subscription; 2],
+    _observe: [Subscription; 3],
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -69,6 +70,10 @@ impl Sidebar {
         let observe = [
             cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe(&integrations, |_, _, cx| cx.notify()),
+            cx.subscribe(&queue, |_, _, event: &QueueEvent, cx| {
+                let QueueEvent::SaveAsPlaylist(ids) = event;
+                cx.emit(SidebarEvent::SaveQueueAsPlaylist(ids.clone()));
+            }),
         ];
         Self {
             library,

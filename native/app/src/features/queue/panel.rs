@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 
 use gpui_kit::{
-    div, prelude::*, px, uniform_list, AnyElement, App, Context, Entity, IntoElement, MouseButton,
-    ParentElement, Render, Styled, Subscription, Window,
+    div, prelude::*, px, uniform_list, AnyElement, App, Context, Entity, EventEmitter, IntoElement,
+    MouseButton, ParentElement, Render, Styled, Subscription, Window,
 };
 use playhead_model::list::DropEdge;
 use playhead_model::queue;
@@ -19,6 +19,12 @@ use crate::stores::playback::QueuePosition;
 use crate::stores::{LibraryStore, PlaybackStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::now_playing::{bars_time, BarsTicker};
+use crate::widgets::{Icon, IconButton};
+
+#[derive(Clone, Debug)]
+pub enum QueueEvent {
+    SaveAsPlaylist(Vec<String>),
+}
 
 /// The empty queue's drop box, at least.
 const EMPTY_HEIGHT: f32 = 180.0;
@@ -42,6 +48,8 @@ pub struct QueuePanel {
     mounted_at: f64,
     _observe: Subscription,
 }
+
+impl EventEmitter<QueueEvent> for QueuePanel {}
 
 impl QueuePanel {
     pub fn new(
@@ -110,6 +118,23 @@ impl QueuePanel {
             .session
             .queue
             .panel_open
+    }
+
+    fn save_queue_as_playlist(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = {
+            let session = &self.library.read(cx).shell().settings.session;
+            let items = queue::visible_items(&session.queue, session.shuffle_enabled);
+            let mut seen = std::collections::HashSet::new();
+            items
+                .iter()
+                .filter(|item| !item.track_id.starts_with("sc:"))
+                .filter(|item| seen.insert(item.track_id.clone()))
+                .map(|item| item.track_id.clone())
+                .collect()
+        };
+        if !ids.is_empty() {
+            cx.emit(QueueEvent::SaveAsPlaylist(ids));
+        }
     }
 
     /// A section's name, like the sidebar's group labels.
@@ -261,7 +286,23 @@ impl Render for QueuePanel {
                         div()
                             .flex()
                             .flex_col()
-                            .child(Self::label("Now playing"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .pr(px(theme::SPACE_2))
+                                    .child(Self::label("Now playing"))
+                                    .child(
+                                        IconButton::new("save-queue-playlist", Icon::ListPlus)
+                                            .size(22.0)
+                                            .icon_size(13.0)
+                                            .tooltip("Save queue as playlist")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.save_queue_as_playlist(cx)
+                                            })),
+                                    ),
+                            )
                             .child(now),
                         "queue-now-playing",
                         mounts,

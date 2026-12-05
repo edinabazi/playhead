@@ -47,6 +47,8 @@ pub enum PlayerEvent {
     },
     /// No audio output could be opened.
     OutputFailed(String),
+    /// Playback paused automatically because headphones or an external DAC disconnected.
+    OutputDisconnected(String),
 }
 
 pub struct Player {
@@ -121,6 +123,7 @@ impl Player {
                 resampler_quality: settings.resampler_quality,
                 dop: settings.dop_output,
             });
+            engine.set_auto_pause_on_disconnect(settings.auto_pause_on_disconnect);
         }
     }
 
@@ -438,6 +441,10 @@ impl Player {
                 }
                 PlaybackEvent::OutputFailed { message } => {
                     events.push(PlayerEvent::OutputFailed(message))
+                }
+                PlaybackEvent::OutputDisconnected { device } => {
+                    self.autoplay = false;
+                    events.push(PlayerEvent::OutputDisconnected(device));
                 }
                 _ => {}
             }

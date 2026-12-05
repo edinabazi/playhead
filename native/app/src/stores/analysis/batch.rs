@@ -159,6 +159,7 @@ impl AnalysisQueue {
                             let wanted = Wanted {
                                 waveform: true,
                                 bpm: analysis::needs_bpm(&track),
+                                loudness: analysis::needs_loudness(&track),
                                 ..Wanted::default()
                             };
                             // Electron counts a track whose tempo cannot be found as failed.
