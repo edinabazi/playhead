@@ -1,5 +1,5 @@
-//! The player's top row: cover, title and artist, then the Sound, Levels, Lyrics, sleep timer
-//! and heart buttons. Levels and Lyrics show only while Settings offers them.
+//! The player's top row: cover, title and artist, then the output, Sound, Levels, Lyrics,
+//! sleep timer and heart buttons. Levels and Lyrics show only while Settings offers them.
 
 use gpui_kit::{
     div, prelude::*, px, App, ClickEvent, IntoElement, MouseButton, MouseDownEvent, ParentElement,
@@ -9,6 +9,7 @@ use playhead_model::motion::buttons::IconMotion;
 use playhead_model::records::LibraryTrack;
 use playhead_model::settings::PlayerTools;
 
+use super::cast_button::CastButton;
 use super::sleep_button::SleepButton;
 use super::swap::{self, Shown};
 use super::track_info;
@@ -20,7 +21,7 @@ use crate::window::no_drag;
 
 /// The player's top-row buttons and their icons.
 pub const TOOL_BUTTON: f32 = 36.0;
-const TOOL_ICON: f32 = 19.0;
+pub const TOOL_ICON: f32 = 19.0;
 
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type ContextMenuHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
@@ -44,6 +45,8 @@ pub struct NowPlaying {
     pub levels_open: bool,
     pub lyrics_open: bool,
     pub tools: PlayerTools,
+    /// Where the sound goes: this Mac's outputs, AirPlay and DLNA speakers.
+    pub cast: CastButton,
     pub sleep: SleepButton,
     pub actions: NowPlayingActions,
 }
@@ -95,6 +98,7 @@ impl RenderOnce for NowPlaying {
                     .items_center()
                     .gap(px(theme::SPACE_2))
                     .mr(px(-crate::widgets::heart::BLEED))
+                    .child(self.cast)
                     .when(self.tools.equalizer, |row| {
                         row.child(
                             player_button(

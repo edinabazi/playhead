@@ -10,7 +10,6 @@ use gpui_kit::{
 use playhead_model::motion::buttons::IconMotion;
 use playhead_model::settings::RepeatMode;
 
-use super::cast_button::CastButton;
 use super::now_playing::player_button;
 use super::play_button::play_button;
 use super::volume::VolumeScrubber;
@@ -196,9 +195,6 @@ impl RenderOnce for Transport {
             .items_center()
             .gap(px(theme::SPACE_3))
             .children(limiter)
-            .child(CastButton {
-                playback: self.playback.clone(),
-            })
             .child(VolumeScrubber {
                 volume: self.volume,
                 max,

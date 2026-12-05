@@ -25,7 +25,7 @@ fn action(this: &SettingsDialog, action: AdvancedAction) -> Item {
     )
 }
 
-const COUNTS_WIDTH: f32 = 84.0;
+const COUNTS_WIDTH: f32 = 104.0;
 
 /// Listening history: whether plays are kept, when one counts, and clearing them.
 fn history(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Section {

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use playhead_model::{failure, format};
 
+use super::cast_button::CastButton;
 use super::error::PlaybackError;
 use super::levels::LevelsMeter;
 use super::levels_motion::LevelsMotion;
@@ -136,6 +137,9 @@ impl Player {
             sound_open,
             levels_open: shell.settings.level_meters_shown(),
             tools: shell.settings.appearance.tools,
+            cast: CastButton {
+                playback: self.playback.clone(),
+            },
             sleep: SleepButton {
                 sleep: self.playback.read(cx).sleep_timer(),
                 playback: self.playback.clone(),

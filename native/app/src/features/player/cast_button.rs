@@ -1,4 +1,4 @@
-//! Network output / cast picker button (`Icon::RadioTower`) next to the volume scrubber: lists
+//! Network output / cast picker button (`Icon::RadioTower`) in the player's top row: lists
 //! local playback ("This Computer") plus discovered DLNA / UPnP and AirPlay speakers on the LAN.
 
 use std::cell::Cell;
@@ -16,7 +16,6 @@ use crate::widgets::menu::{self, Align, MenuItem, MenuMotion, MenuSpec, Placemen
 use crate::widgets::IconButton;
 
 const CAST_MENU: &str = "cast-output";
-const ICON_SIZE: f32 = 16.0;
 
 #[derive(IntoElement)]
 pub struct CastButton {
@@ -34,7 +33,7 @@ impl RenderOnce for CastButton {
         let button = IconButton::new("cast-output", Icon::RadioTower)
             .halo(IconMotion::Default)
             .size(super::now_playing::TOOL_BUTTON)
-            .icon_size(ICON_SIZE)
+            .icon_size(super::now_playing::TOOL_ICON)
             .active(active_label.is_some())
             .on_click(move |_, window, cx| {
                 // Refresh local hardware outputs and scan LAN for DLNA speakers if not yet scanned.
