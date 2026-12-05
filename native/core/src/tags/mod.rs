@@ -52,6 +52,9 @@ pub struct TrackTags {
     pub bpm: Option<f64>,
     pub replay_gain_track_db: Option<f64>,
     pub replay_gain_album_db: Option<f64>,
+    /// ReplayGain peaks as linear sample values (1.0 = full scale).
+    pub replay_gain_track_peak: Option<f64>,
+    pub replay_gain_album_peak: Option<f64>,
     pub duration: f64,
     /// Container name as music-metadata reports it ("MPEG", "FLAC", "WAVE", "M4A/isom/iso2" …).
     pub container: Option<String>,
@@ -297,6 +300,8 @@ fn read_tags_internal(
                 bpm: collected.bpm,
                 replay_gain_track_db: collected.replay_gain_track_db,
                 replay_gain_album_db: collected.replay_gain_album_db,
+                replay_gain_track_peak: collected.replay_gain_track_peak,
+                replay_gain_album_peak: collected.replay_gain_album_peak,
                 duration: properties.duration,
                 container: Some(label),
                 sample_rate: properties.sample_rate,
@@ -434,6 +439,8 @@ fn read_tags_internal(
         bpm: collected.bpm,
         replay_gain_track_db: collected.replay_gain_track_db,
         replay_gain_album_db: collected.replay_gain_album_db,
+        replay_gain_track_peak: collected.replay_gain_track_peak,
+        replay_gain_album_peak: collected.replay_gain_album_peak,
         duration: properties.duration,
         container: container.or_else(|| Some(format!("{file_type:?}"))),
         sample_rate: properties.sample_rate,

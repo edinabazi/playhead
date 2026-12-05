@@ -361,7 +361,10 @@ impl Player {
         let (_, gains_db) = equalizer::active_gains(&settings.equalizer);
         let (preamp_db, parametric_bands) = equalizer::active_parametric(&settings.equalizer);
         engine.set_dsp(DspSettings {
-            processing_enabled: settings.equalizer.enabled || settings.crossfeed_enabled || boost,
+            processing_enabled: settings.equalizer.enabled
+                || settings.crossfeed_enabled
+                || boost
+                || boost_gain > 1.0,
             preamp_db,
             gains_db,
             parametric_bands,

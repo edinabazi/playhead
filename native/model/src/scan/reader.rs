@@ -138,6 +138,8 @@ fn track_from_tags(
     track.bpm_source = track.bpm.map(|_| "metadata".into());
     track.replay_gain_db = tags.replay_gain_track_db.filter(|db| db.is_finite());
     track.replay_gain_album_db = tags.replay_gain_album_db.filter(|db| db.is_finite());
+    track.replay_gain_peak = tags.replay_gain_track_peak;
+    track.replay_gain_album_peak = tags.replay_gain_album_peak;
     Ok(track)
 }
 
@@ -443,6 +445,8 @@ fn expand_cue_sheets(
                 bit_rate: backing.bit_rate,
                 replay_gain_db: backing.replay_gain_db,
                 replay_gain_album_db: backing.replay_gain_album_db,
+                replay_gain_peak: backing.replay_gain_peak,
+                replay_gain_album_peak: backing.replay_gain_album_peak,
                 cue_start: Some(cue.start_seconds),
                 cue_end: cue.end_seconds,
                 metadata_version: Some(METADATA_VERSION),

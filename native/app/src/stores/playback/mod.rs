@@ -27,6 +27,7 @@ use super::library::LibraryStore;
 
 mod analysis;
 mod controls;
+mod device_profile;
 mod events;
 mod network;
 mod queue_edits;
@@ -92,6 +93,8 @@ pub struct PlaybackStore {
     /// Local hardware output device selection (`None` = system default) and cached device list.
     output_device: Option<String>,
     output_devices: Vec<OutputDeviceInfo>,
+    /// The device whose sound profile was last applied (see `device_profile`).
+    profile_device: Option<String>,
     _output_scan_task: Option<Task<()>>,
     /// Temporary decoded WAV file used when casting OGG/Opus tracks over macOS AirPlay 2.
     airplay_wav_path: Option<std::path::PathBuf>,
@@ -184,6 +187,7 @@ impl PlaybackStore {
             _cast_cmd_task: None,
             output_device,
             output_devices: Vec::new(),
+            profile_device: None,
             _output_scan_task: None,
             airplay_wav_path: None,
             _airplay_transcode_task: None,
@@ -207,7 +211,8 @@ impl PlaybackStore {
         self.player.normalization_active()
     }
 
-    /// Key for per-device EQ profiles: selected hardware device name, or live output device, or `"Default"`.
+    /// Key for saving per-device EQ profiles: selected hardware device name, or live output
+    /// device, or `"Default"` before the output opens.
     pub fn active_output_device_key(&self) -> String {
         if let Some(name) = self.output_device.as_deref().filter(|s| !s.is_empty()) {
             return name.to_string();

@@ -5,6 +5,12 @@ use std::f64::consts::PI;
 
 use serde::{Deserialize, Serialize};
 
+mod crossfeed;
+mod limiter;
+
+pub use crossfeed::CrossfeedProcessor;
+pub use limiter::{Limiter, LIMITER_CEILING_DB};
+
 /// Filter topology for one parametric EQ band (matches EqualizerAPO / AutoEQ filter types).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -413,190 +419,6 @@ impl Smoothed {
     }
 }
 
-/// Look-ahead peak limiter standing in for the renderer's DynamicsCompressorNode
-/// (threshold -1 dBFS, hard knee, ratio 20, 1 ms attack, 100 ms release, 6 ms look-ahead).
-/// Gain reduction is reported in (negative) decibels like `DynamicsCompressorNode.reduction`.
-pub struct Limiter {
-    channels: usize,
-    threshold_db: f64,
-    threshold_linear: f32,
-    ratio: f64,
-    attack_coefficient: f64,
-    release_coefficient: f64,
-    delay: Vec<f32>,
-    delay_frames: usize,
-    write_index: usize,
-    envelope_db: f64,
-    pub reduction_db: f64,
-}
-
-impl Limiter {
-    pub fn new(channels: usize, sample_rate: f64) -> Self {
-        let channels = channels.max(1);
-        let delay_frames = ((0.006 * sample_rate).round() as usize).max(1);
-        let threshold_db = -1.0;
-        Self {
-            channels,
-            threshold_db,
-            threshold_linear: db_to_gain(threshold_db) as f32,
-            ratio: 20.0,
-            attack_coefficient: (-1.0 / (0.001 * sample_rate)).exp(),
-            release_coefficient: (-1.0 / (0.1 * sample_rate)).exp(),
-            delay: vec![0.0; delay_frames * channels],
-            delay_frames,
-            write_index: 0,
-            envelope_db: 0.0,
-            reduction_db: 0.0,
-        }
-    }
-
-    pub fn reset(&mut self) {
-        self.delay.fill(0.0);
-        self.write_index = 0;
-        self.envelope_db = 0.0;
-        self.reduction_db = 0.0;
-    }
-
-    /// Processes one interleaved frame in place.
-    #[inline]
-    pub fn process_frame(&mut self, frame: &mut [f32]) {
-        let mut peak = 0.0f32;
-        for sample in frame.iter() {
-            peak = peak.max(sample.abs());
-        }
-        let gain = if peak <= self.threshold_linear && self.envelope_db == 0.0 {
-            // Fast path: below threshold with settled envelope, skip log10 and powf.
-            self.reduction_db = 0.0;
-            1.0f32
-        } else {
-            let target_db = if peak > self.threshold_linear {
-                let level_db = gain_to_db(peak as f64);
-                let compressed = self.threshold_db + (level_db - self.threshold_db) / self.ratio;
-                compressed - level_db
-            } else {
-                0.0
-            };
-            let coefficient = if target_db < self.envelope_db {
-                self.attack_coefficient
-            } else {
-                self.release_coefficient
-            };
-            self.envelope_db = target_db + (self.envelope_db - target_db) * coefficient;
-            if self.envelope_db > -1e-6 {
-                self.envelope_db = 0.0;
-            }
-            self.reduction_db = self.envelope_db;
-            if self.envelope_db == 0.0 {
-                1.0f32
-            } else {
-                db_to_gain(self.envelope_db) as f32
-            }
-        };
-        let base = self.write_index * self.channels;
-        for (channel, sample) in frame.iter_mut().enumerate().take(self.channels) {
-            let delayed = self.delay[base + channel];
-            self.delay[base + channel] = *sample;
-            *sample = delayed * gain;
-        }
-        self.write_index = (self.write_index + 1) % self.delay_frames;
-    }
-}
-
-/// Bauer stereophonic-to-binaural (BS2B) headphone crossfeed processor (default 700 Hz / 4.5 dB).
-///
-/// Reduces hard-panned listening fatigue on headphones while maintaining unity DC gain on mono
-/// signals so loudness and headroom remain unchanged.
-#[derive(Clone, Copy, Debug)]
-pub struct CrossfeedProcessor {
-    a0_lo: f64,
-    b1_lo: f64,
-    a0_hi: f64,
-    a1_hi: f64,
-    b1_hi: f64,
-    gain: f64,
-    lo_l: f64,
-    lo_r: f64,
-    hi_l: f64,
-    hi_r: f64,
-    prev_l: f64,
-    prev_r: f64,
-}
-
-impl CrossfeedProcessor {
-    /// Creates a BS2B crossfeed processor with standard Bauer parameters (700 Hz cutoff, 4.5 dB feed).
-    pub fn new(sample_rate: f64) -> Self {
-        Self::with_params(sample_rate, 700.0, 4.5)
-    }
-
-    pub fn with_params(sample_rate: f64, fcut_hz: f64, feed_db: f64) -> Self {
-        let sr = sample_rate.max(8_000.0);
-        let fc = fcut_hz.clamp(300.0, 2000.0);
-        let feed_db = feed_db.clamp(1.0, 15.0);
-        let gb_lo = 10f64.powf(-(feed_db * 10.0) / 200.0);
-        let gb_hi = 1.0 - gb_lo;
-
-        // Cross-feed single-pole low-pass filter
-        let x_lo = (-2.0 * PI * fc / sr).exp();
-        let b1_lo = x_lo;
-        let a0_lo = gb_lo * (1.0 - x_lo);
-
-        // Direct path high-shelf filter (compensated so mono sum stays flat)
-        let fc_hi = fc * 2.0f64.powf((feed_db - 3.0) / 6.0);
-        let x_hi = (-2.0 * PI * fc_hi / sr).exp();
-        let b1_hi = x_hi;
-        let a0_hi = 1.0 - gb_hi * (1.0 - x_hi) * 0.5;
-        let a1_hi = -x_hi - gb_hi * (1.0 - x_hi) * 0.5;
-
-        // Normalize so DC gain of (direct + cross) on mono equals exactly 1.0.
-        let dc_direct = (a0_hi + a1_hi) / (1.0 - b1_hi);
-        let dc_cross = a0_lo / (1.0 - b1_lo);
-        let gain = 1.0 / (dc_direct + dc_cross).max(1e-6);
-
-        Self {
-            a0_lo,
-            b1_lo,
-            a0_hi,
-            a1_hi,
-            b1_hi,
-            gain,
-            lo_l: 0.0,
-            lo_r: 0.0,
-            hi_l: 0.0,
-            hi_r: 0.0,
-            prev_l: 0.0,
-            prev_r: 0.0,
-        }
-    }
-
-    pub fn reset(&mut self) {
-        self.lo_l = 0.0;
-        self.lo_r = 0.0;
-        self.hi_l = 0.0;
-        self.hi_r = 0.0;
-        self.prev_l = 0.0;
-        self.prev_r = 0.0;
-    }
-
-    #[inline]
-    pub fn process_stereo(&mut self, left: f64, right: f64) -> (f64, f64) {
-        // Direct high-shelf path
-        let hi_l = self.a0_hi * left + self.a1_hi * self.prev_l + self.b1_hi * self.hi_l;
-        let hi_r = self.a0_hi * right + self.a1_hi * self.prev_r + self.b1_hi * self.hi_r;
-        self.prev_l = left;
-        self.prev_r = right;
-        self.hi_l = if hi_l.abs() < 1e-30 { 0.0 } else { hi_l };
-        self.hi_r = if hi_r.abs() < 1e-30 { 0.0 } else { hi_r };
-
-        // Cross-channel low-pass path
-        let lo_l = self.a0_lo * left + self.b1_lo * self.lo_l;
-        let lo_r = self.a0_lo * right + self.b1_lo * self.lo_r;
-        self.lo_l = if lo_l.abs() < 1e-30 { 0.0 } else { lo_l };
-        self.lo_r = if lo_r.abs() < 1e-30 { 0.0 } else { lo_r };
-
-        ((self.hi_l + self.lo_r) * self.gain, (self.hi_r + self.lo_l) * self.gain)
-    }
-}
-
 /// Triangular Probability Density Function (TPDF) dither for 16-bit integer output conversion.
 #[derive(Clone, Copy, Debug)]
 pub struct TpdfDither {
@@ -625,10 +447,16 @@ impl TpdfDither {
     /// Adds 1 LSB of TPDF dither at 16-bit precision and quantizes to `i16`.
     #[inline]
     pub fn quantize_i16(&mut self, sample: f32) -> i16 {
-        let dither = (self.next_uniform() - self.next_uniform()) / 32_768.0;
-        let scaled = ((sample + dither).clamp(-1.0, 1.0) * 32_767.0).round();
-        scaled.clamp(i16::MIN as f32, i16::MAX as f32) as i16
+        let dither = self.next_uniform() - self.next_uniform();
+        (sample * 32_768.0 + dither).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16
     }
+}
+
+/// Converts to `i16` with no dither, using the same 32768 scale decoders use, so a 16-bit
+/// source sample comes back exactly as it was read.
+#[inline]
+pub fn exact_i16(sample: f32) -> i16 {
+    (sample * 32_768.0).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16
 }
 
 #[cfg(test)]
@@ -651,19 +479,6 @@ mod tests {
     }
 
     #[test]
-    fn limiter_holds_loud_signal_near_threshold() {
-        let mut limiter = Limiter::new(1, 48_000.0);
-        let mut last = 0.0f32;
-        for _ in 0..48_000 {
-            let mut frame = [1.5f32];
-            limiter.process_frame(&mut frame);
-            last = frame[0];
-        }
-        assert!(last < 0.95, "limited output {last}");
-        assert!(limiter.reduction_db < -0.5);
-    }
-
-    #[test]
     fn low_shelf_and_high_shelf_hit_target_gain() {
         let ls = BiquadCoefficients::low_shelf(100.0, 0.707, 6.0, 48_000.0);
         assert!((ls.magnitude_db(20.0, 48_000.0) - 6.0).abs() < 0.35);
@@ -672,26 +487,6 @@ mod tests {
         let hs = BiquadCoefficients::high_shelf(8_000.0, 0.707, -4.0, 48_000.0);
         assert!(hs.magnitude_db(100.0, 48_000.0).abs() < 0.1);
         assert!((hs.magnitude_db(18_000.0, 48_000.0) + 4.0).abs() < 0.6);
-    }
-
-    #[test]
-    fn bs2b_crossfeed_feeds_hard_panned_left_into_right_and_preserves_mono_dc() {
-        let mut cf = CrossfeedProcessor::new(48_000.0);
-        let mut out = (0.0, 0.0);
-        // Mono DC stays at unity gain
-        for _ in 0..4_000 {
-            out = cf.process_stereo(0.5, 0.5);
-        }
-        assert!((out.0 - 0.5).abs() < 1e-3, "mono left {}", out.0);
-        assert!((out.1 - 0.5).abs() < 1e-3, "mono right {}", out.1);
-
-        // Hard-panned left DC bleeds into right channel
-        cf.reset();
-        for _ in 0..4_000 {
-            out = cf.process_stereo(1.0, 0.0);
-        }
-        assert!(out.0 > 0.5 && out.0 < 1.0, "hard-panned left {}", out.0);
-        assert!(out.1 > 0.15 && out.1 < 0.7, "hard-panned right bleed {}", out.1);
     }
 
     #[test]

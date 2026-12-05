@@ -36,6 +36,7 @@ impl PlaybackStore {
                 PlayerEvent::Loaded { .. } => {}
             }
         }
+        self.follow_device_profile(cx);
         if let Some(start) = self
             .section
             .and_then(|section| section.wrap(self.player.status().position))

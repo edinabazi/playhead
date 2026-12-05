@@ -98,6 +98,19 @@ pub struct LibraryTrack {
         serialize_with = "super::js_number::opt"
     )]
     pub replay_gain_album_db: Option<f64>,
+    /// ReplayGain peaks as linear sample values (1.0 = full scale).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "super::js_number::opt"
+    )]
+    pub replay_gain_peak: Option<f64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "super::js_number::opt"
+    )]
+    pub replay_gain_album_peak: Option<f64>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

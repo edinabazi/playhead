@@ -31,10 +31,16 @@ pub fn replay_gain(replay_gain_db: Option<f64>, boosted: bool) -> Option<f64> {
 }
 
 /// What the engine gets for a user volume and a normalisation gain: the element volume (0..=1)
-/// and the boost gain applied after it (>= 1).
+/// and the boost gain applied after it (>= 1). Without volume boost, only normalisation can take
+/// it past 1: a gain over 1 comes from a track whose peak leaves that much headroom.
 pub fn output(base_volume: f64, normalization_gain: f64, boost_enabled: bool) -> (f64, f64) {
-    let max = if boost_enabled { BOOSTED_MAX } else { 1.0 };
-    let volume = (base_volume * normalization_gain.clamp(0.25, BOOSTED_MAX)).clamp(0.0, max);
+    let normalization_gain = normalization_gain.clamp(0.25, BOOSTED_MAX);
+    let max = if boost_enabled {
+        BOOSTED_MAX
+    } else {
+        normalization_gain.max(1.0)
+    };
+    let volume = (base_volume * normalization_gain).clamp(0.0, max);
     (volume.min(1.0), volume.max(1.0))
 }
 
@@ -56,6 +62,8 @@ mod tests {
         assert_eq!(output(1.5, 1.0, true), (1.0, 1.5));
         assert_eq!(output(1.5, 1.0, false), (1.0, 1.0));
         assert_eq!(output(0.5, 1.0, false), (0.5, 1.0));
+        assert_eq!(output(1.0, 1.4, false), (1.0, 1.4));
+        assert_eq!(output(0.5, 1.4, false), (0.7, 1.0));
         assert!((loudness_gain(-12.0, false) - 0.501).abs() < 0.01);
         assert_eq!(loudness_gain(-30.0, false), 1.0);
         assert_eq!(replay_gain(None, false), None);

@@ -6,7 +6,7 @@ use gpui_kit::{
     div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement,
     ParentElement, Render, Styled, Window,
 };
-use playhead_core::playback::SignalQuality;
+use playhead_core::playback::{SignalPath, SignalQuality};
 use playhead_model::format;
 
 use crate::stores::PlaybackStore;
@@ -130,7 +130,7 @@ impl Render for SignalPathPopover {
         if path.memory_buffered {
             stages.push(Self::stage(
                 "Memory Play",
-                "Buffered in RAM (zero disk I/O)".into(),
+                "Read into RAM, so a slow disk can't cause dropouts".into(),
                 true,
             ));
         }
@@ -177,6 +177,12 @@ impl Render for SignalPathPopover {
         if path.volume_attenuated && casting_label.is_none() {
             dsp_parts.push("Digital volume attenuation".into());
         }
+        if path.source_channels > 2 && casting_label.is_none() {
+            dsp_parts.push(format!("{}-channel downmix to stereo", path.source_channels));
+        }
+        if path.crossfade_active {
+            dsp_parts.push("Crossfading".into());
+        }
         let dsp_detail = if dsp_parts.is_empty() {
             "Bypassed (unity gain)".into()
         } else {
@@ -185,33 +191,9 @@ impl Render for SignalPathPopover {
         stages.push(Self::stage("DSP", dsp_detail, dsp_parts.is_empty()));
 
         // 5. Output
-        let output_detail = if let Some(cast) = casting_label {
-            format!("Casting to {cast}")
-        } else {
-            let dev = if path.output_device.is_empty() {
-                "System Default"
-            } else {
-                &path.output_device
-            };
-            let mut tags = Vec::new();
-            if path.output_sample_rate > 0 {
-                tags.push(format::sample_rate(f64::from(path.output_sample_rate)));
-            }
-            if let Some(transport) = path.output_transport.label() {
-                tags.push(format!("{transport} (Shared)"));
-            } else if path.exclusive_mode {
-                tags.push("Exclusive".into());
-            } else if playhead_core::coreaudio_hal::is_supported() {
-                tags.push("Shared OS Mixer".into());
-            }
-            if path.integer_mode {
-                tags.push("Integer".into());
-            }
-            if tags.is_empty() {
-                dev.to_string()
-            } else {
-                format!("{dev} · {}", tags.join(" · "))
-            }
+        let output_detail = match casting_label {
+            Some(cast) => format!("Casting to {cast}"),
+            None => output_detail(&path),
         };
         stages.push(Self::stage(
             "Output",
@@ -269,4 +251,31 @@ impl Render for SignalPathPopover {
                     .children(stages),
             )
     }
+}
+
+/// The output stage: device, rate, how it is reached and what format the DAC is fed.
+fn output_detail(path: &SignalPath) -> String {
+    let device = if path.output_device.is_empty() { "System Default" } else { &path.output_device };
+    let mut tags = Vec::new();
+    if path.output_sample_rate > 0 {
+        tags.push(format::sample_rate(f64::from(path.output_sample_rate)));
+    }
+    if let Some(transport) = path.output_transport.label() {
+        tags.push(format!("{transport} (shared)"));
+    } else if path.exclusive_mode {
+        tags.push("Exclusive".into());
+    } else if path.exclusive_blocked {
+        tags.push("Shared: another app has exclusive access".into());
+    } else if playhead_core::coreaudio_hal::is_supported() {
+        tags.push("Shared OS mixer".into());
+    }
+    match (path.output_bit_depth, path.float_output) {
+        (Some(bits), false) => tags.push(format!("{bits}-bit integer to DAC")),
+        (Some(bits), true) => tags.push(format!("{bits}-bit float to DAC")),
+        (None, _) => {}
+    }
+    if path.os_processing {
+        tags.push("macOS speaker processing".into());
+    }
+    format!("{device} · {}", tags.join(" · ")).trim_end_matches(" · ").to_string()
 }

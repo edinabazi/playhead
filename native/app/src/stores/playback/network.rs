@@ -51,7 +51,7 @@ impl PlaybackStore {
     }
 
     /// Selects a local hardware output device (`None` = system default), persists the choice, and
-    /// automatically applies any saved per-device parametric EQ profile for that device.
+    /// applies the saved sound profile for the device that ends up playing.
     pub fn select_output_device(&mut self, device: Option<String>, cx: &mut Context<Self>) {
         self.output_device = device.clone();
         self.runtime.output_device = device.clone();
@@ -60,23 +60,7 @@ impl PlaybackStore {
         if let Err(error) = RuntimeState::update(&path, |rt| rt.output_device = device.clone()) {
             log::warn!("could not save output device: {error}");
         }
-        let device_key = device.as_deref().unwrap_or("Default").to_string();
-        let has_profile = self
-            .shell(cx)
-            .settings
-            .playback
-            .equalizer
-            .device_profiles
-            .contains_key(&device_key);
-        if has_profile {
-            self.edit_settings(cx, |playback| {
-                if let Some(crossfeed) =
-                    playhead_model::audio::equalizer::load_device_profile(&mut playback.equalizer, &device_key)
-                {
-                    playback.crossfeed_enabled = crossfeed;
-                }
-            });
-        }
+        self.choose_device_profile(cx);
         if self.is_casting() {
             self.select_cast_device(None, cx);
         } else {
