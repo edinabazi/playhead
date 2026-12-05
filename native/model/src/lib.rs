@@ -24,6 +24,7 @@ pub mod metadata;
 pub mod motion;
 pub mod navigation;
 pub mod network;
+pub mod onboarding;
 pub mod paths;
 pub mod phrase;
 pub mod playback_loop;

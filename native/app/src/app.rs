@@ -9,6 +9,7 @@ mod general;
 mod health;
 mod library_ops;
 mod mini_player;
+mod onboarding;
 mod playlists;
 mod search;
 mod settings;
@@ -106,6 +107,8 @@ pub struct PlayheadApp {
     sound_resize: Option<(f32, std::time::Instant)>,
     /// Settings › General as last applied, so a change to another setting leaves it alone.
     applied_general: Option<playhead_model::settings::GeneralSettings>,
+    /// First-run onboarding over the whole window, until it's finished or skipped.
+    onboarding: Option<Entity<crate::features::onboarding::Onboarding>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -315,6 +318,11 @@ impl PlayheadApp {
         };
         let focus = cx.focus_handle();
         shortcuts::focus_root(window, &focus, cx);
+        let onboarding = views.as_ref().ok().and_then(|views| {
+            let (view, subscription) = onboarding::open(&paths, views, window, cx)?;
+            subscriptions.push(subscription);
+            Some(view)
+        });
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |this, cx| this.rescan_on_launch(cx));
         })
@@ -336,6 +344,7 @@ impl PlayheadApp {
             widened_for_sound: None,
             sound_resize: None,
             applied_general: None,
+            onboarding,
             _subscriptions: subscriptions,
         }
     }
@@ -376,6 +385,7 @@ impl PlayheadApp {
     /// Toasts and the open dialog, drawn over everything.
     fn overlays(&self) -> Vec<AnyElement> {
         let mut overlays = Vec::new();
+        overlays.extend(self.onboarding.clone().map(IntoElement::into_any_element));
         if let Ok(views) = &self.views {
             overlays.push(views.toast_view.clone().into_any_element());
         }

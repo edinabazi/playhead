@@ -1,5 +1,5 @@
 //! State only the native app keeps between launches (`native-runtime.json`): volume, mute and
-//! sidebar width, which Electron keeps in renderer storage.
+//! sidebar width, which Electron keeps in renderer storage, and which onboarding was seen.
 
 use std::path::Path;
 
@@ -14,6 +14,9 @@ pub struct RuntimeState {
     pub sidebar_width: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_device: Option<String>,
+    /// The version whose onboarding was finished or skipped (`onboarding::ONBOARDING_VERSION`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onboarded: Option<String>,
 }
 
 impl Default for RuntimeState {
@@ -23,6 +26,7 @@ impl Default for RuntimeState {
             muted: false,
             sidebar_width: None,
             output_device: None,
+            onboarded: None,
         }
     }
 }
@@ -65,6 +69,7 @@ mod tests {
             muted: true,
             sidebar_width: Some(280.0),
             output_device: Some("USB DAC".into()),
+            onboarded: Some("1.0".into()),
         };
         state.save(&path).unwrap();
         assert_eq!(RuntimeState::load(&path), state);

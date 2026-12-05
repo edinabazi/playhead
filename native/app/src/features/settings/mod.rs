@@ -3,7 +3,7 @@
 mod dialog;
 mod nav;
 mod panes;
-mod rows;
+pub(crate) mod rows;
 mod search;
 mod transparency;
 

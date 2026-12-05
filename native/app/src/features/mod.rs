@@ -2,6 +2,7 @@ pub mod dialogs;
 pub mod library;
 pub mod lyrics;
 pub mod metadata;
+pub mod onboarding;
 pub mod player;
 pub mod pocket;
 pub mod queue;
