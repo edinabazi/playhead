@@ -3,128 +3,17 @@
 
 use gpui_kit::{
     div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, IntoElement,
-    ParentElement, SharedString, Styled,
+    ParentElement, SharedString, Styled, Window,
 };
 use playhead_model::onboarding::Listener;
 
-use super::facts::{self, CameWith};
-use super::{layout, tune, Onboarding};
+use super::facts;
+use super::motion::{rise, Clock};
+use super::upgrade_welcome::number;
+use super::{layout, mark, new_flow, themes, tune, Onboarding};
 use crate::stores::LibraryStore;
 use crate::theme::{self, TextStyle, TypeStyled};
-use crate::widgets::icon::{icon, Icon};
-
-const STATS: [(&str, &str); 4] = [
-    ("17 MB", "to download, down from 152 MB"),
-    ("290 MB", "of memory, down from about 500"),
-    ("1 process", "where 0.4 ran four"),
-    ("0.3 s", "to sort 100,000 tracks"),
-];
-
-fn number(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
-}
-
-fn figure(value: String, label: String, size: f32, line: f32) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(theme::SPACE_1))
-        .child(
-            div()
-                .text_size(px(size))
-                .line_height(px(line))
-                .font_weight(FontWeight::SEMIBOLD)
-                .whitespace_nowrap()
-                .child(value),
-        )
-        .child(
-            div()
-                .text_style(TextStyle::Caption)
-                .text_color(theme::muted())
-                .child(label),
-        )
-}
-
-fn came_row(came: &CameWith) -> impl IntoElement {
-    let plural = |n: usize, one: &str, many: &str| if n == 1 { one.to_string() } else { many.to_string() };
-    // Tracks always show; the rest only when there's something to count.
-    let items: Vec<(String, String)> = [
-        (came.tracks, format!("tracks in {} {}", came.folders, plural(came.folders, "folder", "folders"))),
-        (came.playlists, plural(came.playlists, "playlist", "playlists")),
-        (came.hot_cues, plural(came.hot_cues, "hot cue", "hot cues")),
-        (came.favourites, plural(came.favourites, "favourite", "favourites")),
-    ]
-    .into_iter()
-    .enumerate()
-    .filter(|(index, (count, _))| *index == 0 || *count > 0)
-    .map(|(_, (count, label))| (number(count), label))
-    .collect();
-    div()
-        .mt(px(32.0))
-        .px(px(theme::SPACE_7))
-        .py(px(theme::SPACE_6))
-        .rounded(px(12.0))
-        .border_1()
-        .border_color(theme::hairline())
-        .bg(theme::ground())
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_9))
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_3))
-                .child(icon(Icon::Check, 16.0, theme::ink()))
-                .child("Came with you"),
-        )
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .justify_between()
-                .gap(px(theme::SPACE_7))
-                .children(items.into_iter().map(|(value, label)| figure(value, label, 17.0, 22.0))),
-        )
-}
-
-pub fn welcome(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
-    let came = facts::came_with(&this.stores.library, cx);
-    let stats = div()
-        .mt(px(30.0))
-        .grid()
-        .grid_cols(4)
-        .gap(px(24.0))
-        .children(STATS.map(|(value, label)| {
-            div()
-                .pt(px(14.0))
-                .border_t_1()
-                .border_color(theme::hairline())
-                .child(figure(value.into(), label.into(), 30.0, 34.0))
-        }));
-    layout::page()
-        .child(layout::screen(
-            "This is Playhead 1.0",
-            "I rebuilt the whole thing from scratch as a real native app, not a web page in a \
-             wrapper. Your library came across exactly as it was, so there's nothing to redo.",
-            div().child(stats).child(came_row(&came)),
-        ))
-        .child(layout::nav(
-            Some(("Skip all this", Box::new(cx.listener(|this, _, _, cx| this.finish(cx))))),
-            None,
-            ("Next", Box::new(cx.listener(|this, _, _, cx| this.next(cx)))),
-        ))
-        .into_any_element()
-}
+use crate::widgets::icon::{icon, icon_stroke, Icon};
 
 /// Why the cards were picked, in the person's own numbers.
 pub fn guess_line(guessed: &[Listener], library: &Entity<LibraryStore>, cx: &App) -> String {
@@ -141,51 +30,64 @@ pub fn guess_line(guessed: &[Listener], library: &Entity<LibraryStore>, cx: &App
 
 struct Item(&'static str, &'static str);
 
-fn column(heading: &'static str, items: [Item; 3]) -> impl IntoElement {
+fn column(clock: Clock, delay: f32, heading: &'static str, items: [Item; 3]) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
-        .gap(px(theme::SPACE_6))
-        .pt(px(14.0))
+        .gap(px(20.0))
+        .pt(px(16.0))
         .border_t_1()
         .border_color(theme::hairline())
-        .child(div().text_style(TextStyle::Caption).text_color(theme::muted()).child(heading))
-        .children(items.map(|Item(title, line)| {
+        .child(rise(
+            clock,
+            delay,
             div()
                 .flex()
-                .flex_col()
-                .gap(px(3.0))
-                .child(div().text_style(TextStyle::BodyMedium).font_weight(FontWeight::SEMIBOLD).child(title))
-                .child(div().text_style(TextStyle::Footnote).text_color(theme::muted()).child(line))
+                .items_center()
+                .gap(px(8.0))
+                .child(div().size(px(6.0)).rounded_full().bg(theme::brand()))
+                .child(div().text_style(TextStyle::Footnote).font_weight(FontWeight::SEMIBOLD).child(heading)),
+        ))
+        .children(items.into_iter().enumerate().map(move |(index, Item(title, line))| {
+            rise(
+                clock,
+                delay + 0.06 + index as f32 * 0.05,
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(div().text_size(px(17.0)).line_height(px(23.0)).font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(div().text_style(TextStyle::Footnote).text_color(theme::muted()).child(line)),
+            )
         }))
 }
 
-fn sets() -> impl IntoElement {
-    column("For your sets", [
+fn sets(clock: Clock, delay: f32) -> impl IntoElement {
+    column(clock, delay, "For your sets", [
         Item("Hot cues 1 to 8", "Set them with the number keys, clear them with Option."),
         Item("Bar loops and jumps", "O loops, [ and ] jump. Pick the sizes in Settings › DJ."),
         Item("rekordbox and Traktor", "Export any playlist straight into your DJ software."),
     ])
 }
 
-fn ears() -> impl IntoElement {
-    column("For your ears", [
+fn ears(clock: Clock, delay: f32) -> impl IntoElement {
+    column(clock, delay, "For your ears", [
         Item("Signal path", "Every stage between the file and your DAC, and when it stays bit-perfect."),
         Item("Gapless and DSD", "Albums play without gaps. DSD plays natively or over DoP."),
         Item("An EQ for each output", "Your headphones and your speakers each get their own curve."),
     ])
 }
 
-fn library() -> impl IntoElement {
-    column("Your library", [
+fn library(clock: Clock, delay: f32) -> impl IntoElement {
+    column(clock, delay, "Your library", [
         Item("Lossless check", "Finds the FLACs that started life as MP3s. Right-click a track for its spectrogram."),
         Item("Duplicates", "Compare the copies side by side and keep the best one."),
         Item("Missing files", "Relink moved tracks without losing cues or playlists."),
     ])
 }
 
-fn everywhere() -> impl IntoElement {
-    column("Everywhere", [
+fn everywhere(clock: Clock, delay: f32) -> impl IntoElement {
+    column(clock, delay, "Everywhere", [
         Item("Settings you can search", "Every option in one window. Type to find it."),
         Item("Mini player on top", "Keep it above everything else while you work."),
         Item("A light theme", "Or let it follow your system."),
@@ -193,33 +95,48 @@ fn everywhere() -> impl IntoElement {
 }
 
 pub fn whats_new(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
+    let clock = this.clock(cx);
+    let delay = |index: usize| 0.14 + index as f32 * 0.1;
     let mut columns: Vec<AnyElement> = Vec::new();
     if this.picked.contains(&Listener::Dj) {
-        columns.push(sets().into_any_element());
+        columns.push(sets(clock, delay(columns.len())).into_any_element());
     }
     if this.picked.contains(&Listener::Audiophile) {
-        columns.push(ears().into_any_element());
+        columns.push(ears(clock, delay(columns.len())).into_any_element());
     }
-    columns.push(library().into_any_element());
-    columns.push(everywhere().into_any_element());
+    columns.push(library(clock, delay(columns.len())).into_any_element());
+    columns.push(everywhere(clock, delay(columns.len())).into_any_element());
     columns.truncate(3);
     let moved = div()
-        .mt(px(22.0))
-        .text_style(TextStyle::Footnote)
-        .text_color(theme::muted())
+        .mt(px(32.0))
+        .px(px(18.0))
+        .py(px(14.0))
+        .rounded(px(12.0))
+        .bg(theme::wash_tint())
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .child(icon(Icon::ArrowRight, 15.0, theme::muted()))
         .child(
-            "Moved: the EQ lives in the Sound card now (the sliders button in the player), and \
-             Library health is in Settings.",
+            div()
+                .text_style(TextStyle::Footnote)
+                .text_color(theme::muted())
+                .child(
+                    "Moved: the EQ lives in the Sound card now (the sliders button in the player), \
+                     and Library health is in Settings.",
+                ),
         );
     layout::page()
         .child(layout::screen(
+            clock,
             "What's new for you",
             "There's a lot more in 1.0 than fits here. These are the bits that matter for how you listen.",
             div()
-                .child(div().mt(px(26.0)).grid().grid_cols(3).gap(px(32.0)).children(columns))
-                .child(moved),
+                .child(div().mt(px(32.0)).grid().grid_cols(3).gap(px(36.0)).children(columns))
+                .child(rise(clock, 0.6, moved)),
         ))
         .child(layout::nav(
+            clock,
             Some(("Back", Box::new(cx.listener(|this, _, _, cx| this.back(cx))))),
             None,
             ("Next", Box::new(cx.listener(|this, _, _, cx| this.next(cx)))),
@@ -227,7 +144,8 @@ pub fn whats_new(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement 
         .into_any_element()
 }
 
-pub fn ready(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
+pub fn ready(this: &Onboarding, window: &Window, cx: &mut Context<Onboarding>) -> AnyElement {
+    let clock = this.clock(cx);
     let integrations = this.stores.integrations.read(cx);
     let accounts: Vec<(String, String)> = [
         ("Last.fm", integrations.lastfm().connected, integrations.lastfm().username.clone()),
@@ -248,33 +166,59 @@ pub fn ready(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
     } else {
         "Everything carried over, sign-ins included. One last thing, then you're back to your music."
     };
+    let has_accounts = !accounts.is_empty();
     let theme = tune::theme_index(this.settings(cx).appearance.theme);
     let entity = cx.entity().downgrade();
+    let themes = themes::section(
+        clock,
+        if has_accounts { 0.22 } else { 0.14 },
+        "New in 1.0: there's a light one now",
+        theme,
+        move |index, _, cx| {
+            let _ = entity.update(cx, |this, cx| tune::set_theme(this, index, cx));
+        },
+    );
     let body = div()
-        .mt(px(26.0))
-        .max_w(px(560.0))
-        .when(!accounts.is_empty(), |body| {
-            body.child(layout::panel(
-                "Accounts",
-                accounts
-                    .into_iter()
-                    .map(|(name, line)| layout::row(&name, &line, icon(Icon::Check, 18.0, theme::ink())))
-                    .collect(),
+        .mt(px(30.0))
+        .max_w(px(620.0))
+        .when(has_accounts, |body| {
+            body.child(rise(
+                clock,
+                0.14,
+                layout::panel(
+                    "Accounts",
+                    accounts
+                        .into_iter()
+                        .map(|(name, line)| {
+                            layout::row(&name, &line, icon_stroke(Icon::Check, 18.0, theme::brand(), 2.4))
+                        })
+                        .collect(),
+                ),
             ))
         })
-        .child(layout::theme_bar("New in 1.0: there's a light one now", theme, move |index, _, cx| {
-            let _ = entity.update(cx, |this, cx| tune::set_theme(this, index, cx));
-        }))
-        .child(
+        .child(themes.mt(px(30.0)))
+        .child(rise(
+            clock,
+            0.5,
             div()
-                .mt(px(18.0))
+                .mt(px(22.0))
                 .text_style(TextStyle::Caption)
                 .text_color(theme::muted())
                 .child(SharedString::from("All of this is in Settings later too.")),
-        );
+        ));
+    let width = f32::from(window.viewport_size().width);
+    let row = div()
+        .flex()
+        .items_center()
+        .gap(px(56.0))
+        .child(body.flex_1().min_w_0())
+        .when(width > 940.0, |row| {
+            row.child(div().mt(px(30.0)).child(mark::hero(clock, new_flow::hero_width(width) * 0.72)))
+        });
     layout::page()
-        .child(layout::screen("You're all set", line, body))
+        .child(layout::screen(clock, "You're all set", line, row))
         .child(layout::nav(
+            clock,
             Some(("Back", Box::new(cx.listener(|this, _, _, cx| this.back(cx))))),
             None,
             ("Start listening", Box::new(cx.listener(|this, _, _, cx| this.next(cx)))),

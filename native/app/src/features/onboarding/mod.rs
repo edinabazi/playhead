@@ -6,10 +6,14 @@
 mod facts;
 mod layout;
 mod listeners;
+mod mark;
+mod motion;
 mod new_flow;
 mod strip;
+mod themes;
 mod tune;
 mod upgrade_flow;
+mod upgrade_welcome;
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -26,6 +30,8 @@ use playhead_model::source;
 
 use crate::stores::{IntegrationsStore, LibraryStore, PlaybackStore, ScanStore};
 use crate::theme::{self, TypeStyled};
+use crate::widgets::motion as app_motion;
+use motion::{ease_in_out, Clock};
 use crate::window as frame;
 
 const NEW_STEPS: [&str; 4] = ["Hello", "How you listen", "Your music", "Fine-tune"];
@@ -69,6 +75,11 @@ pub struct Onboarding {
     hooks: OnboardingHooks,
     focus: FocusHandle,
     committed: bool,
+    /// When onboarding opened and when the current step did, on the app's motion clock.
+    opened_at: f64,
+    entered_at: f64,
+    /// Where the strip's playhead set off from when the step changed.
+    head_from: f32,
     _guess: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -131,6 +142,9 @@ impl Onboarding {
             hooks,
             focus,
             committed: false,
+            opened_at: app_motion::now(),
+            entered_at: app_motion::now(),
+            head_from: 0.0,
             _guess: guess_task,
             _subscriptions: subscriptions,
         }
@@ -168,6 +182,28 @@ impl Onboarding {
         cx.notify();
     }
 
+    fn clock(&self, cx: &App) -> Clock {
+        let now = app_motion::now();
+        Clock {
+            t: (now - self.entered_at) as f32,
+            live: (now - self.opened_at) as f32,
+            reduced: app_motion::reduced(cx),
+        }
+    }
+
+    /// The strip's playhead, gliding from where it was to the current step.
+    fn head(&self, clock: Clock) -> f32 {
+        let p = ease_in_out(clock.at(0.0, 0.8));
+        self.head_from + (self.step as f32 - self.head_from) * p
+    }
+
+    fn go(&mut self, step: usize, cx: &mut Context<Self>) {
+        self.head_from = self.head(self.clock(cx));
+        self.entered_at = app_motion::now();
+        self.step = step;
+        cx.notify();
+    }
+
     fn next(&mut self, cx: &mut Context<Self>) {
         if self.step == 1 {
             let (base, picked) = (self.base.clone(), self.picked.clone());
@@ -176,14 +212,12 @@ impl Onboarding {
         if self.step + 1 >= self.steps().len() {
             cx.emit(OnboardingEvent::Done);
         } else {
-            self.step += 1;
-            cx.notify();
+            self.go(self.step + 1, cx);
         }
     }
 
     fn back(&mut self, cx: &mut Context<Self>) {
-        self.step = self.step.saturating_sub(1);
-        cx.notify();
+        self.go(self.step.saturating_sub(1), cx);
     }
 
     fn finish(&mut self, cx: &mut Context<Self>) {
@@ -192,13 +226,13 @@ impl Onboarding {
 
     fn screen(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match (self.flow, self.step) {
-            (Flow::NewListener, 0) => new_flow::welcome(cx),
+            (Flow::NewListener, 0) => new_flow::welcome(self, window, cx),
             (Flow::NewListener, 1) | (Flow::Upgrade, 1) => self.listeners(cx),
             (Flow::NewListener, 2) => new_flow::folders(self, cx),
             (Flow::NewListener, _) => tune::screen(self, window, cx),
-            (Flow::Upgrade, 0) => upgrade_flow::welcome(self, cx),
+            (Flow::Upgrade, 0) => upgrade_welcome::welcome(self, window, cx),
             (Flow::Upgrade, 2) => upgrade_flow::whats_new(self, cx),
-            (Flow::Upgrade, _) => upgrade_flow::ready(self, cx),
+            (Flow::Upgrade, _) => upgrade_flow::ready(self, window, cx),
         }
     }
 
@@ -211,12 +245,14 @@ impl Onboarding {
             Flow::Upgrade => upgrade_flow::guess_line(&self.guessed, &self.stores.library, cx),
         };
         let this = cx.entity().downgrade();
-        let grid = listeners::grid(&self.picked, &self.guessed, move |listener, _, cx| {
+        let clock = self.clock(cx);
+        let grid = listeners::grid(clock, &self.picked, &self.guessed, move |listener, _, cx| {
             let _ = this.update(cx, |this, cx| this.toggle(listener, cx));
         });
         layout::page()
-            .child(layout::screen("How do you listen?", &line, grid))
+            .child(layout::screen(clock, "How do you listen?", &line, grid))
             .child(layout::nav(
+                clock,
                 Some(("Back", Box::new(cx.listener(|this, _, _, cx| this.back(cx))))),
                 None,
                 ("Continue", Box::new(cx.listener(|this, _, _, cx| this.next(cx)))),
@@ -229,14 +265,25 @@ impl Render for Onboarding {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = f32::from(window.viewport_size().width);
         let skippable = self.flow == Flow::Upgrade;
+        let clock = self.clock(cx);
+        if !clock.reduced {
+            window.request_animation_frame();
+        }
         div()
             .id("onboarding")
             .track_focus(&self.focus)
             .key_context("Onboarding")
             .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                if skippable && event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    this.finish(cx);
+                match event.keystroke.key.as_str() {
+                    "escape" if skippable => {
+                        cx.stop_propagation();
+                        this.finish(cx);
+                    }
+                    "enter" if !event.keystroke.modifiers.modified() => {
+                        cx.stop_propagation();
+                        this.next(cx);
+                    }
+                    _ => {}
                 }
             }))
             .absolute()
@@ -252,6 +299,7 @@ impl Render for Onboarding {
             }))
             .child(frame::drag_region(div()).absolute().top_0().left_0().right_0().h(px(48.0)))
             .child(self.screen(window, cx))
-            .child(strip::strip(self.step, self.steps(), width))
+            .when(self.step > 0, |cover| cover.child(layout::corner_mark()))
+            .child(strip::strip(clock, self.head(clock), self.step, self.steps(), width))
     }
 }

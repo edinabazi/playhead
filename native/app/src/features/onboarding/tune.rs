@@ -6,7 +6,8 @@ use gpui_kit::{div, px, AnyElement, App, Context, IntoElement, ParentElement, Sh
 use playhead_model::onboarding::Listener;
 use playhead_model::settings::{AppSettings, BpmRange, KeyNotation, ThemePreference};
 
-use super::{layout, Onboarding};
+use super::motion::rise;
+use super::{layout, themes, Onboarding};
 use crate::widgets::segmented::Segmented;
 use crate::widgets::select::select;
 use crate::widgets::Switch;
@@ -150,6 +151,7 @@ pub fn set_theme(this: &Onboarding, index: usize, cx: &mut App) {
 }
 
 pub fn screen(this: &Onboarding, _: &mut Window, cx: &mut Context<Onboarding>) -> AnyElement {
+    let clock = this.clock(cx);
     let panels: Vec<AnyElement> = Listener::ALL
         .into_iter()
         .filter(|listener| this.picked.contains(listener))
@@ -165,10 +167,13 @@ pub fn screen(this: &Onboarding, _: &mut Window, cx: &mut Context<Onboarding>) -
     } else {
         "These come from what you picked. Skip anything you like, Settings has the rest."
     };
+    let count = panels.len();
     let theme = theme_index(this.settings(cx).appearance.theme);
     let entity = cx.entity().downgrade();
-    let theme_bar = layout::theme_bar(
-        "For everyone. Auto follows your system's light and dark",
+    let themes = themes::section(
+        clock,
+        0.14 + count as f32 * 0.06,
+        "Auto follows your system's light and dark",
         theme,
         move |index, _, cx| {
             let _ = entity.update(cx, |this, cx| set_theme(this, index, cx));
@@ -177,16 +182,22 @@ pub fn screen(this: &Onboarding, _: &mut Window, cx: &mut Context<Onboarding>) -
     let body = div()
         .child(
             div()
-                .mt(px(20.0))
+                .mt(px(22.0))
                 .grid()
                 .grid_cols(2)
                 .gap(px(14.0))
-                .children(panels),
+                .children(
+                    panels
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, panel)| rise(clock, 0.14 + index as f32 * 0.06, panel).h_full()),
+                ),
         )
-        .child(theme_bar);
+        .child(themes.mt(px(22.0)));
     layout::page()
-        .child(layout::screen("A few things for how you listen", line, body))
+        .child(layout::screen(clock, "A few things for how you listen", line, body))
         .child(layout::nav(
+            clock,
             Some(("Back", Box::new(cx.listener(|this, _, _, cx| this.back(cx))))),
             None,
             ("Start listening", Box::new(cx.listener(|this, _, _, cx| this.next(cx)))),
