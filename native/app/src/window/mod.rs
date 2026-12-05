@@ -2,6 +2,7 @@
 
 mod drag;
 mod frame;
+pub mod native;
 mod state;
 
 pub use drag::{drag_region, drag_root, no_drag};

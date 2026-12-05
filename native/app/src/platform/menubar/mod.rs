@@ -1,0 +1,195 @@
+//! Playhead in the macOS menu bar: an icon that opens the pocket player in a panel under it,
+//! with a short native menu on right-click. It follows the playback and library stores.
+
+#[cfg(target_os = "macos")]
+mod panel;
+#[cfg(target_os = "macos")]
+mod status_item;
+
+/// What the icon's tooltip and menu show, to skip AppKit updates that change nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+struct MenuBarState {
+    title: Option<String>,
+    artist: Option<String>,
+    playing: bool,
+    has_track: bool,
+}
+
+#[cfg(target_os = "macos")]
+pub use mac::MenuBarController;
+
+#[cfg(not(target_os = "macos"))]
+pub use other::MenuBarController;
+
+/// Elsewhere the tray (Windows) does this job.
+#[cfg(not(target_os = "macos"))]
+mod other {
+    use gpui_kit::{App, Entity};
+
+    use crate::stores::{LibraryStore, PlaybackStore};
+
+    pub struct MenuBarController;
+
+    impl MenuBarController {
+        pub fn start(
+            _library: Entity<LibraryStore>,
+            _playback: Entity<PlaybackStore>,
+            _on_toggle_mini: std::rc::Rc<dyn Fn(&mut App)>,
+            _cx: &mut App,
+        ) -> Option<Entity<Self>> {
+            None
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    use futures::StreamExt;
+    use gpui_kit::{App, AppContext, Context, Entity, Subscription, WindowHandle};
+
+    use super::panel::{self, Panel};
+    use super::status_item::{Action, StatusItem};
+    use super::MenuBarState;
+    use crate::features::pocket::PocketEvent;
+    use crate::stores::{LibraryStore, PlaybackStore};
+
+    /// A click on the icon this soon after the panel closed for losing focus is the click that
+    /// closed it: it leaves the panel closed instead of opening it again.
+    const REOPEN_GUARD: Duration = Duration::from_millis(250);
+
+    pub struct MenuBarController {
+        library: Entity<LibraryStore>,
+        playback: Entity<PlaybackStore>,
+        item: StatusItem,
+        last: MenuBarState,
+        panel: Option<WindowHandle<Panel>>,
+        closed_at: Rc<Cell<Option<Instant>>>,
+        on_toggle_mini: Rc<dyn Fn(&mut App)>,
+        _subscriptions: Vec<Subscription>,
+    }
+
+    impl MenuBarController {
+        pub fn start(
+            library: Entity<LibraryStore>,
+            playback: Entity<PlaybackStore>,
+            on_toggle_mini: Rc<dyn Fn(&mut App)>,
+            cx: &mut App,
+        ) -> Option<Entity<Self>> {
+            let (item, mut actions) = StatusItem::install()?;
+            let entity = cx.new(|cx| {
+                let subscriptions = vec![
+                    cx.observe(&playback, |this: &mut Self, _, cx| this.sync(cx)),
+                    cx.observe(&library, |this: &mut Self, _, cx| this.sync(cx)),
+                ];
+                let mut this = Self {
+                    library: library.clone(),
+                    playback: playback.clone(),
+                    item,
+                    last: MenuBarState::default(),
+                    panel: None,
+                    closed_at: Rc::default(),
+                    on_toggle_mini,
+                    _subscriptions: subscriptions,
+                };
+                this.sync(cx);
+                this
+            });
+            let controller = entity.downgrade();
+            cx.spawn(async move |cx| {
+                while let Some(action) = actions.next().await {
+                    let handled = cx.update(|cx| {
+                        controller
+                            .update(cx, |this, cx| this.handle(action, cx))
+                            .is_ok()
+                    });
+                    if !handled {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            Some(entity)
+        }
+
+        fn handle(&mut self, action: Action, cx: &mut Context<Self>) {
+            match action {
+                Action::Clicked(anchor) => self.toggle_panel(anchor, cx),
+                Action::TogglePlay => self.playback.update(cx, |playback, cx| playback.toggle(cx)),
+                Action::Next => self
+                    .playback
+                    .update(cx, |playback, cx| playback.step(1, cx)),
+                Action::Previous => self
+                    .playback
+                    .update(cx, |playback, cx| playback.step(-1, cx)),
+                Action::ShowWindow => cx.activate(true),
+                Action::MiniPlayer => self.open_mini(cx),
+                Action::Quit => cx.quit(),
+            }
+        }
+
+        fn open_mini(&mut self, cx: &mut App) {
+            cx.activate(true);
+            (self.on_toggle_mini)(cx);
+        }
+
+        fn close_panel(&mut self, cx: &mut App) -> bool {
+            let Some(handle) = self.panel.take() else {
+                return false;
+            };
+            handle
+                .update(cx, |_, window, _| window.remove_window())
+                .is_ok()
+        }
+
+        fn toggle_panel(&mut self, anchor: objc2_foundation::NSRect, cx: &mut Context<Self>) {
+            if self.close_panel(cx) {
+                return;
+            }
+            if self
+                .closed_at
+                .take()
+                .is_some_and(|at| at.elapsed() < REOPEN_GUARD)
+            {
+                return;
+            }
+            let controller = cx.entity().downgrade();
+            let on_event: panel::OnPocketEvent = Rc::new(move |event, cx| {
+                let _ = controller.update(cx, |this, cx| {
+                    this.panel = None;
+                    match event {
+                        PocketEvent::OpenApp => cx.activate(true),
+                        PocketEvent::MiniPlayer => this.open_mini(cx),
+                    }
+                });
+            });
+            self.panel = panel::open(
+                self.library.clone(),
+                self.playback.clone(),
+                anchor,
+                self.closed_at.clone(),
+                on_event,
+                cx,
+            );
+        }
+
+        fn sync(&mut self, cx: &mut Context<Self>) {
+            let playback = self.playback.read(cx);
+            let track = playback.track();
+            let next = MenuBarState {
+                title: track.map(|track| track.display_title().to_string()),
+                artist: track.map(|track| track.display_artist().to_string()),
+                playing: playback.is_playing(),
+                has_track: track.is_some(),
+            };
+            if next != self.last {
+                self.item.update(&next);
+                self.last = next;
+            }
+        }
+    }
+}

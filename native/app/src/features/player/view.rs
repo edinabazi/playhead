@@ -48,7 +48,6 @@ pub struct Player {
     levels_motion: LevelsMotion,
     /// This section, measured while it prepaints, to hang the signal-path popover.
     section: Rc<Cell<Bounds<Pixels>>>,
-    compact: bool,
 }
 
 impl Player {
@@ -80,14 +79,6 @@ impl Player {
             signal_path_closed_at: None,
             levels_motion: LevelsMotion::new(levels_open),
             section: Rc::default(),
-            compact: false,
-        }
-    }
-
-    pub fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
-        if self.compact != compact {
-            self.compact = compact;
-            cx.notify();
         }
     }
 
@@ -273,7 +264,7 @@ impl Player {
             boost: shell.settings.playback.volume_boost_enabled,
             volume: playback.volume(),
             muted: playback.is_muted(),
-            compact: self.compact,
+            compact: false,
             on_info_click: Some(Rc::new(move |_, _, cx| {
                 entity.update(cx, |this, cx| this.toggle_signal_path(cx));
             })),
@@ -308,24 +299,19 @@ impl Render for Player {
             .with_priority(1)
         });
         let section = self.section.clone();
-        let gap = if self.compact {
-            theme::SPACE_5
-        } else {
-            PLAYER_GAP
-        };
         frame::drag_region(div())
             .relative()
             .flex()
             .flex_col()
             .flex_none()
             // One rhythm between the title row, the waveform and the transport.
-            .gap(px(gap))
+            .gap(px(PLAYER_GAP))
             .child(
                 canvas(move |bounds, _, _| section.set(bounds), |_, _, _, _| {})
                     .absolute()
                     .size_full(),
             )
-            .when(strip.shown && !self.compact, |section| {
+            .when(strip.shown, |section| {
                 section.child(
                     div()
                         .flex_none()

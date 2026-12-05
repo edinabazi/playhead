@@ -3,6 +3,7 @@ pub mod library;
 pub mod lyrics;
 pub mod metadata;
 pub mod player;
+pub mod pocket;
 pub mod queue;
 pub mod search;
 pub mod settings;

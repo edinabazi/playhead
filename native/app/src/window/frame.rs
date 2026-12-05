@@ -100,12 +100,11 @@ pub fn resize_animated(
             use objc2::rc::Retained;
             use objc2::runtime::{AnyClass, AnyObject, Bool};
             use objc2::{msg_send, MainThreadMarker};
-            use objc2_app_kit::NSApplication;
             use objc2_foundation::{NSPoint, NSRect, NSSize};
 
             if let Some(mtm) = MainThreadMarker::new() {
-                let app = NSApplication::sharedApplication(mtm);
-                if let Some(ns_win) = app.keyWindow().or_else(|| app.mainWindow()) {
+                let _ = mtm;
+                if let Some(ns_win) = super::native::ns_window(window) {
                     let current = ns_win.frame();
                     let new_w = f64::from(f32::from(target.width));
                     let new_h = f64::from(f32::from(target.height));

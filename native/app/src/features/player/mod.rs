@@ -10,7 +10,7 @@ mod loop_region;
 mod marker_bubble;
 mod markers;
 mod now_playing;
-mod play_button;
+pub(crate) mod play_button;
 mod signal_path;
 mod sleep_button;
 mod sound;
@@ -24,3 +24,4 @@ mod waveform_motion;
 
 pub use sound::{dock as sound_dock, DockEvent, SoundDock};
 pub use view::Player;
+pub(crate) use play_button::play_button;

@@ -1,0 +1,434 @@
+//! The pocket player: Playhead at its smallest, for the menu bar panel and the mini player. The
+//! cover, title and heart; a short waveform to seek; the transport; volume. The panel adds the
+//! next few tracks and a way back to the app.
+
+mod scrubber;
+mod up_next;
+mod volume;
+
+use gpui_kit::{
+    div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, IntoElement, ParentElement,
+    Render, Styled, Subscription, Window,
+};
+use playhead_model::actions::toggle_favorite;
+use playhead_model::records::LibraryTrack;
+use playhead_model::settings::RepeatMode;
+use playhead_model::{format, queue};
+
+use crate::features::player::play_button;
+use crate::stores::{LibraryStore, PlaybackStore};
+use crate::theme::{self, TextStyle, TypeStyled};
+use crate::widgets::artwork::Artwork;
+use crate::widgets::heart::FavoriteHeart;
+use crate::widgets::{Icon, IconButton};
+use crate::window::no_drag;
+use scrubber::Scrubber;
+use up_next::UpNextRow;
+use volume::VolumeLine;
+
+const ART: f32 = 60.0;
+const UP_NEXT: usize = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    /// Under the menu bar icon: adds Up Next and the footer.
+    Panel,
+    /// The mini player window.
+    Mini,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum PocketEvent {
+    OpenApp,
+    MiniPlayer,
+}
+
+pub struct PocketPlayer {
+    library: Entity<LibraryStore>,
+    playback: Entity<PlaybackStore>,
+    layout: Layout,
+    /// The queue items after the playing one, with their tracks, and the item ids they were
+    /// loaded for.
+    up_next: Vec<(String, LibraryTrack)>,
+    up_next_for: Vec<String>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<PocketEvent> for PocketPlayer {}
+
+impl PocketPlayer {
+    pub fn new(
+        library: Entity<LibraryStore>,
+        playback: Entity<PlaybackStore>,
+        layout: Layout,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let subscriptions = vec![
+            cx.observe(&playback, |_, _, cx| cx.notify()),
+            cx.observe(&library, |_, _, cx| cx.notify()),
+        ];
+        Self {
+            library,
+            playback,
+            layout,
+            up_next: Vec::new(),
+            up_next_for: Vec::new(),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn refresh_up_next(&mut self, cx: &mut Context<Self>) {
+        let items: Vec<(String, String)> = {
+            let session = &self.library.read(cx).shell().settings.session;
+            let visible = queue::visible_items(&session.queue, session.shuffle_enabled);
+            let start = queue::active_index(&session.queue, session.shuffle_enabled)
+                .map_or(0, |index| index + 1);
+            visible
+                .iter()
+                .skip(start)
+                .take(UP_NEXT)
+                .map(|item| (item.id.clone(), item.track_id.clone()))
+                .collect()
+        };
+        let item_ids: Vec<String> = items.iter().map(|(item, _)| item.clone()).collect();
+        if item_ids == self.up_next_for {
+            return;
+        }
+        let track_ids: Vec<String> = items.iter().map(|(_, track)| track.clone()).collect();
+        let mut found = self
+            .library
+            .read(cx)
+            .store()
+            .tracks_by_ids(&track_ids)
+            .unwrap_or_default();
+        let integrations = self.playback.read(cx).integrations().clone();
+        self.up_next = items
+            .into_iter()
+            .filter_map(|(item, track_id)| {
+                let track = match found.iter().position(|track| track.id == track_id) {
+                    Some(index) => found.swap_remove(index),
+                    None => integrations.read(cx).soundcloud_track(&track_id)?.clone(),
+                };
+                Some((item, track))
+            })
+            .collect();
+        self.up_next_for = item_ids;
+    }
+
+    fn header(&self, track: Option<&LibraryTrack>, cx: &mut Context<Self>) -> impl IntoElement {
+        let loved = track.is_some_and(|track| self.library.read(cx).is_favorite(&track.id));
+        let (title, subtitle) = match track {
+            Some(track) => {
+                let artist = track.display_artist().to_string();
+                let subtitle = match track.album.as_deref().filter(|album| !album.is_empty()) {
+                    Some(album) if !artist.is_empty() => format!("{artist} — {album}"),
+                    Some(album) => album.to_string(),
+                    None => artist,
+                };
+                (track.display_title().to_string(), subtitle)
+            }
+            None => (
+                "Not Playing".to_string(),
+                "Pick something to play in Playhead".to_string(),
+            ),
+        };
+        let cover = match track {
+            Some(track) => Artwork::sized(track, ART, theme::RADIUS_SM, 24.0),
+            None => Artwork::empty(ART, theme::RADIUS_SM, 24.0),
+        };
+        let (library, id) = (self.library.clone(), track.map(|track| track.id.clone()));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_5))
+            .child(cover)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(theme::SPACE_1))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_style(TextStyle::Callout)
+                            .text_color(if track.is_some() {
+                                theme::ink()
+                            } else {
+                                theme::muted()
+                            })
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_style(TextStyle::Footnote)
+                            .text_color(theme::muted())
+                            .child(subtitle),
+                    ),
+            )
+            .child(
+                no_drag(div()).child(
+                    FavoriteHeart::new("pocket-heart", loved)
+                        .disabled(id.is_none())
+                        .on_click(move |_, _, cx| {
+                            if let Some(id) = id.clone() {
+                                library.update(cx, |library, cx| {
+                                    library.update(cx, |shell| toggle_favorite(shell, &id))
+                                });
+                            }
+                        }),
+                ),
+            )
+    }
+
+    fn progress(&self, track: Option<&LibraryTrack>, cx: &mut Context<Self>) -> impl IntoElement {
+        let playback = self.playback.read(cx);
+        let status = playback.status();
+        let duration = if status.duration > 0.0 {
+            status.duration
+        } else {
+            track.map_or(0.0, |track| track.duration)
+        };
+        let position = status.position.clamp(0.0, duration.max(0.0));
+        let progress = if duration > 0.0 {
+            (position / duration) as f32
+        } else {
+            0.0
+        };
+        let time = |text: String| {
+            div()
+                .text_style(TextStyle::Caption)
+                .font_family(theme::mono_family())
+                .text_color(theme::faint())
+                .child(text)
+        };
+        let (elapsed, remaining) = match track {
+            Some(_) => (
+                format::duration(position),
+                format!("-{}", format::duration(duration - position)),
+            ),
+            None => ("0:00".to_string(), "0:00".to_string()),
+        };
+        no_drag(div())
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_2))
+            .child(Scrubber {
+                waveform: playback.waveform().cloned(),
+                progress,
+                height: if self.layout == Layout::Mini {
+                    34.0
+                } else {
+                    30.0
+                },
+                enabled: track.is_some() && duration > 0.0,
+                playback: self.playback.clone(),
+            })
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(time(elapsed))
+                    .child(time(remaining)),
+            )
+    }
+
+    fn transport(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let playback = self.playback.read(cx);
+        let session = &self.library.read(cx).shell().settings.session;
+        let (shuffle, repeat) = (session.shuffle_enabled, session.repeat_mode);
+        let enabled = playback.track().is_some() && !playback.status().loading;
+        let playing = playback.is_playing();
+        let act = |f: fn(&mut PlaybackStore, &mut Context<PlaybackStore>)| {
+            let playback = self.playback.clone();
+            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+                playback.update(cx, f)
+            }
+        };
+        let mode = |id: &'static str, icon: Icon, active: bool, tip: &'static str| {
+            IconButton::new(id, icon)
+                .size(32.0)
+                .icon_size(17.0)
+                .active(active)
+                .tooltip(tip)
+        };
+        let skip = |id: &'static str, icon: Icon, tip: &'static str| {
+            IconButton::new(id, icon)
+                .size(36.0)
+                .icon_size(18.0)
+                .disabled(!enabled)
+                .tooltip(tip)
+        };
+        let (repeat_icon, repeat_tip) = match repeat {
+            RepeatMode::One => (Icon::Repeat1, "Repeat one"),
+            RepeatMode::All => (Icon::Repeat, "Repeat all"),
+            RepeatMode::Off => (Icon::Repeat, "Repeat"),
+        };
+        no_drag(div())
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                mode("pocket-shuffle", Icon::Shuffle, shuffle, "Shuffle")
+                    .on_click(act(|playback, cx| playback.toggle_shuffle(cx))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_5))
+                    .child(
+                        skip("pocket-previous", Icon::SkipBackFilled, "Previous")
+                            .on_click(act(|playback, cx| playback.step(-1, cx))),
+                    )
+                    .child(play_button(
+                        playing,
+                        enabled,
+                        act(|playback, cx| playback.toggle(cx)),
+                        window,
+                        cx,
+                    ))
+                    .child(
+                        skip("pocket-next", Icon::SkipForwardFilled, "Next")
+                            .on_click(act(|playback, cx| playback.step(1, cx))),
+                    ),
+            )
+            .child(
+                mode(
+                    "pocket-repeat",
+                    repeat_icon,
+                    repeat != RepeatMode::Off,
+                    repeat_tip,
+                )
+                .on_click(act(|playback, cx| playback.cycle_repeat(cx))),
+            )
+    }
+
+    fn volume(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let playback = self.playback.read(cx);
+        let boost = self
+            .library
+            .read(cx)
+            .shell()
+            .settings
+            .playback
+            .volume_boost_enabled;
+        no_drag(div()).child(VolumeLine {
+            volume: playback.volume(),
+            max: if boost { 2.0 } else { 1.0 },
+            muted: playback.is_muted(),
+            playback: self.playback.clone(),
+        })
+    }
+
+    fn up_next_section(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.refresh_up_next(cx);
+        if self.up_next.is_empty() {
+            return None;
+        }
+        let rows = self.up_next.iter().map(|(item, track)| UpNextRow {
+            item_id: item.clone(),
+            track: track.clone(),
+            playback: self.playback.clone(),
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(theme::SPACE_2))
+                .child(section_label("Up Next"))
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
+    fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .mx(px(-theme::SPACE_3))
+            .child(footer_button(
+                "pocket-open",
+                "Open Playhead",
+                cx.listener(|_, _, _, cx| cx.emit(PocketEvent::OpenApp)),
+            ))
+            .child(footer_button(
+                "pocket-mini",
+                "Mini Player",
+                cx.listener(|_, _, _, cx| cx.emit(PocketEvent::MiniPlayer)),
+            ))
+    }
+}
+
+fn section_label(text: &'static str) -> impl IntoElement {
+    div()
+        .text_style(TextStyle::Caption)
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .text_color(theme::faint())
+        .child(text)
+}
+
+fn divider() -> impl IntoElement {
+    div().h(px(1.0)).w_full().bg(theme::hairline())
+}
+
+fn footer_button(
+    id: &'static str,
+    label: &'static str,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .px(px(theme::SPACE_3))
+        .py(px(theme::SPACE_2))
+        .rounded(px(theme::RADIUS_XS))
+        .cursor_pointer()
+        .text_style(TextStyle::Footnote)
+        .text_color(theme::muted())
+        .hover(|button| button.bg(theme::hover_tint()).text_color(theme::ink()))
+        .on_click(on_click)
+        .child(label)
+}
+
+impl Render for PocketPlayer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let track = self.playback.read(cx).track().cloned();
+        let core = div()
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_6))
+            .child(self.header(track.as_ref(), cx))
+            .child(self.progress(track.as_ref(), cx))
+            .child(self.transport(window, cx))
+            .child(self.volume(cx));
+        if self.layout == Layout::Mini {
+            return core.into_any_element();
+        }
+        let up_next = self.up_next_section(cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_6))
+            .child(core)
+            .children(up_next.map(|section| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme::SPACE_5))
+                    .child(divider())
+                    .child(section)
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme::SPACE_3))
+                    .child(divider())
+                    .child(self.footer(cx)),
+            )
+            .into_any_element()
+    }
+}

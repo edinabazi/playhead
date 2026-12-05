@@ -6,6 +6,7 @@ mod dialogs;
 mod editors;
 mod events;
 mod library_ops;
+mod mini_player;
 mod playlists;
 mod search;
 mod settings;
@@ -18,7 +19,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, prelude::*, px, size, AnyElement, App, Context, ElementId, Entity, ExternalPaths,
+    div, prelude::*, px, AnyElement, App, Context, Entity, ExternalPaths,
     FocusHandle, IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels, Render,
     SharedString, Size, Styled, Subscription, Task, Window,
 };
@@ -29,6 +30,7 @@ use playhead_model::window_state::WindowState;
 use crate::features::library::{detail_header, LibraryBrowser};
 use crate::features::lyrics::LyricsPanel;
 use crate::features::player::{Player, SoundDock};
+use crate::features::pocket::{Layout as PocketLayout, PocketPlayer};
 use crate::features::queue::QueuePanel;
 use crate::features::sidebar::Sidebar;
 use crate::features::toasts::Toasts;
@@ -53,6 +55,8 @@ struct Views {
     browser: Entity<LibraryBrowser>,
     playback: Entity<PlaybackStore>,
     player: Entity<Player>,
+    /// The mini player's contents.
+    pocket: Entity<PocketPlayer>,
     sound_dock: Entity<SoundDock>,
     toasts: Entity<ToastStore>,
     toast_view: Entity<Toasts>,
@@ -144,6 +148,9 @@ impl PlayheadApp {
                         sound_dock.clone(),
                         cx,
                     )
+                });
+                let pocket = cx.new(|cx| {
+                    PocketPlayer::new(library.clone(), playback.clone(), PocketLayout::Mini, cx)
                 });
                 subscriptions.push(cx.subscribe(&playback, Self::on_playback));
                 subscriptions.push(cx.observe(&playback, |this, playback, cx| {
@@ -267,6 +274,7 @@ impl PlayheadApp {
                     browser,
                     playback,
                     player,
+                    pocket,
                     sound_dock,
                     toasts,
                     toast_view,
@@ -306,28 +314,6 @@ impl PlayheadApp {
             sound_resize: None,
             _subscriptions: subscriptions,
         }
-    }
-
-    pub(super) fn toggle_mini_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let animate = !crate::widgets::motion::reduced(cx);
-        self.mini_anim_gen = self.mini_anim_gen.wrapping_add(1);
-        if self.mini_player {
-            self.mini_player = false;
-            if let Ok(views) = &self.views {
-                views.player.update(cx, |p, cx| p.set_compact(false, cx));
-            }
-            if let Some(prev) = self.full_size_before_mini.take() {
-                frame::resize_animated(window, prev, animate);
-            }
-        } else {
-            self.full_size_before_mini = Some(window.viewport_size());
-            self.mini_player = true;
-            if let Ok(views) = &self.views {
-                views.player.update(cx, |p, cx| p.set_compact(true, cx));
-            }
-            frame::resize_animated(window, size(px(480.0), px(274.0)), animate);
-        }
-        cx.notify();
     }
 
     fn save_sidebar_width(&self) {
@@ -513,67 +499,7 @@ impl Render for PlayheadApp {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.finish_sidebar_drag(cx)),
             )
-            .when(self.mini_player, |root| {
-                let player = match &self.views {
-                    Ok(views) => views.player.clone().into_any_element(),
-                    Err(_) => div().into_any_element(),
-                };
-                let tracks = vec![
-                    crate::widgets::motion::Track::movement(theme::curves::settle()),
-                    crate::widgets::motion::Track::fade(theme::curves::quick()),
-                ];
-                let body = crate::widgets::motion::together(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        .px(px(theme::SPACE_6))
-                        .pb(px(theme::SPACE_6))
-                        .child(player),
-                    ElementId::NamedInteger("mini-player-in".into(), self.mini_anim_gen),
-                    tracks,
-                    cx,
-                    |el, index, p| match index {
-                        0 => el.top(px(8.0 * (1.0 - p))),
-                        _ => el.opacity(p.clamp(0.0, 1.0)),
-                    },
-                );
-                let top_inset = if cfg!(target_os = "macos") {
-                    theme::TITLEBAR_INSET
-                } else {
-                    36.0
-                };
-                root.flex_col()
-                    .child(
-                        frame::drag_region(div())
-                            .flex_none()
-                            .h(px(top_inset))
-                            .flex()
-                            .items_start()
-                            .justify_end()
-                            .pt(px(if cfg!(target_os = "macos") {
-                                (theme::TRAFFIC_LIGHT_Y - 7.0).max(8.0)
-                            } else {
-                                theme::SPACE_2
-                            }))
-                            .px(px(theme::SPACE_5))
-                            .child(
-                                frame::no_drag(div()).child(
-                                    crate::widgets::IconButton::new(
-                                        "exit-mini-player",
-                                        crate::widgets::Icon::Minimize2,
-                                    )
-                                    .size(28.0)
-                                    .icon_size(15.0)
-                                    .tooltip("Exit Mini Player (⇧⌘M)")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.toggle_mini_player(window, cx)
-                                    })),
-                                ),
-                            ),
-                    )
-                    .child(body)
-            })
+            .when(self.mini_player, |root| self.mini_layout(root.flex_col(), cx))
             .when(!self.mini_player, |root| {
                 root
                     // The sidebar floats in its own card, inset from the window's edges; the page sits
