@@ -138,7 +138,6 @@ fn library_group(collapsed: bool, context: &GroupContext, cx: &mut Context<Sideb
             .group(SidebarGroupId::Library, group)
             .action(add_folder)
             .children(items)
-            .child(health_item(context, selected, cx))
             .into_any_element();
     }
     let group = SidebarGroup::new("library", "Folders", collapsed, toggle);
@@ -153,19 +152,16 @@ fn library_group(collapsed: bool, context: &GroupContext, cx: &mut Context<Sideb
         };
         return group.child(sidebar_empty(empty)).into_any_element();
     }
-    let health = health_item(context, shell.selected_source.as_ref(), cx);
-    group
-        .children(folder_items(context, cx))
-        .child(health)
-        .into_any_element()
+    group.children(folder_items(context, cx)).into_any_element()
 }
 
-/// Library health, with how many things want a look once there are any.
-fn health_item(context: &GroupContext, selected: Option<&SelectedSource>, cx: &App) -> AnyElement {
+/// Library health, at the sidebar's foot under every group, with how many things want a look
+/// once there are any. Outside the groups' scroll, so it draws its own selected wash.
+pub fn health_item(context: &GroupContext, cx: &App) -> AnyElement {
     let problems = context.health.read(cx).counts().problems().unwrap_or(0);
+    let selected = context.library.read(cx).shell().selected_source.as_ref();
     SidebarItem::new("library-health", Icon::Activity, "Library health")
         .when(problems > 0, |item| item.detail(problems.to_string()))
-        .pill(&context.pill)
         .active(is_source(selected, SourceType::LibraryHealth, None))
         .on_click(context.select(SelectedSource::new(SourceType::LibraryHealth, None)))
         .into_any_element()

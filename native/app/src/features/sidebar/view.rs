@@ -195,6 +195,7 @@ impl Render for Sidebar {
             .filter(|id| *id != SidebarGroupId::Soundcloud || show_soundcloud)
             .map(|id| groups::render(id, self.is_collapsed(id), &context, cx))
             .collect::<Vec<_>>();
+        let health = groups::health_item(&context, cx);
         let probe = context.pill.container();
         let pill = self.pill.render(now(), window);
         div()
@@ -223,6 +224,16 @@ impl Render for Sidebar {
                             .children(pill)
                             .children(groups),
                     ),
+            )
+            // Library health stays at the foot, apart from what the library holds.
+            .child(
+                no_drag(div())
+                    .flex_none()
+                    .pt(px(theme::SPACE_3))
+                    .pb(px(theme::SPACE_4))
+                    .border_t_1()
+                    .border_color(theme::hairline())
+                    .child(health),
             )
             .into_any_element()
     }
