@@ -1,10 +1,10 @@
 //! The "Analyse missing audio data" row: an Analyse button while idle, then the track being
 //! analysed and a progress bar under the description.
 
-use gpui_kit::{div, prelude::*, px, relative, AnyElement, Context, IntoElement, Styled};
+use gpui_kit::{div, prelude::*, px, relative, Context, IntoElement, Styled};
 
 use super::dialog::SettingsDialog;
-use super::rows::{row, text};
+use super::rows::{row, text, Item};
 use crate::stores::analysis::BatchStatus;
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::{Button, ButtonVariant};
@@ -12,7 +12,7 @@ use crate::widgets::{Button, ButtonVariant};
 const IDLE_DESCRIPTION: &str = "Waveforms and BPM for tracks without them";
 const BAR_HEIGHT: f32 = 3.0;
 
-pub fn analysis_row(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
+pub fn analysis_item(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Item {
     let batch = this.analysis.read(cx).batch().clone();
     let scanning = this.library.read(cx).scanning();
     let busy = batch.busy();
@@ -45,7 +45,8 @@ pub fn analysis_row(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> 
             })
             .into_any_element()
     };
-    let text = text("Analyse missing audio data", description).when(busy, |text| {
+    let title = "Analyse missing audio data";
+    let text = text(title, description).when(busy, |text| {
         text.child(
             div()
                 .mt(px(theme::SPACE_4))
@@ -62,5 +63,5 @@ pub fn analysis_row(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> 
                 ),
         )
     });
-    row(text, Some(control)).into_any_element()
+    Item::new(title, IDLE_DESCRIPTION, row(text, Some(control))).also("bpm waveform analysis")
 }

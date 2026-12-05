@@ -2,9 +2,11 @@
 
 mod advanced;
 mod app;
-mod draft;
+mod category;
+mod choices;
 mod look;
 mod session;
+mod shortcut_list;
 mod tools;
 
 pub use advanced::{AdvancedAction, Confirmation};
@@ -13,10 +15,12 @@ pub use app::{
     LibraryMode, LibrarySettings, PlaybackSettings, ReplayGainMode, SoundCloudSettings,
     ToggleSettings, EQ_BAND_COUNT,
 };
-pub use draft::{
-    footer_status, shortcut_sections, shortcuts, SettingsCategory, SettingsDraft, ShortcutRow,
-    CROSSFADE_STEPS, FILE_FORMATS, SEEK_STEPS, TRANSPARENCY_RANGE, VOLUME_STEPS,
+pub use category::SettingsCategory;
+pub use choices::{
+    set_remember_positions, toggle_extension, CROSSFADE_STEPS, FILE_FORMATS, SEEK_STEPS,
+    TRANSPARENCY_RANGE, VOLUME_STEPS,
 };
+pub use shortcut_list::{shortcut_sections, shortcuts, ShortcutRow};
 pub use look::{Appearance, ThemePreference};
 pub use session::{
     LevelMeterSettings, PlaybackQueue, QueueItem, QueueSource, RepeatMode, SessionSettings,

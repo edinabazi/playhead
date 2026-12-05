@@ -36,6 +36,15 @@ impl PlayheadApp {
             .any(|open| !open.closing && open.view.clone().downcast::<V>().is_ok())
     }
 
+    /// The open dialog on top, if it is a `V` and not playing its exit.
+    pub(super) fn top_dialog<V: 'static>(&self) -> Option<Entity<V>> {
+        self.dialogs
+            .iter()
+            .rev()
+            .find(|open| !open.closing)
+            .and_then(|open| open.view.clone().downcast::<V>().ok())
+    }
+
     /// Shows `dialog` over everything until it emits `DismissEvent`, then gives focus back to
     /// the dialog under it, or to the app.
     pub(super) fn show_dialog<V: Render + Focusable + EventEmitter<DismissEvent>>(

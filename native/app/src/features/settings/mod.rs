@@ -1,12 +1,11 @@
-//! The Settings dialog and its six panes.
+//! The Settings dialog: eight panes and a search across them, every change saved as it is made.
 
-mod advanced;
 mod analysis;
 mod dialog;
-mod library;
+mod nav;
 mod panes;
 mod rows;
-mod shortcuts;
+mod search;
 mod transparency;
 
 pub use dialog::{SettingsDialog, SettingsHooks};

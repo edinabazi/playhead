@@ -10,6 +10,7 @@ use playhead_model::source;
 
 use super::PlayheadApp;
 use crate::features::search::{SearchDialog, SearchPick};
+use crate::features::settings::SettingsDialog;
 use crate::features::tracks::TrackList;
 use crate::stores::{LibraryStore, PlaybackStore};
 
@@ -111,6 +112,11 @@ impl PlayheadApp {
     }
 
     pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Over Settings, the search key searches the settings.
+        if let Some(settings) = self.top_dialog::<SettingsDialog>() {
+            settings.update(cx, |settings, cx| settings.focus_search(window, cx));
+            return;
+        }
         let Ok(views) = &self.views else { return };
         let title = scope_title(views.library.read(cx));
         let (library, playback, tracks) = (

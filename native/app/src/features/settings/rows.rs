@@ -1,5 +1,6 @@
 //! What every settings pane is built from (the design system's SettingRow): sections of rows
-//! on a card with hairline dividers under a quiet heading, and the Save footer.
+//! on a card with hairline dividers under a quiet heading. Each row carries the words it can be
+//! found by, so the same rows serve a pane and the search results.
 
 use gpui_kit::{
     div, prelude::*, px, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, IntoElement,
@@ -10,24 +11,75 @@ use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::segmented::Segmented;
 use crate::widgets::{Button, ButtonVariant, Switch};
 
-type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+pub type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// A description wraps at about 46 characters, as the design system asks.
 const DESCRIPTION_WIDTH: f32 = 360.0;
 /// A row is at least this tall, so one with no description sits as tall as its control needs.
 const ROW_SETTING: f32 = 48.0;
-/// The footer's height.
-const FOOTER: f32 = 56.0;
 
-/// A muted heading over its rows on one card.
-pub fn section(title: impl Into<SharedString>, rows: Vec<AnyElement>) -> Div {
-    section_with(title, rows, false)
+/// One row, and the words it can be found by (its title and description, lower case).
+pub struct Item {
+    words: String,
+    /// Stays in view while the transparency slider is dragged.
+    keeps_while_previewing: bool,
+    element: AnyElement,
 }
 
-/// A section that can go bare: heading, card and dividers clear, leaving only what its rows
-/// still show (the transparency preview).
-pub fn section_with(title: impl Into<SharedString>, rows: Vec<AnyElement>, bare: bool) -> Div {
-    let edge = if bare {
+impl Item {
+    pub fn new(title: &str, description: &str, element: impl IntoElement) -> Self {
+        Self {
+            words: format!("{title} {description}").to_lowercase(),
+            keeps_while_previewing: false,
+            element: element.into_any_element(),
+        }
+    }
+
+    /// More words to be found by: names people might use for it.
+    pub fn also(mut self, words: &str) -> Self {
+        self.words.push(' ');
+        self.words.push_str(&words.to_lowercase());
+        self
+    }
+
+    pub fn keeps_while_previewing(mut self) -> Self {
+        self.keeps_while_previewing = true;
+        self
+    }
+
+    /// Whether every word of `query` appears in this row, its section or its pane.
+    pub fn matches(&self, query: &[String], context: &str) -> bool {
+        query
+            .iter()
+            .all(|word| self.words.contains(word.as_str()) || context.contains(word.as_str()))
+    }
+}
+
+/// A heading over its rows.
+pub struct Section {
+    pub title: SharedString,
+    pub items: Vec<Item>,
+}
+
+pub fn section(title: impl Into<SharedString>, items: Vec<Item>) -> Section {
+    Section {
+        title: title.into(),
+        items,
+    }
+}
+
+/// Sections drawn as headed cards. While `previewing`, only the rows that keep stay visible,
+/// with headings, cards and dividers cleared, so the window behind shows.
+pub fn render(sections: Vec<Section>, previewing: bool) -> Vec<AnyElement> {
+    sections
+        .into_iter()
+        .filter(|section| !section.items.is_empty())
+        .map(|section| card(section, previewing).into_any_element())
+        .collect()
+}
+
+fn card(section: Section, previewing: bool) -> Div {
+    let edge = if previewing {
         theme::alpha(theme::hairline(), 0.0)
     } else {
         theme::hairline()
@@ -38,13 +90,18 @@ pub fn section_with(title: impl Into<SharedString>, rows: Vec<AnyElement>, bare:
         .rounded(px(theme::RADIUS_MD))
         .border_1()
         .border_color(edge)
-        .when(!bare, |card| card.bg(theme::card()));
-    for (index, row) in rows.into_iter().enumerate() {
+        .when(!previewing, |card| card.bg(theme::card()));
+    for (index, item) in section.items.into_iter().enumerate() {
         if index > 0 {
             // Inset like the rows' text, so the dividers read as part of the list.
             card = card.child(div().ml(px(theme::SPACE_5)).border_t_1().border_color(edge));
         }
-        card = card.child(row);
+        let hidden = previewing && !item.keeps_while_previewing;
+        card = card.child(
+            div()
+                .when(hidden, |row| row.opacity(0.0))
+                .child(item.element),
+        );
     }
     div()
         .flex()
@@ -57,8 +114,8 @@ pub fn section_with(title: impl Into<SharedString>, rows: Vec<AnyElement>, bare:
                 .text_style(TextStyle::Footnote)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme::muted())
-                .when(bare, |heading| heading.opacity(0.0))
-                .child(title.into()),
+                .when(previewing, |heading| heading.opacity(0.0))
+                .child(section.title),
         )
         .child(card)
 }
@@ -102,49 +159,65 @@ pub fn row(text: Div, control: Option<AnyElement>) -> Div {
         .children(control)
 }
 
-pub fn switch_row(
+/// A row with any control.
+pub fn control(title: &str, description: &str, control: impl IntoElement) -> Item {
+    let element = row(
+        text(title.to_string(), description.to_string()),
+        Some(control.into_any_element()),
+    );
+    Item::new(title, description, element)
+}
+
+pub fn switch(
     id: impl Into<ElementId>,
-    title: &'static str,
-    description: &'static str,
+    title: &str,
+    description: &str,
     checked: bool,
     on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let control = Switch::new(id).checked(checked).on_change(on_change);
-    row(text(title, description), Some(control.into_any_element())).into_any_element()
+) -> Item {
+    control(
+        title,
+        description,
+        Switch::new(id).checked(checked).on_change(on_change),
+    )
 }
 
 /// A segmented choice; `width` is each segment's.
-pub fn segmented_row(
+#[allow(clippy::too_many_arguments)]
+pub fn segmented(
     id: &'static str,
-    title: &'static str,
-    description: &'static str,
+    title: &str,
+    description: &str,
     options: impl IntoIterator<Item = &'static str>,
     selected: usize,
     width: f32,
     on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let control = Segmented::new(id, width)
+) -> Item {
+    let segmented = Segmented::new(id, width)
         .options(options)
         .selected(selected)
         .on_change(on_change);
-    row(text(title, description), Some(control.into_any_element())).into_any_element()
+    control(title, description, segmented)
 }
 
 /// A row whose control is a button with a verb: Secondary, or Danger for what removes things.
-pub fn button_row(
+pub fn button(
     id: impl Into<ElementId>,
-    title: impl Into<SharedString>,
-    description: impl Into<SharedString>,
+    title: &str,
+    description: &str,
     verb: &'static str,
     variant: ButtonVariant,
     on_click: Click,
-) -> AnyElement {
-    let button = Button::new(id, verb).variant(variant).on_click(on_click);
-    row(text(title, description), Some(button.into_any_element())).into_any_element()
+) -> Item {
+    control(
+        title,
+        description,
+        Button::new(id, verb).variant(variant).on_click(on_click),
+    )
 }
 
 /// The pane's scrolling column of sections.
-pub fn body(id: &'static str, sections: Vec<AnyElement>) -> AnyElement {
+pub fn body(id: impl Into<ElementId>, sections: Vec<AnyElement>) -> AnyElement {
     div()
         .id(id)
         .flex()
@@ -154,45 +227,16 @@ pub fn body(id: &'static str, sections: Vec<AnyElement>) -> AnyElement {
         .overflow_y_scroll()
         .pt(px(theme::SPACE_7))
         .px(px(theme::SPACE_8))
-        // The last card clears the footer: a scrolled column ends at its padding, not at its
-        // last child's margin.
+        // A scrolled column ends at its padding, not at its last child's margin.
         .pb(px(theme::SPACE_8))
         .children(sections)
         .into_any_element()
 }
 
-/// The status line, a plain Reset and the screen's one filled Save, under a hairline.
-pub fn footer(status: String, changed: bool, on_reset: Click, on_save: Click) -> AnyElement {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(theme::SPACE_3))
-        .h(px(FOOTER))
-        .pl(px(theme::SPACE_8))
-        .pr(px(theme::SPACE_7))
-        .border_t_1()
-        .border_color(theme::hairline())
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_style(TextStyle::Footnote)
-                .text_color(theme::muted())
-                .child(status),
-        )
-        .child(
-            Button::new("settings-reset", "Reset")
-                .variant(ButtonVariant::Ghost)
-                .disabled(!changed)
-                .on_click(on_reset),
-        )
-        .child(
-            Button::new("settings-save", "Save")
-                .variant(ButtonVariant::Primary)
-                .disabled(!changed)
-                .on_click(on_save),
-        )
-        .into_any_element()
+/// The index of `value` among `options`, or the first.
+pub fn index_of(options: &[(&str, f64)], value: f64) -> usize {
+    options
+        .iter()
+        .position(|&(_, option)| option == value)
+        .unwrap_or(0)
 }

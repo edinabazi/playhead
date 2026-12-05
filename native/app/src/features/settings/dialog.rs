@@ -1,30 +1,28 @@
-//! The Settings dialog: the categories on `frame` at the left with one travelling pill, the
-//! active pane on `ground` at the right. Edits go to a draft that each pane saves with its one
-//! filled Save.
+//! The Settings dialog: the categories and a search field on `frame` at the left, the active
+//! pane (or the search results) on `ground` at the right. Every change saves as it is made.
 
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     deferred, div, prelude::*, px, AnyElement, App, Context, DismissEvent, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton, ParentElement,
-    Render, SharedString, Styled, Window,
+    FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render,
+    SharedString, Styled, Window,
 };
 use playhead_model::actions::Change;
-use playhead_model::settings::{AdvancedAction, AppSettings, SettingsCategory, SettingsDraft};
+use playhead_model::settings::{AdvancedAction, AppSettings, SettingsCategory};
 use playhead_model::shell::ShellKey;
 use playhead_model::source;
 
-use super::{advanced, library, panes, shortcuts};
+use super::{panes, rows, search};
 use crate::features::dialogs::Accept;
 use crate::stores::{AnalysisQueue, IntegrationsStore, LibraryStore};
 use crate::theme::{self, TextStyle, TypeStyled};
-use crate::widgets::icon::{icon, Icon};
+use crate::widgets::icon::Icon;
 use crate::widgets::modal::CloseHandler;
 use crate::widgets::pill::SelectionPill;
 use crate::widgets::{dialog_motion, motion, surface, IconButton};
 
 const WIDTH: f32 = 880.0;
 const HEIGHT: f32 = 680.0;
-const SIDEBAR_WIDTH: f32 = 220.0;
 /// A new pane rises this far as it fades in, this late.
 const SWAP_RISE: f32 = 12.0;
 const SWAP_DELAY: f64 = 0.1;
@@ -51,11 +49,14 @@ pub struct SettingsDialog {
     pub(super) analysis: Entity<AnalysisQueue>,
     pub(super) integrations: Entity<IntegrationsStore>,
     pub(super) soundcloud_callback_input: Entity<InputState>,
-    pub(super) draft: SettingsDraft,
+    pub(super) query: Entity<InputState>,
     pub(super) category: SettingsCategory,
     pub(super) hooks: SettingsHooks,
-    pub(super) previewing: bool,
-    pill: SelectionPill,
+    /// The transparency while its slider is held: previewed, saved when it is let go.
+    pub(super) dragging_transparency: Option<f64>,
+    pub(super) pill: SelectionPill,
+    /// The file formats when the dialog opened; closing with others reads every folder again.
+    opened_formats: Vec<String>,
     focus: FocusHandle,
 }
 
@@ -82,19 +83,33 @@ impl SettingsDialog {
         let soundcloud_callback_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Paste playhead://soundcloud/callback?code=…")
         });
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
+        cx.subscribe_in(&query, window, |_, _, event, _, cx| {
+            if let InputEvent::Change = event {
+                cx.notify();
+            }
+        })
+        .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let draft = SettingsDraft::new(&library.read(cx).shell().settings);
+        let opened_formats = library
+            .read(cx)
+            .shell()
+            .settings
+            .library
+            .enabled_audio_extensions
+            .clone();
         Self {
             library,
             analysis,
             integrations,
             soundcloud_callback_input,
-            draft,
-            category: SettingsCategory::Library,
+            query,
+            category: SettingsCategory::General,
             hooks,
-            previewing: false,
+            dragging_transparency: None,
             pill: SelectionPill::default(),
+            opened_formats,
             focus,
         }
     }
@@ -103,120 +118,81 @@ impl SettingsDialog {
         &self.library.read(cx).shell().settings
     }
 
-    fn has_unsaved_changes(&self, cx: &App) -> bool {
-        self.draft.any_changed(self.saved(cx))
-    }
-
-    pub(super) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.previewing {
-            (self.hooks.preview_transparency)(None, window, cx);
-        }
-        cx.emit(DismissEvent);
-    }
-
-    /// Saves part of the draft, then closes like Electron does.
-    pub(super) fn save(
-        &mut self,
-        apply: impl FnOnce(&SettingsDraft, &mut AppSettings),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let draft = self.draft.clone();
-        let formats = self.saved(cx).library.enabled_audio_extensions.clone();
+    /// Saves one change straight away.
+    pub(super) fn set(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut AppSettings)) {
         self.library.update(cx, |library, cx| {
             library.update(cx, |shell| {
-                apply(&draft, &mut shell.settings);
+                edit(&mut shell.settings);
                 source::normalize_for_mode(shell);
                 Change::keys(&[ShellKey::Settings, ShellKey::SelectedSource])
             });
         });
+        cx.notify();
+    }
+
+    pub(super) fn previewing(&self) -> bool {
+        self.dragging_transparency.is_some()
+    }
+
+    /// The search words, lower case; empty when the field is.
+    pub(super) fn query_words(&self, cx: &App) -> Vec<String> {
+        self.query
+            .read(cx)
+            .value()
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect()
+    }
+
+    pub(super) fn clear_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.query
+            .update(cx, |query, cx| query.set_value("", window, cx));
+        cx.notify();
+    }
+
+    pub(super) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.previewing() {
+            self.commit_transparency(window, cx);
+        }
         // A change of file formats reads every folder again, as Electron's library save does.
-        let rescan = self.saved(cx).library.enabled_audio_extensions != formats;
+        let rescan = self.saved(cx).library.enabled_audio_extensions != self.opened_formats;
         let hook = self.hooks.rescan.clone();
-        self.close(window, cx);
+        cx.emit(DismissEvent);
         if rescan {
             hook(window, cx);
         }
     }
 
-    pub(super) fn edit(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut SettingsDraft)) {
-        edit(&mut self.draft);
-        cx.notify();
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.query.update(cx, |query, cx| query.focus(window, cx));
     }
 
-    fn nav(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let probe = self.pill.probe();
-        let items = SettingsCategory::ALL.map(|category| {
-            let active = category == self.category;
-            let ink = if active { theme::ink() } else { theme::muted() };
-            div()
-                .id(SharedString::from(category.label()))
-                .relative()
-                .h(px(theme::ROW_SIDEBAR))
-                .px(px(theme::SPACE_4))
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_5))
-                .rounded(px(theme::RADIUS_SM))
-                .text_style(if active {
-                    TextStyle::BodyMedium
-                } else {
-                    TextStyle::Body
-                })
-                .text_color(theme::ink())
-                .when(active, |item| {
-                    item.child(probe.row(category.label().into()))
-                })
-                .when(!active, |item| item.hover(|s| s.bg(theme::hover_tint())))
-                .child(icon(category_icon(category), 16.0, ink))
-                .child(category.label())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.category = category;
-                    cx.notify();
-                }))
-        });
-        let pill = self.pill.render(motion::now(), window);
-        div()
-            .w(px(SIDEBAR_WIDTH))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .bg(theme::frame())
-            .pt(px(theme::SPACE_6))
-            .px(px(theme::SPACE_3))
-            .pb(px(theme::SPACE_5))
-            .when(self.previewing, |aside| aside.opacity(0.0))
-            .child(
-                div()
-                    .px(px(theme::SPACE_4))
-                    .pb(px(theme::SPACE_5))
-                    .text_style(TextStyle::Body)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::ink())
-                    .child("Settings"),
-            )
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .gap(px(theme::SPACE_1))
-                    .child(probe.container())
-                    .children(pill)
-                    .children(items),
-            )
-            .child(
-                div()
-                    .mt_auto()
-                    .px(px(theme::SPACE_4))
-                    .text_style(TextStyle::Caption)
-                    .text_color(theme::muted())
-                    .child(format!("Playhead {}", env!("CARGO_PKG_VERSION")))
-                    .child("Designed and built by Edin."),
-            )
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let modifiers = &event.keystroke.modifiers;
+        if key == "escape" {
+            cx.stop_propagation();
+            if self.query_words(cx).is_empty() {
+                self.close(window, cx);
+            } else {
+                self.clear_query(window, cx);
+            }
+        } else if key == "f" && (modifiers.platform || modifiers.control) {
+            cx.stop_propagation();
+            self.query.update(cx, |query, cx| query.focus(window, cx));
+        }
     }
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let searching = !self.query_words(cx).is_empty();
+        let (title, description): (SharedString, SharedString) = if searching {
+            ("Search".into(), "Settings from every pane.".into())
+        } else {
+            (
+                self.category.label().into(),
+                self.category.description().into(),
+            )
+        };
         div()
             .flex()
             .flex_none()
@@ -226,7 +202,7 @@ impl SettingsDialog {
             .pb(px(theme::SPACE_2))
             .pl(px(theme::SPACE_8))
             .pr(px(theme::SPACE_7))
-            .when(self.previewing, |header| header.opacity(0.0))
+            .when(self.previewing(), |header| header.opacity(0.0))
             .child(
                 div()
                     .flex()
@@ -237,14 +213,14 @@ impl SettingsDialog {
                         div()
                             .text_style(TextStyle::Title)
                             .text_color(theme::ink())
-                            .child(self.category.label()),
+                            .child(title),
                     )
                     .child(
                         div()
                             .mt(px(theme::SPACE_2))
                             .text_style(TextStyle::Footnote)
                             .text_color(theme::muted())
-                            .child(self.category.description()),
+                            .child(description),
                     ),
             )
             .child(
@@ -254,9 +230,22 @@ impl SettingsDialog {
             )
     }
 
-    /// The active pane, rising into place when the category changes (`smooth`, 100 ms late).
+    /// The active pane or the search results, rising into place when either changes
+    /// (`smooth`, 100 ms late).
     fn pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let pane = self.pane_content(window, cx);
+        let words = self.query_words(cx);
+        let (key, content) = if words.is_empty() {
+            let sections = panes::sections(self, self.category, window, cx);
+            (
+                format!("settings-pane-{}", self.category.label()),
+                rows::body("settings-pane", rows::render(sections, self.previewing())),
+            )
+        } else {
+            (
+                "settings-search".to_string(),
+                search::results(self, &words, window, cx),
+            )
+        };
         let tracks = vec![
             motion::Track::fade(theme::curves::smooth()).delayed(SWAP_DELAY),
             motion::Track::movement(theme::curves::smooth()).delayed(SWAP_DELAY),
@@ -268,8 +257,8 @@ impl SettingsDialog {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .child(pane),
-            SharedString::from(format!("settings-pane-{}", self.category.label())),
+                .child(content),
+            SharedString::from(key),
             tracks,
             cx,
             |pane, index, p| match index {
@@ -279,76 +268,56 @@ impl SettingsDialog {
         )
         .into_any_element()
     }
-
-    fn pane_content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        match self.category {
-            SettingsCategory::Library => library::pane_view(self, cx),
-            SettingsCategory::Playback => panes::playback(self, cx),
-            SettingsCategory::Appearance => panes::appearance(self, window, cx),
-            SettingsCategory::Shortcuts => shortcuts::pane(self, cx),
-            SettingsCategory::Integrations => panes::integrations(self, cx),
-            SettingsCategory::Advanced => advanced::pane_view(self, cx),
-        }
-    }
-}
-
-fn category_icon(category: SettingsCategory) -> Icon {
-    match category {
-        SettingsCategory::Library => Icon::FolderOpen,
-        SettingsCategory::Playback => Icon::Play,
-        SettingsCategory::Appearance => Icon::Palette,
-        SettingsCategory::Shortcuts => Icon::Keyboard,
-        SettingsCategory::Integrations => Icon::RadioTower,
-        SettingsCategory::Advanced => Icon::Settings,
-    }
 }
 
 impl Render for SettingsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A held slider let go outside the window saves when the next frame finds no drag.
+        if self.previewing() && !cx.has_active_drag() {
+            cx.defer_in(window, |this, window, cx| {
+                this.commit_transparency(window, cx)
+            });
+        }
         let height = (f32::from(window.viewport_size().height) * 0.85).min(HEIGHT);
-        let previewing = self.previewing;
-        let panel = div()
-            .id("settings-panel")
-            .track_focus(&self.focus)
-            .key_context("Dialog")
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    if !this.has_unsaved_changes(cx) {
-                        this.close(window, cx);
-                    }
-                }
-            }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    cx.stop_propagation();
-                    window.focus(&this.focus, cx);
-                }),
-            )
-            .flex()
-            .w_full()
-            .max_w(px(WIDTH))
-            .h(px(height))
-            .overflow_hidden()
-            .rounded(px(theme::RADIUS_LG))
-            .when(!previewing, |panel| {
-                panel
-                    .border_1()
-                    .border_color(theme::hairline())
-                    .bg(theme::ground())
-                    .shadow(surface::overlay_shadow())
-            })
-            .child(self.nav(window, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.header(cx))
-                    .child(self.pane(window, cx)),
-            );
+        let previewing = self.previewing();
+        let panel =
+            div()
+                .id("settings-panel")
+                .track_focus(&self.focus)
+                .key_context("Dialog")
+                .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    this.on_key(event, window, cx)
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        window.focus(&this.focus, cx);
+                    }),
+                )
+                .flex()
+                .w_full()
+                .max_w(px(WIDTH))
+                .h(px(height))
+                .overflow_hidden()
+                .rounded(px(theme::RADIUS_LG))
+                .when(!previewing, |panel| {
+                    panel
+                        .border_1()
+                        .border_color(theme::hairline())
+                        .bg(theme::ground())
+                        .shadow(surface::overlay_shadow())
+                })
+                .child(super::nav::nav(self, window, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(self.header(cx))
+                        .child(self.pane(window, cx)),
+                );
         let (dialog, exiting) = (
             cx.entity_id(),
             dialog_motion::is_exiting(cx.entity_id(), cx),
@@ -368,11 +337,7 @@ impl Render for SettingsDialog {
             .when(!exiting, |backdrop| {
                 backdrop.on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        if !this.has_unsaved_changes(cx) {
-                            this.close(window, cx);
-                        }
-                    }),
+                    cx.listener(|this, _, window, cx| this.close(window, cx)),
                 )
             })
             .child(dialog_motion::panel_motion(panel, dialog, exiting, cx));

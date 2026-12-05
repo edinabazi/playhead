@@ -1,6 +1,6 @@
 //! The transparency slider (the design system's Slider): a 3 px `line_strong` rail, the filled
 //! part and a 14 px thumb in `ink`, the thumb growing to 1.15 while held, and the value beside
-//! it in a muted caption. Dragging previews the window live; the pane saves it.
+//! it in a muted caption. Dragging previews the window live; letting go saves it.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -42,11 +42,19 @@ fn value_at(x: Pixels, bounds: Bounds<Pixels>) -> f64 {
 }
 
 impl SettingsDialog {
-    fn set_transparency(&mut self, value: f64, window: &mut Window, cx: &mut Context<Self>) {
-        self.previewing = true;
-        self.draft.appearance.app_transparency = value;
+    fn drag_transparency(&mut self, value: f64, window: &mut Window, cx: &mut Context<Self>) {
+        self.dragging_transparency = Some(value);
         (self.hooks.preview_transparency)(Some(value), window, cx);
         cx.notify();
+    }
+
+    /// Saves the held value and hands the window back to the saved one.
+    pub(super) fn commit_transparency(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(value) = self.dragging_transparency.take() else {
+            return;
+        };
+        self.set(cx, |settings| settings.appearance.app_transparency = value);
+        (self.hooks.preview_transparency)(None, window, cx);
     }
 }
 
@@ -56,9 +64,11 @@ pub fn slider(
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
     let (min, max) = TRANSPARENCY_RANGE;
-    let value = this.draft.appearance.app_transparency;
+    let value = this
+        .dragging_transparency
+        .unwrap_or(this.saved(cx).appearance.app_transparency);
     let fraction = ((value - min) / (max - min)).clamp(0.0, 1.0) as f32;
-    let held = this.previewing;
+    let held = this.previewing();
     let scale = glide(
         ElementId::Name("transparency-thumb".into()),
         if held { f64::from(HELD_SCALE) } else { 1.0 },
@@ -116,32 +126,22 @@ pub fn slider(
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
-                this.set_transparency(value_at(event.position.x, bounds.get()), window, cx);
+                this.drag_transparency(value_at(event.position.x, bounds.get()), window, cx);
             }),
         )
         .on_mouse_up(
             MouseButton::Left,
-            cx.listener(|this, _, _, cx| {
-                if this.previewing {
-                    this.previewing = false;
-                    cx.notify();
-                }
-            }),
+            cx.listener(|this, _, window, cx| this.commit_transparency(window, cx)),
         )
         .on_mouse_up_out(
             MouseButton::Left,
-            cx.listener(|this, _, _, cx| {
-                if this.previewing {
-                    this.previewing = false;
-                    cx.notify();
-                }
-            }),
+            cx.listener(|this, _, window, cx| this.commit_transparency(window, cx)),
         )
         .on_drag(TransparencyDrag, |_, _, _, cx| cx.new(|_| TransparencyDrag))
         .on_drag_move(cx.listener(
             move |this, event: &DragMoveEvent<TransparencyDrag>, window, cx| {
                 let value = value_at(event.event.position.x, event.bounds);
-                this.set_transparency(value, window, cx);
+                this.drag_transparency(value, window, cx);
             },
         ));
     div()
