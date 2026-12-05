@@ -1,8 +1,22 @@
-//! Pure-Rust CUE sheet parser (`.cue`) for single-file lossless album rips (FLAC/WAV/APE + CUE).
+//! Pure-Rust CUE sheet parser (`.cue`) for lossless album rips: one image file (FLAC/WAV + CUE)
+//! or one file per track (EAC's "gaps appended" layout).
 //!
 //! Resolves backing audio file paths relative to the `.cue` file's directory, extracts disc-level
 //! and per-track metadata (`TITLE`, `PERFORMER`, `REM GENRE`, `REM DATE`, `REM DISCNUMBER`), and
-//! converts `INDEX 01 MM:SS:FF` CD frames (75 frames/second) into exact start/end seconds.
+//! converts `INDEX MM:SS:FF` CD frames (75 frames/second) into exact start/end seconds.
+//!
+//! Where a track's audio lives:
+//! - A track plays from its `INDEX 01` in the file in effect at that index. In EAC's multi-file
+//!   layout a `FILE` line sits between a track's `INDEX 00` and `INDEX 01`; the track belongs to
+//!   the new file.
+//! - Its pregap (`INDEX 00` to `INDEX 01`) stays at the end of the previous track when both are
+//!   in the same file, or when the pregap is in the previous track's file.
+//! - The first track in a file starts at its `INDEX 00` when that is in the same file: audio
+//!   before track 1 (a hidden track, or a prepended gap) plays as the start of track 1.
+
+mod encoding;
+#[cfg(test)]
+mod tests;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,11 +48,7 @@ pub struct CueSheet {
 /// Parses a `.cue` file from disk, resolving its `FILE` paths relative to `cue_path`'s directory.
 pub fn parse_cue_file(cue_path: &Path) -> std::io::Result<CueSheet> {
     let bytes = fs::read(cue_path)?;
-    // Handle UTF-8 (with optional BOM) and fall back to Latin-1 for legacy EAC/XLD cue sheets.
-    let text = match std::str::from_utf8(&bytes) {
-        Ok(s) => s.trim_start_matches('\u{feff}').to_string(),
-        Err(_) => bytes.iter().map(|&b| b as char).collect(),
-    };
+    let text = encoding::decode(&bytes);
     let dir = cue_path.parent().unwrap_or_else(|| Path::new("."));
     Ok(CueSheet {
         cue_path: cue_path.to_path_buf(),
@@ -86,9 +96,8 @@ pub fn parse_cue_str(content: &str, base_dir: &Path) -> Vec<CueTrack> {
                 }
             }
             "FILE" => {
-                if let Some(track) = current_track.take() {
-                    partials.push(track);
-                }
+                // A FILE line does not end the current track: in EAC's gaps-appended layout the
+                // track's INDEX 01 follows in the new file.
                 if let Some(filename) = parse_file_argument(rest) {
                     current_file = Some(resolve_file_path(base_dir, &filename));
                 }
@@ -101,12 +110,12 @@ pub fn parse_cue_str(content: &str, base_dir: &Path) -> Vec<CueTrack> {
                 let num = parts.next().and_then(|s| s.parse::<u32>().ok());
                 let kind = parts.next().unwrap_or("");
                 if let (Some(num), true) = (num, kind.eq_ignore_ascii_case("AUDIO")) {
-                    if let Some(audio_path) = current_file.clone() {
+                    if let Some(file) = current_file.clone() {
                         current_track = Some(PartialTrack {
                             track_number: num,
                             title: None,
                             artist: None,
-                            audio_path,
+                            file,
                             index01: None,
                             index00: None,
                         });
@@ -134,13 +143,13 @@ pub fn parse_cue_str(content: &str, base_dir: &Path) -> Vec<CueTrack> {
                 }
             }
             "INDEX" => {
-                if let Some(track) = current_track.as_mut() {
+                if let (Some(track), Some(file)) = (current_track.as_mut(), current_file.as_ref()) {
                     let mut parts = rest.split_whitespace();
                     let idx_num = parts.next().and_then(|s| s.parse::<u32>().ok());
                     let ts = parts.next().and_then(parse_cue_timestamp);
                     match (idx_num, ts) {
-                        (Some(1), Some(secs)) => track.index01 = Some(secs),
-                        (Some(0), Some(secs)) => track.index00 = Some(secs),
+                        (Some(1), Some(secs)) => track.index01 = Some((file.clone(), secs)),
+                        (Some(0), Some(secs)) => track.index00 = Some((file.clone(), secs)),
                         _ => {}
                     }
                 }
@@ -152,45 +161,84 @@ pub fn parse_cue_str(content: &str, base_dir: &Path) -> Vec<CueTrack> {
         partials.push(track);
     }
 
-    // Resolve each track's start & end seconds (end = next track's INDEX 01 in the same file).
-    let mut tracks = Vec::with_capacity(partials.len());
-    for i in 0..partials.len() {
-        let p = &partials[i];
-        let start_seconds = p.index01.or(p.index00).unwrap_or(0.0);
-        let end_seconds = partials.get(i + 1).and_then(|next| {
-            if next.audio_path == p.audio_path {
-                next.index01.or(next.index00).filter(|&end| end > start_seconds)
-            } else {
-                None
+    let starts: Vec<(PathBuf, f64)> = partials
+        .iter()
+        .enumerate()
+        .map(|(i, track)| {
+            let first_in_file = i == 0 || partials[i - 1].audio_path() != track.audio_path();
+            track.start(first_in_file)
+        })
+        .collect();
+    partials
+        .iter()
+        .zip(&starts)
+        .enumerate()
+        .map(|(i, (p, (audio_path, start_seconds)))| {
+            // The track runs to the next track's start in the same file, else to the file's end.
+            let end_seconds = starts
+                .get(i + 1)
+                .filter(|(next_path, _)| next_path == audio_path)
+                .map(|&(_, next_start)| next_start)
+                .filter(|end| end > start_seconds);
+            CueTrack {
+                track_number: p.track_number,
+                title: p
+                    .title
+                    .clone()
+                    .unwrap_or_else(|| format!("Track {:02}", p.track_number)),
+                artist: p.artist.clone().or_else(|| album_artist.clone()),
+                album: album_title.clone(),
+                album_artist: album_artist.clone(),
+                genre: genre.clone(),
+                year,
+                disc_number,
+                audio_path: audio_path.clone(),
+                start_seconds: *start_seconds,
+                end_seconds,
             }
-        });
-        tracks.push(CueTrack {
-            track_number: p.track_number,
-            title: p
-                .title
-                .clone()
-                .unwrap_or_else(|| format!("Track {:02}", p.track_number)),
-            artist: p.artist.clone().or_else(|| album_artist.clone()),
-            album: album_title.clone(),
-            album_artist: album_artist.clone(),
-            genre: genre.clone(),
-            year,
-            disc_number,
-            audio_path: p.audio_path.clone(),
-            start_seconds,
-            end_seconds,
-        });
-    }
-    tracks
+        })
+        .collect()
 }
 
 struct PartialTrack {
     track_number: u32,
     title: Option<String>,
     artist: Option<String>,
-    audio_path: PathBuf,
-    index01: Option<f64>,
-    index00: Option<f64>,
+    /// The file in effect at the TRACK line.
+    file: PathBuf,
+    /// `INDEX 01` and the file in effect there.
+    index01: Option<(PathBuf, f64)>,
+    /// `INDEX 00` (start of the pregap) and the file in effect there.
+    index00: Option<(PathBuf, f64)>,
+}
+
+impl PartialTrack {
+    /// The file the track's audio is in.
+    fn audio_path(&self) -> &Path {
+        self.index01
+            .as_ref()
+            .or(self.index00.as_ref())
+            .map_or(&self.file, |(path, _)| path)
+    }
+
+    /// Where the track starts: `INDEX 01`, or for the first track in its file the `INDEX 00`
+    /// before it in the same file.
+    fn start(&self, first_in_file: bool) -> (PathBuf, f64) {
+        let audio_path = self.audio_path().to_path_buf();
+        let index01 = self.index01.as_ref().map(|(_, secs)| *secs);
+        let index00 = self
+            .index00
+            .as_ref()
+            .filter(|(path, _)| *path == audio_path)
+            .map(|(_, secs)| *secs);
+        let start = match (index01, index00) {
+            (Some(i1), Some(i0)) if first_in_file && i0 < i1 => i0,
+            (Some(i1), _) => i1,
+            (None, Some(i0)) => i0,
+            (None, None) => 0.0,
+        };
+        (audio_path, start)
+    }
 }
 
 fn split_keyword(line: &str) -> (&str, &str) {
@@ -232,7 +280,7 @@ fn resolve_file_path(base_dir: &Path, raw: &str) -> PathBuf {
     // Many CUE sheets created by EAC reference `.wav` even after the user compressed it to `.flac`
     // or `.m4a`. If the exact filename doesn't exist, check common lossless siblings with the same stem.
     if let Some(stem) = Path::new(raw).file_stem() {
-        for ext in ["flac", "FLAC", "wav", "WAV", "aiff", "aif", "m4a", "wv", "ape"] {
+        for ext in ["flac", "FLAC", "wav", "WAV", "aiff", "aif", "m4a"] {
             let candidate = base_dir.join(format!("{}.{ext}", stem.to_string_lossy()));
             if candidate.is_file() {
                 return candidate;
@@ -257,62 +305,5 @@ fn parse_year(raw: &str) -> Option<i64> {
         digits.parse().ok()
     } else {
         None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_standard_eac_cue_sheet_with_timestamps_and_metadata() {
-        let cue = r#"
-REM GENRE "Electronic"
-REM DATE 1998
-REM DISCNUMBER 1
-PERFORMER "Boards of Canada"
-TITLE "Music Has the Right to Children"
-FILE "Boards of Canada - MHTRTC.flac" WAVE
-  TRACK 01 AUDIO
-    TITLE "Wildlife Analysis"
-    PERFORMER "Boards of Canada"
-    INDEX 01 00:00:00
-  TRACK 02 AUDIO
-    TITLE "An Eagle in Your Mind"
-    INDEX 00 01:15:00
-    INDEX 01 01:17:37
-  TRACK 03 AUDIO
-    TITLE "The Color of the Fire"
-    PERFORMER "BoC"
-    INDEX 01 07:41:00
-"#;
-        let tracks = parse_cue_str(cue, Path::new("/music/boc"));
-        assert_eq!(tracks.len(), 3);
-
-        assert_eq!(tracks[0].track_number, 1);
-        assert_eq!(tracks[0].title, "Wildlife Analysis");
-        assert_eq!(tracks[0].artist.as_deref(), Some("Boards of Canada"));
-        assert_eq!(tracks[0].album.as_deref(), Some("Music Has the Right to Children"));
-        assert_eq!(tracks[0].genre.as_deref(), Some("Electronic"));
-        assert_eq!(tracks[0].year, Some(1998));
-        assert_eq!(tracks[0].disc_number, Some(1));
-        assert_eq!(tracks[0].start_seconds, 0.0);
-        assert!((tracks[0].end_seconds.unwrap() - (77.0 + 37.0 / 75.0)).abs() < 1e-9);
-
-        assert_eq!(tracks[1].track_number, 2);
-        assert_eq!(tracks[1].artist.as_deref(), Some("Boards of Canada")); // inherited
-        assert!((tracks[1].start_seconds - (77.0 + 37.0 / 75.0)).abs() < 1e-9);
-        assert!((tracks[1].end_seconds.unwrap() - 461.0).abs() < 1e-9);
-
-        assert_eq!(tracks[2].track_number, 3);
-        assert_eq!(tracks[2].artist.as_deref(), Some("BoC"));
-        assert_eq!(tracks[2].start_seconds, 461.0);
-        assert_eq!(tracks[2].end_seconds, None);
-    }
-
-    #[test]
-    fn converts_cd_frames_at_75_fps() {
-        assert_eq!(parse_cue_timestamp("00:00:00"), Some(0.0));
-        assert!((parse_cue_timestamp("02:30:37").unwrap() - (150.0 + 37.0 / 75.0)).abs() < 1e-9);
     }
 }

@@ -29,6 +29,7 @@ rustls-pki-types = "1"
 roxmltree = "0.20"
 socket2 = "0.6"
 base64 = "0.22"
+encoding_rs = "0.8"
 
 [dev-dependencies]
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
