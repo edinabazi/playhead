@@ -3,6 +3,60 @@ use crate::format;
 use crate::records::{MarkerColor, TrackMarker};
 use crate::shell::{LibraryShell, ShellKey};
 
+/// Number of numbered hot cue slots (`1`..=`8`).
+pub const MAX_HOT_CUES: u8 = 8;
+
+fn default_slot_color(slot: u8) -> Option<MarkerColor> {
+    MarkerColor::ALL.get(slot.checked_sub(1)? as usize).copied()
+}
+
+/// Resolves the effective hot cue slot (`1..=8`) for each marker in `markers`.
+/// Explicit `marker.slot` values are honoured first; any remaining unslotted legacy markers claim
+/// the lowest free slots in chronological order so older tracks immediately work with keys `1`–`8`.
+pub fn marker_slot_map(markers: &[TrackMarker]) -> Vec<Option<u8>> {
+    let mut used = [false; (MAX_HOT_CUES as usize) + 1];
+    let mut slots = vec![None; markers.len()];
+    for (index, marker) in markers.iter().enumerate() {
+        if let Some(slot) = marker.slot.filter(|&s| (1..=MAX_HOT_CUES).contains(&s)) {
+            if !used[slot as usize] {
+                used[slot as usize] = true;
+                slots[index] = Some(slot);
+            }
+        }
+    }
+    let mut next_free = 1u8;
+    for (index, marker) in markers.iter().enumerate() {
+        if slots[index].is_some() || marker.slot.is_some() {
+            continue;
+        }
+        while next_free <= MAX_HOT_CUES && used[next_free as usize] {
+            next_free += 1;
+        }
+        if next_free <= MAX_HOT_CUES {
+            used[next_free as usize] = true;
+            slots[index] = Some(next_free);
+            next_free += 1;
+        }
+    }
+    slots
+}
+
+/// Returns the marker currently bound to hot cue `slot` (`1..=8`), if any.
+pub fn hot_cue_at(markers: &[TrackMarker], slot: u8) -> Option<&TrackMarker> {
+    if !(1..=MAX_HOT_CUES).contains(&slot) {
+        return None;
+    }
+    marker_slot_map(markers)
+        .into_iter()
+        .zip(markers.iter())
+        .find_map(|(resolved, marker)| (resolved == Some(slot)).then_some(marker))
+}
+
+fn first_free_slot(markers: &[TrackMarker]) -> Option<u8> {
+    let assigned = marker_slot_map(markers);
+    (1..=MAX_HOT_CUES).find(|&slot| !assigned.contains(&Some(slot)))
+}
+
 fn update(shell: &mut LibraryShell, track_id: &str, change: impl FnOnce(&mut Vec<TrackMarker>)) {
     let mut markers = shell.track_markers.remove(track_id).unwrap_or_default();
     change(&mut markers);
@@ -14,12 +68,14 @@ fn update(shell: &mut LibraryShell, track_id: &str, change: impl FnOnce(&mut Vec
 
 pub fn add_marker(shell: &mut LibraryShell, track_id: &str, time: f64) -> Change {
     update(shell, track_id, |markers| {
+        let slot = first_free_slot(markers);
         let label = format!("Marker {}", markers.len() + 1);
         markers.push(TrackMarker {
             id: uuid::Uuid::new_v4().to_string(),
             time,
             label,
-            color: None,
+            color: slot.and_then(default_slot_color),
+            slot,
             extra: Default::default(),
         });
     });
@@ -27,6 +83,51 @@ pub fn add_marker(shell: &mut LibraryShell, track_id: &str, time: f64) -> Change
         "Marker added at {}",
         format::duration(time)
     )))
+}
+
+/// Places or moves hot cue `slot` (`1..=8`) to `time` seconds.
+pub fn set_hot_cue(shell: &mut LibraryShell, track_id: &str, slot: u8, time: f64) -> Change {
+    if !(1..=MAX_HOT_CUES).contains(&slot) {
+        return Change::default();
+    }
+    let time = time.max(0.0);
+    update(shell, track_id, |markers| {
+        let existing_id = hot_cue_at(markers, slot).map(|m| m.id.clone());
+        if let Some(id) = existing_id {
+            if let Some(marker) = markers.iter_mut().find(|m| m.id == id) {
+                marker.time = time;
+                marker.slot = Some(slot);
+            }
+        } else {
+            markers.push(TrackMarker {
+                id: uuid::Uuid::new_v4().to_string(),
+                time,
+                label: format!("Cue {slot}"),
+                color: default_slot_color(slot),
+                slot: Some(slot),
+                extra: Default::default(),
+            });
+        }
+    });
+    Change::keys(&[ShellKey::TrackMarkers]).with_toast(Toast::message(format!(
+        "Hot cue {slot} set at {}",
+        format::duration(time)
+    )))
+}
+
+/// Clears hot cue `slot` (`1..=8`) if one exists on `track_id`.
+pub fn clear_hot_cue(shell: &mut LibraryShell, track_id: &str, slot: u8) -> Change {
+    if !(1..=MAX_HOT_CUES).contains(&slot) {
+        return Change::default();
+    }
+    let Some(id) = hot_cue_at(shell.markers(track_id), slot).map(|m| m.id.clone()) else {
+        return Change::default();
+    };
+    update(shell, track_id, |markers| {
+        markers.retain(|marker| marker.id != id)
+    });
+    Change::keys(&[ShellKey::TrackMarkers])
+        .with_toast(Toast::message(format!("Hot cue {slot} cleared")))
 }
 
 pub fn update_marker(
@@ -77,5 +178,49 @@ mod tests {
             delete_marker(&mut shell, "t", &id);
         }
         assert!(!shell.track_markers.contains_key("t"));
+    }
+
+    #[test]
+    fn hot_cues_assign_jump_and_clear_by_slot() {
+        let mut shell = LibraryShell::default();
+        set_hot_cue(&mut shell, "t", 3, 45.0);
+        set_hot_cue(&mut shell, "t", 1, 12.0);
+        assert_eq!(hot_cue_at(shell.markers("t"), 1).unwrap().time, 12.0);
+        assert_eq!(hot_cue_at(shell.markers("t"), 3).unwrap().time, 45.0);
+        assert!(hot_cue_at(shell.markers("t"), 2).is_none());
+
+        // `add_marker` fills the lowest free slot (2), leaving 1 and 3 intact.
+        add_marker(&mut shell, "t", 25.0);
+        assert_eq!(hot_cue_at(shell.markers("t"), 2).unwrap().time, 25.0);
+
+        clear_hot_cue(&mut shell, "t", 3);
+        assert!(hot_cue_at(shell.markers("t"), 3).is_none());
+        assert_eq!(shell.markers("t").len(), 2);
+    }
+
+    #[test]
+    fn legacy_unslotted_markers_resolve_to_sequential_hot_cues() {
+        let markers = vec![
+            TrackMarker {
+                id: "a".into(),
+                time: 5.0,
+                label: "Intro".into(),
+                color: None,
+                slot: None,
+                extra: Default::default(),
+            },
+            TrackMarker {
+                id: "b".into(),
+                time: 32.0,
+                label: "Drop".into(),
+                color: None,
+                slot: Some(1),
+                extra: Default::default(),
+            },
+        ];
+        // Explicit slot 1 wins for "b"; legacy marker "a" gets the next free slot (2).
+        assert_eq!(marker_slot_map(&markers), vec![Some(2), Some(1)]);
+        assert_eq!(hot_cue_at(&markers, 1).unwrap().id, "b");
+        assert_eq!(hot_cue_at(&markers, 2).unwrap().id, "a");
     }
 }

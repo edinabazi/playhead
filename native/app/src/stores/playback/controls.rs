@@ -29,6 +29,42 @@ impl PlaybackStore {
         });
     }
 
+    /// 1–8: jumps instantly to hot cue `slot` if set, or drops it at the playhead if empty.
+    pub fn trigger_hot_cue(&mut self, slot: u8, cx: &mut Context<Self>) {
+        let Some(track) = &self.track else { return };
+        let id = track.id.clone();
+        let existing_time = {
+            let library = self.library.read(cx);
+            playhead_model::actions::hot_cue_at(library.shell().markers(&id), slot)
+                .map(|marker| marker.time)
+        };
+        if let Some(time) = existing_time {
+            self.seek_to(time, cx);
+            return;
+        }
+        let status = self.status();
+        if status.duration <= 0.0 {
+            return;
+        }
+        let time = status.position;
+        self.library.update(cx, |library, cx| {
+            library.update(cx, |shell| {
+                playhead_model::actions::set_hot_cue(shell, &id, slot, time)
+            })
+        });
+    }
+
+    /// ⌥1–⌥8: clears hot cue `slot` on the active track.
+    pub fn clear_hot_cue(&mut self, slot: u8, cx: &mut Context<Self>) {
+        let Some(track) = &self.track else { return };
+        let id = track.id.clone();
+        self.library.update(cx, |library, cx| {
+            library.update(cx, |shell| {
+                playhead_model::actions::clear_hot_cue(shell, &id, slot)
+            })
+        });
+    }
+
     pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
         let library = self.library.read(cx);
         let session = &library.shell().settings.session;

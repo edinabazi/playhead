@@ -61,6 +61,15 @@ pub struct TrackQuery {
     pub skip_count: Option<bool>,
     /// Override current timestamp (epoch ms) for deterministic `inLastDays` smart-playlist queries.
     pub now_ms: Option<i64>,
+    /// Optional harmonic match filter: uppercase compatible key labels (matched against `track_keys`).
+    #[serde(default)]
+    pub match_keys: Option<Vec<String>>,
+    /// Optional BPM match filter: inclusive `(min, max)` BPM ranges (1×, half-time, double-time).
+    #[serde(default)]
+    pub match_bpm_ranges: Option<Vec<(f64, f64)>>,
+    /// Track ID that always passes the harmonic/BPM filter when active (typically the playing track).
+    #[serde(default)]
+    pub always_include_track_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -1178,7 +1187,11 @@ impl LibraryDb {
     fn build_track_query(&self, query: &TrackQuery) -> Result<Option<BuiltQuery>> {
         let mut params_vec: Vec<SqlValue> = Vec::new();
         let mut conditions: Vec<String> = Vec::new();
-        let needs_key_join = query.sort_column.as_deref() == Some("key");
+        let has_key_filter = query
+            .match_keys
+            .as_ref()
+            .is_some_and(|keys| !keys.is_empty());
+        let needs_key_join = query.sort_column.as_deref() == Some("key") || has_key_filter;
         let key_join = if needs_key_join {
             " LEFT JOIN track_keys tk ON tk.track_id = t.id"
         } else {
@@ -1335,6 +1348,44 @@ impl LibraryDb {
         for token in short_tokens {
             params_vec.push(SqlValue::Text(token));
             conditions.push(format!("instr(t.search_text, ?{}) > 0", params_vec.len()));
+        }
+
+        let mut match_parts: Vec<String> = Vec::new();
+        if let Some(keys) = query.match_keys.as_ref().filter(|keys| !keys.is_empty()) {
+            let mut placeholders = Vec::with_capacity(keys.len());
+            for key in keys {
+                params_vec.push(SqlValue::Text(key.to_ascii_uppercase()));
+                placeholders.push(format!("?{}", params_vec.len()));
+            }
+            let list = placeholders.join(", ");
+            // Match either the whole label ("8A", "A minor") or its leading Camelot token ("8A · Am").
+            match_parts.push(format!(
+                "(UPPER(TRIM(tk.key_label)) IN ({list}) OR UPPER(CASE WHEN instr(TRIM(tk.key_label), ' ') > 0 THEN substr(TRIM(tk.key_label), 1, instr(TRIM(tk.key_label), ' ') - 1) ELSE TRIM(tk.key_label) END) IN ({list}))"
+            ));
+        }
+        if let Some(ranges) = query
+            .match_bpm_ranges
+            .as_ref()
+            .filter(|ranges| !ranges.is_empty())
+        {
+            let mut range_clauses = Vec::with_capacity(ranges.len());
+            for &(lo, hi) in ranges {
+                params_vec.push(SqlValue::Real(lo));
+                let lo_idx = params_vec.len();
+                params_vec.push(SqlValue::Real(hi));
+                let hi_idx = params_vec.len();
+                range_clauses.push(format!("(t.bpm >= ?{lo_idx} AND t.bpm <= ?{hi_idx})"));
+            }
+            match_parts.push(format!("({})", range_clauses.join(" OR ")));
+        }
+        if !match_parts.is_empty() {
+            let match_expr = format!("({})", match_parts.join(" AND "));
+            if let Some(always_id) = query.always_include_track_id.as_ref() {
+                params_vec.push(SqlValue::Text(always_id.clone()));
+                conditions.push(format!("(t.id = ?{} OR {match_expr})", params_vec.len()));
+            } else {
+                conditions.push(match_expr);
+            }
         }
 
         let where_clause = if conditions.is_empty() {
@@ -2075,6 +2126,27 @@ mod tests {
 
         let albums = db.list_albums(None, 0, 50).unwrap();
         assert_eq!(albums.total, 2);
+
+        // Harmonic & BPM match filter (t1 has "8A · Am" and BPM 128; t2 has neither).
+        let matched = db
+            .query_track_ids(&TrackQuery {
+                source_type: "library-tracks".into(),
+                match_keys: Some(vec!["8A".into(), "7A".into(), "9A".into(), "8B".into()]),
+                match_bpm_ranges: Some(vec![(120.0, 136.0)]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(matched, vec!["t1"]);
+        let with_playing = db
+            .query_track_ids(&TrackQuery {
+                source_type: "library-tracks".into(),
+                match_keys: Some(vec!["8A".into()]),
+                match_bpm_ranges: Some(vec![(120.0, 136.0)]),
+                always_include_track_id: Some("t2".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(with_playing, vec!["t1", "t2"]);
 
         // Fetch by ids preserves order
         let fetched = db.get_tracks_by_ids(&["t2".into(), "t1".into()]).unwrap();

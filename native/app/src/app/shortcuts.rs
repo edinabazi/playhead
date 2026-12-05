@@ -25,6 +25,22 @@ actions!(
         PlaySelected,
         ToggleSelectedFavorite,
         AddMarker,
+        HotCue1,
+        HotCue2,
+        HotCue3,
+        HotCue4,
+        HotCue5,
+        HotCue6,
+        HotCue7,
+        HotCue8,
+        ClearHotCue1,
+        ClearHotCue2,
+        ClearHotCue3,
+        ClearHotCue4,
+        ClearHotCue5,
+        ClearHotCue6,
+        ClearHotCue7,
+        ClearHotCue8,
         RevealPlaying,
         ToggleQueue,
         OpenSearch,
@@ -54,6 +70,22 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("enter", PlaySelected, when),
         KeyBinding::new("l", ToggleSelectedFavorite, when),
         KeyBinding::new("m", AddMarker, when),
+        KeyBinding::new("1", HotCue1, when),
+        KeyBinding::new("2", HotCue2, when),
+        KeyBinding::new("3", HotCue3, when),
+        KeyBinding::new("4", HotCue4, when),
+        KeyBinding::new("5", HotCue5, when),
+        KeyBinding::new("6", HotCue6, when),
+        KeyBinding::new("7", HotCue7, when),
+        KeyBinding::new("8", HotCue8, when),
+        KeyBinding::new("alt-1", ClearHotCue1, when),
+        KeyBinding::new("alt-2", ClearHotCue2, when),
+        KeyBinding::new("alt-3", ClearHotCue3, when),
+        KeyBinding::new("alt-4", ClearHotCue4, when),
+        KeyBinding::new("alt-5", ClearHotCue5, when),
+        KeyBinding::new("alt-6", ClearHotCue6, when),
+        KeyBinding::new("alt-7", ClearHotCue7, when),
+        KeyBinding::new("alt-8", ClearHotCue8, when),
         KeyBinding::new(primary_key!("j"), RevealPlaying, when),
         KeyBinding::new(primary_key!("l"), ToggleQueue, when),
         KeyBinding::new(primary_key!("k"), OpenSearch, Some(CONTEXT)),
@@ -151,6 +183,22 @@ impl PlayheadApp {
         }
     }
 
+    fn hot_cue(&mut self, slot: u8, cx: &mut Context<Self>) {
+        if let Ok(views) = &self.views {
+            views
+                .playback
+                .update(cx, |playback, cx| playback.trigger_hot_cue(slot, cx));
+        }
+    }
+
+    fn clear_hot_cue(&mut self, slot: u8, cx: &mut Context<Self>) {
+        if let Ok(views) = &self.views {
+            views
+                .playback
+                .update(cx, |playback, cx| playback.clear_hot_cue(slot, cx));
+        }
+    }
+
     /// Hooks every action up on the root element.
     pub(super) fn on_shortcuts(
         &self,
@@ -189,6 +237,22 @@ impl PlayheadApp {
                         .update(cx, |playback, cx| playback.add_marker(cx));
                 }
             }))
+            .on_action(cx.listener(|this, _: &HotCue1, _, cx| this.hot_cue(1, cx)))
+            .on_action(cx.listener(|this, _: &HotCue2, _, cx| this.hot_cue(2, cx)))
+            .on_action(cx.listener(|this, _: &HotCue3, _, cx| this.hot_cue(3, cx)))
+            .on_action(cx.listener(|this, _: &HotCue4, _, cx| this.hot_cue(4, cx)))
+            .on_action(cx.listener(|this, _: &HotCue5, _, cx| this.hot_cue(5, cx)))
+            .on_action(cx.listener(|this, _: &HotCue6, _, cx| this.hot_cue(6, cx)))
+            .on_action(cx.listener(|this, _: &HotCue7, _, cx| this.hot_cue(7, cx)))
+            .on_action(cx.listener(|this, _: &HotCue8, _, cx| this.hot_cue(8, cx)))
+            .on_action(cx.listener(|this, _: &ClearHotCue1, _, cx| this.clear_hot_cue(1, cx)))
+            .on_action(cx.listener(|this, _: &ClearHotCue2, _, cx| this.clear_hot_cue(2, cx)))
+            .on_action(cx.listener(|this, _: &ClearHotCue3, _, cx| this.clear_hot_cue(3, cx)))
+            .on_action(cx.listener(|this, _: &ClearHotCue4, _, cx| this.clear_hot_cue(4, cx)))
+            .on_action(cx.listener(|this, _: &ClearHotCue5, _, cx| this.clear_hot_cue(5, cx)))
+            .on_action(cx.listener(|this, _: &ClearHotCue6, _, cx| this.clear_hot_cue(6, cx)))
+            .on_action(cx.listener(|this, _: &ClearHotCue7, _, cx| this.clear_hot_cue(7, cx)))
+            .on_action(cx.listener(|this, _: &ClearHotCue8, _, cx| this.clear_hot_cue(8, cx)))
             .on_action(cx.listener(|this, _: &RevealPlaying, _, cx| this.reveal_playing(cx)))
             .on_action(cx.listener(|this, _: &ToggleQueue, _, cx| {
                 if let Ok(views) = &this.views {

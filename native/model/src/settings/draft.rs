@@ -290,6 +290,16 @@ pub fn shortcuts(playback: &PlaybackSettings, modifier: &str) -> Vec<ShortcutRow
             Some("At the playhead. Click its name to rename it".into()),
         ),
         row(
+            "Hot cue jump / set",
+            &["1–8"],
+            Some("Jumps to cue 1–8, or sets it at the playhead if empty".into()),
+        ),
+        row(
+            "Clear hot cue",
+            &[if cfg!(target_os = "macos") { "⌥" } else { "Alt" }, "1–8"],
+            Some("Removes hot cue 1–8 from the current track".into()),
+        ),
+        row(
             "Loop a section",
             &["Shift Drag"],
             Some("Across the waveform".into()),
@@ -336,7 +346,13 @@ pub fn shortcut_sections(
         ),
         (
             "Waveform",
-            &["Add marker", "Loop a section", "Open settings"],
+            &[
+                "Add marker",
+                "Hot cue jump / set",
+                "Clear hot cue",
+                "Loop a section",
+                "Open settings",
+            ],
         ),
     ];
     let rows = shortcuts(playback, modifier);

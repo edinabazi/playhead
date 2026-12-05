@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use gpui_kit::{Context, Entity, Subscription, Task};
 use playhead_core::library::TrackQuery;
+use playhead_model::harmonic::{HarmonicMatchMode, HarmonicTarget};
 use playhead_model::records::{LibraryTrack, SourceType};
 use playhead_model::settings::{SortDirection, TrackListSort};
 use playhead_model::source;
@@ -35,6 +36,8 @@ pub struct TrackListStore {
     selected_set: HashSet<String>,
     selected_arc: Arc<[String]>,
     anchor: Option<usize>,
+    harmonic_mode: HarmonicMatchMode,
+    harmonic_target: Option<HarmonicTarget>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -87,10 +90,46 @@ impl TrackListStore {
             selected_set,
             selected_arc,
             anchor: None,
+            harmonic_mode: HarmonicMatchMode::Off,
+            harmonic_target: None,
             _subscriptions: [lib_sub, int_sub],
         };
         this.reload(cx);
         this
+    }
+
+    pub fn harmonic_mode(&self) -> HarmonicMatchMode {
+        self.harmonic_mode
+    }
+
+    pub fn harmonic_target(&self) -> Option<&HarmonicTarget> {
+        self.harmonic_target.as_ref()
+    }
+
+    pub fn cycle_harmonic_mode(&mut self, cx: &mut Context<Self>) {
+        let prev = self.harmonic_mode;
+        self.harmonic_mode = self.harmonic_mode.next();
+        if prev == HarmonicMatchMode::Filter || self.harmonic_mode == HarmonicMatchMode::Filter {
+            self.reload(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub fn set_harmonic_target(
+        &mut self,
+        target: Option<HarmonicTarget>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.harmonic_target == target {
+            return;
+        }
+        self.harmonic_target = target;
+        if self.harmonic_mode == HarmonicMatchMode::Filter {
+            self.reload(cx);
+        } else if self.harmonic_mode == HarmonicMatchMode::Highlight {
+            cx.notify();
+        }
     }
 
     pub fn is_loading(&self, cx: &gpui_kit::App) -> bool {
@@ -149,6 +188,10 @@ impl TrackListStore {
         self.total_duration = 0.0;
         self.soundcloud_collection = None;
 
+        let filter_target = (self.harmonic_mode == HarmonicMatchMode::Filter)
+            .then(|| self.harmonic_target.clone())
+            .flatten();
+
         if let Some(src) = selected_source.as_ref().filter(|s| s.kind == SourceType::Soundcloud) {
             self.query = None;
             if let Some(cid) = src.id.clone() {
@@ -158,6 +201,13 @@ impl TrackListStore {
                 });
                 if let Some(cached) = self.integrations.read(cx).soundcloud_tracks_for(&cid) {
                     let mut tracks = cached.to_vec();
+                    if let Some(target) = filter_target.as_ref() {
+                        let track_keys = &self.library.read(cx).shell().track_keys;
+                        tracks.retain(|track| {
+                            let key = track_keys.get(&track.id).map(String::as_str);
+                            target.passes_filter(&track.id, track.bpm, key)
+                        });
+                    }
                     if let Some(sort) = sort.as_ref() {
                         sort_in_memory(&mut tracks, sort);
                     }
@@ -176,7 +226,15 @@ impl TrackListStore {
 
         self.query = selected_source
             .as_ref()
-            .and_then(|source| source::track_query(source, sort.as_ref(), show_subfolders));
+            .and_then(|source| source::track_query(source, sort.as_ref(), show_subfolders))
+            .map(|mut query| {
+                if let Some(target) = filter_target.as_ref() {
+                    query.match_keys = target.compatible_sql_keys();
+                    query.match_bpm_ranges = target.compatible_bpm_ranges();
+                    query.always_include_track_id = Some(target.track_id.clone());
+                }
+                query
+            });
         if let Some(query) = &self.query {
             let first = TrackQuery {
                 offset: Some(0),

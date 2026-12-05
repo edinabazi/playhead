@@ -134,6 +134,9 @@ pub struct TrackMarker {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<MarkerColor>,
+    /// Optional DJ hot cue slot (`1..=8`) for instant `1`–`8` keyboard jump.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<u8>,
     #[serde(flatten)]
     pub extra: Extra,
 }

@@ -9,6 +9,7 @@ use gpui_kit::{
     div, prelude::*, px, AnimationExt, AnyElement, App, Bounds, ClickEvent, ElementId, Entity,
     IntoElement, MouseButton, Pixels, RenderOnce, SharedString, Styled, Window,
 };
+use playhead_model::harmonic::{HarmonicMatchMode, MatchStrength};
 use playhead_model::list::DropEdge;
 use playhead_model::motion::Transition;
 use playhead_model::records::LibraryTrack;
@@ -50,6 +51,10 @@ pub struct TrackRow {
     pub bars_time: Option<f64>,
     pub selected: bool,
     pub favorite: bool,
+    pub harmonic_mode: HarmonicMatchMode,
+    pub harmonic_match: MatchStrength,
+    pub bpm_matched: bool,
+    pub key_matched: bool,
     pub list: Entity<TrackList>,
     pub drag_ids: Arc<[String]>,
     pub menu: RowMenuState,
@@ -152,10 +157,18 @@ impl TrackRow {
 
     fn text_cell(&self, column: TrackColumn, width: Option<f32>) -> impl IntoElement {
         let text = column.format(&self.track, self.musical_key.as_deref());
+        let highlight_cell = self.harmonic_mode != HarmonicMatchMode::Off
+            && !self.active
+            && ((column == TrackColumn::Bpm && self.bpm_matched)
+                || (column == TrackColumn::Key && self.key_matched));
         ColumnLayout::cell(column, width)
             .truncate()
             .text_style(TextStyle::Caption)
-            .text_color(theme::muted())
+            .text_color(if highlight_cell {
+                theme::brand()
+            } else {
+                theme::muted()
+            })
             .child(text)
     }
 
@@ -189,6 +202,13 @@ impl RenderOnce for TrackRow {
         let cells = self.layout.columns.clone();
         let dragged = DraggedTracks::new(self.drag_ids.clone(), self.track.display_title());
         let reorder_list = self.reorderable.then(|| self.list.clone());
+        let full_match = !self.active
+            && self.harmonic_mode != HarmonicMatchMode::Off
+            && self.harmonic_match == MatchStrength::Full;
+        let dim_non_match = !self.active
+            && !self.selected
+            && self.harmonic_mode == HarmonicMatchMode::Highlight
+            && self.harmonic_match == MatchStrength::None;
         let row = div()
             .id(SharedString::from(format!("track-{}", self.track.id)))
             .relative()
@@ -199,9 +219,22 @@ impl RenderOnce for TrackRow {
             .h(px(theme::ROW_TRACK))
             .px(px(theme::ROW_INSET))
             .rounded(px(theme::RADIUS_SM))
+            .when(dim_non_match, |row| row.opacity(0.55))
             .when(self.selected, |row| row.bg(theme::wash_tint()))
             .when(!self.selected, |row| {
                 row.hover(|style| style.bg(theme::hover_tint()))
+            })
+            .when(full_match, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .left(px(2.0))
+                        .top(px(14.0))
+                        .bottom(px(14.0))
+                        .w(px(2.5))
+                        .rounded_full()
+                        .bg(theme::brand()),
+                )
             })
             .child(self.index_cell(cx))
             .children(cells.iter().map(|(column, width)| {

@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    div, prelude::*, px, relative, Context, Entity, IntoElement, MouseButton, ParentElement,
-    Render, SharedString, Styled, Subscription, Task, Window,
+    div, prelude::*, px, relative, rgb, Context, Entity, FontWeight, Hsla, IntoElement,
+    MouseButton, ParentElement, Render, SharedString, Styled, Subscription, Task, Window,
 };
-use playhead_model::actions::{delete_marker, update_marker};
+use playhead_model::actions::{delete_marker, marker_slot_map, update_marker};
 use playhead_model::records::{MarkerColor, TrackMarker};
 
 use super::marker_bubble::Bubble;
@@ -17,10 +17,22 @@ use crate::stores::{LibraryStore, PlaybackStore};
 use crate::theme;
 
 /// A marker's flag, centred on its line, and the line's strength.
-const FLAG_WIDTH: f32 = 10.0;
-const FLAG_HEIGHT: f32 = 12.0;
+const FLAG_WIDTH: f32 = 13.0;
+const FLAG_HEIGHT: f32 = 14.0;
 const FLAG_RADIUS: f32 = 3.0;
 const LINE_OPACITY: f32 = 0.7;
+
+/// High-contrast digit ink over each marker flag color.
+fn flag_digit_color(color: Option<MarkerColor>) -> Hsla {
+    match color.unwrap_or_default() {
+        MarkerColor::Red | MarkerColor::Purple | MarkerColor::Blue => rgb(0xffffff).into(),
+        MarkerColor::Yellow
+        | MarkerColor::Orange
+        | MarkerColor::Pink
+        | MarkerColor::Cyan
+        | MarkerColor::Green => rgb(0x131313).into(),
+    }
+}
 
 /// How long the bubble stays after the pointer leaves, so it can travel from flag to bubble.
 const HIDE_DELAY: Duration = Duration::from_millis(250);
@@ -217,7 +229,12 @@ impl MarkerLayer {
         });
     }
 
-    fn flag(&self, marker: &TrackMarker, cx: &mut Context<Self>) -> impl IntoElement {
+    fn flag(
+        &self,
+        marker: &TrackMarker,
+        slot: Option<u8>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let (hover_id, time) = (marker.id.clone(), marker.time);
         div()
             .id(SharedString::from(format!("marker-flag-{}", marker.id)))
@@ -226,8 +243,20 @@ impl MarkerLayer {
             .left(px(-FLAG_WIDTH / 2.0))
             .w(px(FLAG_WIDTH))
             .h(px(FLAG_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_center()
             .rounded_b(px(FLAG_RADIUS))
             .bg(theme::marker_color(marker.color))
+            .cursor_pointer()
+            .when_some(slot, |flag, slot| {
+                flag.font_family(theme::mono_family())
+                    .text_size(px(9.0))
+                    .line_height(px(9.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(flag_digit_color(marker.color))
+                    .child(slot.to_string())
+            })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 this.hover(&hover_id, Part::Flag, *hovered, cx)
@@ -256,9 +285,11 @@ impl Render for MarkerLayer {
             _ => Vec::new(),
         };
         let layer = cx.entity();
+        let slots = marker_slot_map(&markers);
         let children: Vec<_> = markers
             .iter()
-            .map(|marker| {
+            .zip(slots)
+            .map(|(marker, slot)| {
                 let position = (marker.time / duration).clamp(0.0, 1.0) as f32;
                 let open = self.hovered.as_deref() == Some(marker.id.as_str())
                     || self.picking.as_deref() == Some(marker.id.as_str())
@@ -282,9 +313,9 @@ impl Render for MarkerLayer {
                             .opacity(LINE_OPACITY)
                             .bg(theme::marker_color(marker.color)),
                     )
-                    .child(self.flag(marker, cx))
+                    .child(self.flag(marker, slot, cx))
                     .when(open, |container| {
-                        container.child(Bubble::new(marker.clone(), position, layer.clone()))
+                        container.child(Bubble::new(marker.clone(), slot, position, layer.clone()))
                     })
             })
             .collect();

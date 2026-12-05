@@ -33,15 +33,23 @@ const FIELD_RADIUS: f32 = 4.0;
 #[derive(IntoElement)]
 pub struct Bubble {
     marker: TrackMarker,
+    /// Hot cue shortcut slot (`1..=8`), shown as a compact keycap badge in the bubble.
+    slot: Option<u8>,
     /// Where the marker sits, 0–1: past three quarters the bubble opens to the left.
     position: f32,
     layer: Entity<MarkerLayer>,
 }
 
 impl Bubble {
-    pub fn new(marker: TrackMarker, position: f32, layer: Entity<MarkerLayer>) -> Self {
+    pub fn new(
+        marker: TrackMarker,
+        slot: Option<u8>,
+        position: f32,
+        layer: Entity<MarkerLayer>,
+    ) -> Self {
         Self {
             marker,
+            slot,
             position,
             layer,
         }
@@ -148,10 +156,29 @@ impl RenderOnce for Bubble {
         let body = if picking {
             self.swatches().into_any_element()
         } else {
+            let slot = self.slot;
             div()
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_2 + theme::SPACE_1))
+                .when_some(slot, |row, slot| {
+                    row.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .min_w(px(14.0))
+                            .h(px(14.0))
+                            .px(px(3.0))
+                            .rounded(px(3.0))
+                            .bg(theme::wash())
+                            .font_family(theme::mono_family())
+                            .text_size(px(9.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::ink())
+                            .child(slot.to_string()),
+                    )
+                })
                 .child(self.name(cx))
                 .child(
                     div()

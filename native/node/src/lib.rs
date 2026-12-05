@@ -496,6 +496,7 @@ impl From<TrackQueryInput> for TrackQuery {
             limit: input.limit.map(|v| v.max(0.0) as u64),
             skip_count: input.skip_count,
             now_ms: input.now_ms.map(|v| v as i64),
+            ..Default::default()
         }
     }
 }

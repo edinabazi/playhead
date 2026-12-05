@@ -146,11 +146,30 @@ impl PlayheadApp {
                 subscriptions.push(cx.subscribe(&playback, Self::on_playback));
                 subscriptions.push(cx.observe(&playback, |this, playback, cx| {
                     let Ok(views) = &this.views else { return };
-                    let status = playback.read(cx).status();
-                    let (active, playing) = (status.track_id.clone(), status.playing);
-                    views
-                        .tracks
-                        .update(cx, |tracks, cx| tracks.set_playback(active, playing, cx));
+                    let (active, playing, track) = {
+                        let pb = playback.read(cx);
+                        let status = pb.status();
+                        (
+                            status.track_id.clone(),
+                            status.playing,
+                            pb.track().cloned(),
+                        )
+                    };
+                    let target = track.and_then(|track| {
+                        let shell = views.library.read(cx).shell();
+                        let rate = shell.settings.playback.playback_rate;
+                        let effective_bpm = track.bpm.filter(|&b| b > 0.0).map(|b| b * rate);
+                        let key = shell.track_keys.get(&track.id).map(String::as_str);
+                        playhead_model::harmonic::HarmonicTarget::new(
+                            track.id,
+                            effective_bpm,
+                            key,
+                        )
+                    });
+                    views.tracks.update(cx, |tracks, cx| {
+                        tracks.set_playback(active, playing, cx);
+                        tracks.set_harmonic_target(target, cx);
+                    });
                 }));
                 let toasts = cx.new(|_| ToastStore::default());
                 let toast_view = cx.new(|cx| Toasts::new(toasts.clone(), cx));
@@ -168,8 +187,25 @@ impl PlayheadApp {
                     theme::follow_theme(preference, cx);
                 };
                 look(&library, cx);
-                subscriptions.push(cx.observe(&library, move |_, library, cx| {
+                subscriptions.push(cx.observe(&library, move |this, library, cx| {
                     look(&library, cx);
+                    if let Ok(views) = &this.views {
+                        let track = views.playback.read(cx).track().cloned();
+                        let target = track.and_then(|track| {
+                            let shell = library.read(cx).shell();
+                            let rate = shell.settings.playback.playback_rate;
+                            let effective_bpm = track.bpm.filter(|&b| b > 0.0).map(|b| b * rate);
+                            let key = shell.track_keys.get(&track.id).map(String::as_str);
+                            playhead_model::harmonic::HarmonicTarget::new(
+                                track.id,
+                                effective_bpm,
+                                key,
+                            )
+                        });
+                        views
+                            .tracks
+                            .update(cx, |tracks, cx| tracks.set_harmonic_target(target, cx));
+                    }
                     cx.notify();
                 }));
                 let library_for_system = library.clone();

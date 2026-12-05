@@ -10,6 +10,7 @@ use gpui_kit::{
 use playhead_model::actions::{
     add_to_collection, create_collection, remove_from_collection, toggle_favorite, CollectionKind,
 };
+use playhead_model::harmonic::{HarmonicMatchMode, HarmonicTarget, MatchStrength};
 use playhead_model::list::DropEdge;
 use playhead_model::motion::Transition;
 use playhead_model::records::{SelectedSource, SourceType};
@@ -125,6 +126,15 @@ impl TrackList {
             self.playing = playing;
             cx.notify();
         }
+    }
+
+    pub fn set_harmonic_target(
+        &mut self,
+        target: Option<HarmonicTarget>,
+        cx: &mut Context<Self>,
+    ) {
+        self.store
+            .update(cx, |store, cx| store.set_harmonic_target(target, cx));
     }
 
     /// Selects the track that started playing; `scroll` also brings it into view (⌘J).
@@ -255,6 +265,12 @@ impl TrackList {
     }
 
     pub fn header(&mut self, action: HeaderAction, cx: &mut Context<Self>) {
+        if matches!(action, HeaderAction::CycleHarmonicMatch) {
+            self.store
+                .update(cx, |store, cx| store.cycle_harmonic_mode(cx));
+            self.scroll.scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
+            return;
+        }
         self.library.update(cx, |library, cx| {
             library.update_session(cx, |shell| {
                 let settings = &mut shell.settings.session.track_list;
@@ -265,6 +281,7 @@ impl TrackList {
                         track_list::toggle_column(settings, column)
                     }
                     HeaderAction::ResetColumns => track_list::reset_columns(settings),
+                    HeaderAction::CycleHarmonicMatch => {}
                 }
             })
         });
@@ -342,21 +359,37 @@ impl Render for TrackList {
             .clone();
         let layout = Rc::new(ColumnLayout::new(&settings));
         // `TrackList.tsx` keys its rows by sort, so they fade in over 0.14 s on every sort.
-        let rows_key = ElementId::Name(format!("track-rows-{:?}", settings.sort).into());
-        let count = self.store.read(cx).len();
+        let (count, harmonic_mode, harmonic_target) = {
+            let store = self.store.read(cx);
+            (
+                store.len(),
+                store.harmonic_mode(),
+                store.harmonic_target().cloned(),
+            )
+        };
+        let rows_key = ElementId::Name(
+            format!("track-rows-{:?}-{harmonic_mode:?}", settings.sort).into(),
+        );
         let header = TrackListHeader {
             layout: layout.clone(),
             settings,
+            harmonic_mode,
+            harmonic_target: harmonic_target.clone(),
             list: cx.entity(),
         };
         let base_menu = self.menu_base(cx);
         let body = if count == 0 {
             let message = if self.store.read(cx).is_loading(cx) {
-                "Loading SoundCloud tracks…"
+                "Loading SoundCloud tracks…".to_string()
+            } else if harmonic_mode == HarmonicMatchMode::Filter {
+                match harmonic_target.as_ref() {
+                    Some(target) => format!("No tracks match {} (±6%).", target.summary()),
+                    None => "No tracks match the current song.".to_string(),
+                }
             } else {
-                "No tracks here yet. Start by adding something."
+                "No tracks here yet. Start by adding something.".to_string()
             };
-            empty::empty_state(message).into_any_element()
+            empty::empty_state(&message).into_any_element()
         } else {
             uniform_list(
                 "track-rows",
@@ -387,6 +420,18 @@ impl Render for TrackList {
                                 .as_ref()
                                 .filter(|(target, _)| *target == track.id)
                                 .map(|(_, edge)| *edge);
+                            let musical_key = shell.track_keys.get(&track.id).cloned();
+                            let (harmonic_match, bpm_matched, key_matched) =
+                                match harmonic_target.as_ref().filter(|_| {
+                                    harmonic_mode != HarmonicMatchMode::Off
+                                }) {
+                                    Some(target) => (
+                                        target.evaluate(track.bpm, musical_key.as_deref()),
+                                        target.bpm_matches(track.bpm),
+                                        target.key_matches(musical_key.as_deref()),
+                                    ),
+                                    None => (MatchStrength::None, false, false),
+                                };
                             Some(TrackRow {
                                 index,
                                 reorderable,
@@ -397,7 +442,11 @@ impl Render for TrackList {
                                 bars_time,
                                 selected,
                                 favorite: library.is_favorite(&track.id),
-                                musical_key: shell.track_keys.get(&track.id).cloned(),
+                                harmonic_mode,
+                                harmonic_match,
+                                bpm_matched,
+                                key_matched,
+                                musical_key,
                                 layout: layout.clone(),
                                 list: list.clone(),
                                 drag_ids,

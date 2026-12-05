@@ -8,6 +8,7 @@ use gpui_kit::{
     div, prelude::*, px, App, Bounds, Entity, IntoElement, MouseButton, Pixels, RenderOnce,
     SharedString, Styled, Window,
 };
+use playhead_model::harmonic::{HarmonicMatchMode, HarmonicTarget};
 use playhead_model::settings::{SortDirection, TrackListSettings};
 use playhead_model::track_list::{self, TrackColumn};
 
@@ -29,12 +30,15 @@ pub enum HeaderAction {
     ClearSort,
     ToggleColumn(TrackColumn),
     ResetColumns,
+    CycleHarmonicMatch,
 }
 
 #[derive(IntoElement)]
 pub struct TrackListHeader {
     pub layout: Rc<ColumnLayout>,
     pub settings: TrackListSettings,
+    pub harmonic_mode: HarmonicMatchMode,
+    pub harmonic_target: Option<HarmonicTarget>,
     pub list: Entity<TrackList>,
 }
 
@@ -226,18 +230,33 @@ impl RenderOnce for TrackListHeader {
                 self.layout
                     .actions_cell()
                     .flex()
+                    .items_center()
                     .justify_end()
-                    .on_children_prepainted(move |children, _, _| {
-                        if let Some(button) = children.first() {
-                            trigger.set(*button);
-                        }
-                    })
-                    .child(columns_button(open).mr(px(-COLUMNS_BLEED)).on_click(
-                        move |_, window, cx| {
-                            cx.stop_propagation();
-                            open_columns_menu(&menu_list, menu_trigger.get(), true, window, cx);
-                        },
-                    )),
+                    .gap(px(theme::SPACE_1))
+                    .child(
+                        harmonic_match_button(self.harmonic_mode, self.harmonic_target.as_ref())
+                            .on_click(run(&self.list, HeaderAction::CycleHarmonicMatch)),
+                    )
+                    .child(
+                        div()
+                            .on_children_prepainted(move |children, _, _| {
+                                if let Some(button) = children.first() {
+                                    trigger.set(*button);
+                                }
+                            })
+                            .child(columns_button(open).mr(px(-COLUMNS_BLEED)).on_click(
+                                move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    open_columns_menu(
+                                        &menu_list,
+                                        menu_trigger.get(),
+                                        true,
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            )),
+                    ),
             )
             // Right-click opens the same menu at the button (`onContextMenu`).
             .on_mouse_down(MouseButton::Right, move |_, window, cx| {
@@ -263,4 +282,58 @@ fn columns_button(open: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
         false,
         tooltip,
     )
+}
+
+fn harmonic_match_button(
+    mode: HarmonicMatchMode,
+    target: Option<&HarmonicTarget>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let target_label = target.map(HarmonicTarget::summary);
+    let tooltip: SharedString = match (mode, target_label.as_deref()) {
+        (HarmonicMatchMode::Off, Some(summary)) => {
+            format!("Match {summary} (±6%) — click to highlight").into()
+        }
+        (HarmonicMatchMode::Off, None) => {
+            "Harmonic & BPM match — play a track with BPM or key".into()
+        }
+        (HarmonicMatchMode::Highlight, Some(summary)) => {
+            format!("Highlighting {summary} (±6%) — click to filter").into()
+        }
+        (HarmonicMatchMode::Highlight, None) => {
+            "Highlighting harmonic matches — play a track with BPM or key".into()
+        }
+        (HarmonicMatchMode::Filter, Some(summary)) => {
+            format!("Filtering to {summary} (±6%) — click to show all").into()
+        }
+        (HarmonicMatchMode::Filter, None) => {
+            "Filtering harmonic matches — click to show all".into()
+        }
+    };
+    let (bg, icon_color, glyph) = match mode {
+        HarmonicMatchMode::Off => (
+            theme::alpha(theme::ink(), 0.0),
+            theme::muted(),
+            Icon::AudioWaveform,
+        ),
+        HarmonicMatchMode::Highlight => (theme::wash_tint(), theme::brand(), Icon::AudioWaveform),
+        HarmonicMatchMode::Filter => (theme::brand(), theme::on_brand(), Icon::ListFilter),
+    };
+    let button = div()
+        .id("harmonic-match-toggle")
+        .flex()
+        .flex_none()
+        .size(px(COLUMNS_BUTTON))
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .cursor_pointer()
+        .bg(bg)
+        .when(mode == HarmonicMatchMode::Off, |b| {
+            b.hover(|s| s.bg(theme::hover_tint()))
+        })
+        .when(mode == HarmonicMatchMode::Highlight, |b| {
+            b.hover(|s| s.bg(theme::wash()))
+        })
+        .child(icon(glyph, 14.0, icon_color));
+    tooltip_fixed(button, tooltip, Side::Top, 8.0)
 }
