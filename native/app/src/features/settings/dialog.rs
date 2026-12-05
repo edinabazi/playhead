@@ -42,6 +42,7 @@ pub struct SettingsHooks {
     pub remove_network_source: Accept<String>,
     pub find_duplicates: CloseHandler,
     pub find_missing_files: CloseHandler,
+    pub check_lossless: CloseHandler,
     pub advanced: Accept<AdvancedAction>,
 }
 
@@ -79,8 +80,7 @@ impl SettingsDialog {
         cx.observe(&analysis, |_, _, cx| cx.notify()).detach();
         cx.observe(&integrations, |_, _, cx| cx.notify()).detach();
         let soundcloud_callback_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Paste playhead://soundcloud/callback?code=…")
+            InputState::new(window, cx).placeholder("Paste playhead://soundcloud/callback?code=…")
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);

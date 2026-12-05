@@ -60,7 +60,7 @@ pub fn cache_file_name(track_id: &str, extension: &str) -> String {
 }
 
 /// A number the way `JSON.stringify` writes it.
-fn js_number(value: f64) -> String {
+pub(crate) fn js_number(value: f64) -> String {
     if !value.is_finite() {
         return "null".into();
     }
@@ -78,12 +78,12 @@ fn millis(time: SystemTime) -> f64 {
 
 /// The size and modification time a cache entry is checked against.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct SourceStats {
-    size: f64,
-    mtime_ms: f64,
+pub(crate) struct SourceStats {
+    pub(crate) size: f64,
+    pub(crate) mtime_ms: f64,
 }
 
-fn source_stats(path: &str) -> io::Result<SourceStats> {
+pub(crate) fn source_stats(path: &str) -> io::Result<SourceStats> {
     let metadata = fs::metadata(path)?;
     Ok(SourceStats {
         size: metadata.len() as f64,
@@ -91,11 +91,11 @@ fn source_stats(path: &str) -> io::Result<SourceStats> {
     })
 }
 
-fn number(value: &Value, key: &str) -> Option<f64> {
+pub(crate) fn number(value: &Value, key: &str) -> Option<f64> {
     value.get(key)?.as_f64()
 }
 
-fn matches_source(value: &Value, source: SourceStats) -> bool {
+pub(crate) fn matches_source(value: &Value, source: SourceStats) -> bool {
     number(value, "size") == Some(source.size)
         && number(value, "mtimeMs").map(f64::trunc) == Some(source.mtime_ms.trunc())
 }

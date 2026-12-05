@@ -88,6 +88,13 @@ impl PlayheadApp {
                         .ok();
                 }
             }),
+            check_lossless: Rc::new({
+                let app = app.clone();
+                move |window, cx| {
+                    app.update(cx, |this, cx| this.open_lossless_check(window, cx))
+                        .ok();
+                }
+            }),
             find_missing_files: Rc::new({
                 let app = app.clone();
                 move |window, cx| {
@@ -100,9 +107,8 @@ impl PlayheadApp {
                     .ok();
             }),
         };
-        let dialog = cx.new(|cx| {
-            SettingsDialog::new(library, analysis, integrations, hooks, window, cx)
-        });
+        let dialog =
+            cx.new(|cx| SettingsDialog::new(library, analysis, integrations, hooks, window, cx));
         self.show_dialog(dialog, window, cx);
     }
 
@@ -221,9 +227,9 @@ impl PlayheadApp {
         };
         let name = server.name.clone();
         toast(&toasts, format!("Syncing {name}…"), Tone::Info, cx);
-        let task = cx
-            .background_executor()
-            .spawn(async move { playhead_model::network::sync_server(&server, &extensions, &artwork_dir) });
+        let task = cx.background_executor().spawn(async move {
+            playhead_model::network::sync_server(&server, &extensions, &artwork_dir)
+        });
         cx.spawn(async move |_, cx| {
             let result = task.await;
             cx.update(|cx| match result {

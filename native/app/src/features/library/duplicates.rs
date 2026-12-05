@@ -3,18 +3,26 @@
 //! shown in Finder or moved to the Trash, which takes it out of the library for good (a copy
 //! only removed from the library would come back on the next rescan); "Keep best" trashes all
 //! but the first. Where there is no Trash, copies can only be removed from the library.
+//!
+//! Lossless copies are checked for a lossy past (see `lossless`); one that was made from an MP3
+//! ranks with the lossy copies and says so.
 
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
 
 use gpui_kit::{
     div, prelude::*, px, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Styled, Window,
+    FontWeight, Hsla, IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Styled, Task,
+    Window,
 };
+use playhead_core::lossless_check::Verdict;
 use playhead_model::actions::Tone;
 use playhead_model::format;
 use playhead_model::records::LibraryTrack;
 
 use super::file_paths::{file_name, short_folder};
+use super::lossless;
 use crate::platform::{file_manager_name, trash};
 use crate::stores::{LibraryStore, PlaybackStore};
 use crate::theme::{self, TextStyle, TypeStyled};
@@ -33,9 +41,12 @@ const BADGE_TEXT: f32 = 10.0;
 
 pub struct DuplicatesDialog {
     groups: Vec<Vec<LibraryTrack>>,
+    /// Lossless checks of the lossless copies, by track id.
+    verdicts: HashMap<String, Verdict>,
     library: Entity<LibraryStore>,
     playback: Entity<PlaybackStore>,
     focus: FocusHandle,
+    _check: Option<Task<()>>,
 }
 
 impl EventEmitter<DismissEvent> for DuplicatesDialog {}
@@ -46,22 +57,28 @@ impl Focusable for DuplicatesDialog {
     }
 }
 
-/// Ranks copies by fidelity: lossless over lossy, then bit depth, sample rate and file size.
-fn quality_score(track: &LibraryTrack) -> (u8, u8, u32, u64) {
+/// Ranks copies by fidelity: lossless over lossy, then bit depth, sample rate and file size. A
+/// "lossless" copy made from a lossy file counts as lossy, and an upsampled one at CD rate.
+fn quality_score(track: &LibraryTrack, verdict: Option<Verdict>) -> (u8, u8, u32, u64) {
     let format = track
         .audio_format
         .as_deref()
         .unwrap_or("")
         .to_ascii_uppercase();
-    let lossless = u8::from(matches!(
-        format.as_str(),
-        "FLAC" | "WAV" | "AIFF" | "AIF" | "ALAC" | "DSF" | "DFF" | "DSD" | "WV" | "APE"
-    ));
+    let lossless = u8::from(
+        matches!(
+            format.as_str(),
+            "FLAC" | "WAV" | "AIFF" | "AIF" | "ALAC" | "DSF" | "DFF" | "DSD" | "WV" | "APE"
+        ) && !matches!(verdict, Some(Verdict::Lossy { .. })),
+    );
     let bits = track.bit_depth.unwrap_or(0);
-    let rate = track
-        .sample_rate
-        .map(|rate| rate.round() as u32)
-        .unwrap_or(0);
+    let rate = match verdict {
+        Some(Verdict::Upsampled { .. }) => 44_100,
+        _ => track
+            .sample_rate
+            .map(|rate| rate.round() as u32)
+            .unwrap_or(0),
+    };
     let size = track
         .file_size
         .map(|size| size.max(0.0) as u64)
@@ -103,7 +120,7 @@ impl DuplicatesDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut groups = library
+        let groups = library
             .read(cx)
             .store()
             .duplicate_groups()
@@ -111,16 +128,64 @@ impl DuplicatesDialog {
                 log::warn!("finding duplicates failed: {error}");
                 Vec::new()
             });
-        for group in &mut groups {
-            group.sort_by_key(|track| std::cmp::Reverse(quality_score(track)));
-        }
+        let directory = library.read(cx).paths().bpm();
+        let to_check: Vec<LibraryTrack> = groups
+            .iter()
+            .flatten()
+            .filter(|track| lossless::worth_checking(track))
+            .cloned()
+            .collect();
+        let verdicts = to_check
+            .iter()
+            .filter_map(|track| Some((track.id.clone(), lossless::cached(&directory, track)?)))
+            .collect::<HashMap<_, _>>();
+        let unchecked: Vec<LibraryTrack> = to_check
+            .into_iter()
+            .filter(|track| !verdicts.contains_key(&track.id))
+            .collect();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        Self {
+        let mut this = Self {
             groups,
+            verdicts,
             library: library.clone(),
             playback,
             focus,
+            _check: None,
+        };
+        this.rank();
+        if !unchecked.is_empty() {
+            this._check = Some(cx.spawn(async move |this, cx| {
+                let found = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let cancel = AtomicBool::new(false);
+                        unchecked
+                            .iter()
+                            .filter_map(|track| {
+                                let verdict = lossless::verdict_for(&directory, track, &cancel);
+                                Some((track.id.clone(), verdict.ok()?))
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.verdicts.extend(found);
+                    this.rank();
+                    cx.notify();
+                });
+            }));
+        }
+        this
+    }
+
+    /// Sorts each group's copies best first.
+    fn rank(&mut self) {
+        let verdicts = &self.verdicts;
+        for group in &mut self.groups {
+            group.sort_by_key(|track| {
+                std::cmp::Reverse(quality_score(track, verdicts.get(&track.id).copied()))
+            });
         }
     }
 
@@ -180,6 +245,10 @@ impl DuplicatesDialog {
     ) -> impl IntoElement {
         let (id, path) = (track.id.clone(), track.path.clone());
         let discarded = track.clone();
+        let suspicion = self
+            .verdicts
+            .get(&track.id)
+            .and_then(|verdict| Some((lossless::badge(*verdict)?, lossless::sentence(*verdict)?)));
         let playback = self.playback.clone();
         let (discard_icon, discard_tip) = if trash::supported() {
             (Icon::Trash, "Move to Trash".to_string())
@@ -219,7 +288,15 @@ impl DuplicatesDialog {
                                     .text_color(theme::ink())
                                     .child(file_name(&track.path)),
                             )
-                            .when(best, |line| line.child(best_badge())),
+                            .when(best, |line| line.child(badge("BEST", theme::brand())))
+                            .children(suspicion.map(|(word, sentence)| {
+                                badge(word, theme::danger())
+                                    .id(SharedString::from(format!("dup-flag-{}", track.id)))
+                                    .tooltip(move |window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(sentence.clone())
+                                            .build(window, cx)
+                                    })
+                            })),
                     )
                     .child(
                         div()
@@ -270,8 +347,10 @@ impl DuplicatesDialog {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let first = &group[0];
-        let top = quality_score(first);
-        let differs = group.iter().any(|track| quality_score(track) != top);
+        let score =
+            |track: &LibraryTrack| quality_score(track, self.verdicts.get(&track.id).copied());
+        let top = score(first);
+        let differs = group.iter().any(|track| score(track) != top);
         let rest: Vec<LibraryTrack> = group[1..].to_vec();
         let keep_label = if differs { "Keep Best" } else { "Keep One" };
         let artist = first.display_artist().to_string();
@@ -343,17 +422,17 @@ impl DuplicatesDialog {
     }
 }
 
-fn best_badge() -> impl IntoElement {
+fn badge(word: &'static str, color: Hsla) -> gpui_kit::Div {
     div()
         .flex_none()
         .px(px(theme::SPACE_2 + 1.0))
         .rounded(px(theme::RADIUS_XS))
-        .bg(theme::alpha(theme::brand(), 0.16))
+        .bg(theme::alpha(color, 0.16))
         .text_size(px(BADGE_TEXT))
         .line_height(px(16.0))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::brand())
-        .child("BEST")
+        .text_color(color)
+        .child(word)
 }
 
 impl Render for DuplicatesDialog {

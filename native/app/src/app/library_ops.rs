@@ -10,7 +10,7 @@ use playhead_model::paths::documents_dir;
 use playhead_model::scan::METADATA_VERSION;
 
 use super::PlayheadApp;
-use crate::features::library::{DuplicatesDialog, MissingFilesDialog};
+use crate::features::library::{DuplicatesDialog, LosslessCheckDialog, MissingFilesDialog};
 use crate::stores::toasts::ToastKind;
 use crate::stores::{ScanEvent, ScanKind, ScanStore};
 
@@ -58,7 +58,9 @@ impl PlayheadApp {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| match result {
-                Ok(Some((latest, url))) if !latest.is_empty() && is_newer_version(&latest, &current) => {
+                Ok(Some((latest, url)))
+                    if !latest.is_empty() && is_newer_version(&latest, &current) =>
+                {
                     this.toast(
                         format!("Playhead v{latest} is available — opening release page."),
                         Tone::Success,
@@ -280,6 +282,13 @@ impl PlayheadApp {
         let Ok(views) = &self.views else { return };
         let (library, playback) = (views.library.clone(), views.playback.clone());
         let dialog = cx.new(|cx| DuplicatesDialog::new(&library, playback, window, cx));
+        self.show_dialog(dialog, window, cx);
+    }
+
+    pub(super) fn open_lossless_check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(views) = &self.views else { return };
+        let (library, playback) = (views.library.clone(), views.playback.clone());
+        let dialog = cx.new(|cx| LosslessCheckDialog::new(&library, playback, window, cx));
         self.show_dialog(dialog, window, cx);
     }
 

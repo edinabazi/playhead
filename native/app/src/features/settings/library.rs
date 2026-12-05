@@ -102,6 +102,15 @@ fn files(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement 
         ButtonVariant::Secondary,
         Box::new(move |_, window, cx| missing(window, cx)),
     ));
+    let lossless = this.hooks.check_lossless.clone();
+    rows.push(button_row(
+        "check-lossless",
+        "Check lossless files",
+        "Find FLAC and WAV files that were made from MP3s",
+        "Check",
+        ButtonVariant::Secondary,
+        Box::new(move |_, window, cx| lossless(window, cx)),
+    ));
     rows.push(analysis_row(this, cx));
     section("Files", rows).into_any_element()
 }
@@ -172,9 +181,12 @@ fn network_sources(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> A
             .items_center()
             .gap(px(theme::SPACE_2))
             .child(
-                Button::new(SharedString::from(format!("sync-net-{}", server.id)), "Sync")
-                    .variant(ButtonVariant::Secondary)
-                    .on_click(move |_, window, cx| sync(sync_id.clone(), window, cx)),
+                Button::new(
+                    SharedString::from(format!("sync-net-{}", server.id)),
+                    "Sync",
+                )
+                .variant(ButtonVariant::Secondary)
+                .on_click(move |_, window, cx| sync(sync_id.clone(), window, cx)),
             )
             .child(
                 Button::new(
