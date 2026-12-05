@@ -66,7 +66,7 @@ impl RenderOnce for NowPlayingBars {
                     .h(px(height * scale))
                     .rounded(px(BAR_RADIUS))
                     .opacity(opacity)
-                    .bg(theme::ink())
+                    .bg(theme::brand())
             }))
     }
 }

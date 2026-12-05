@@ -10,6 +10,7 @@ mod marker_bubble;
 mod markers;
 mod now_playing;
 mod play_button;
+mod signal_path;
 mod sleep_button;
 mod sound;
 mod swap;

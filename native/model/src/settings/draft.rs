@@ -47,7 +47,7 @@ impl SettingsCategory {
 }
 
 /// The formats the File formats card lists, in its order.
-pub const FILE_FORMATS: [(&str, &str); 9] = [
+pub const FILE_FORMATS: [(&str, &str); 11] = [
     (".mp3", "MP3"),
     (".flac", "FLAC"),
     (".wav", "WAV"),
@@ -57,10 +57,19 @@ pub const FILE_FORMATS: [(&str, &str); 9] = [
     (".ogg", "OGG"),
     (".opus", "OPUS"),
     (".aac", "AAC"),
+    (".dsf", "DSF"),
+    (".dff", "DFF"),
 ];
 
 pub const SEEK_STEPS: [(&str, f64); 4] = [("5s", 5.0), ("10s", 10.0), ("15s", 15.0), ("30s", 30.0)];
 pub const VOLUME_STEPS: [(&str, f64); 3] = [("2%", 2.0), ("5%", 5.0), ("10%", 10.0)];
+pub const CROSSFADE_STEPS: [(&str, f64); 5] = [
+    ("Off", 0.0),
+    ("2s", 2.0),
+    ("4s", 4.0),
+    ("6s", 6.0),
+    ("8s", 8.0),
+];
 pub const TRANSPARENCY_RANGE: (f64, f64) = (45.0, 100.0);
 
 /// The settings as edited in the dialog. Each pane saves its own part.
@@ -88,7 +97,6 @@ impl SettingsDraft {
     pub fn library_changed(&self, saved: &AppSettings) -> bool {
         let (draft, saved) = (&self.library, &saved.library);
         draft.mode != saved.mode
-            || !saved.watch_folders
             || draft.rescan_on_launch != saved.rescan_on_launch
             || draft.show_subfolders != saved.show_subfolders
             || draft.enabled_audio_extensions != saved.enabled_audio_extensions
@@ -102,6 +110,12 @@ impl SettingsDraft {
             || draft.remember_track_positions != saved.remember_track_positions
             || draft.restore_last_session != saved.restore_last_session
             || draft.skip_unavailable_tracks != saved.skip_unavailable_tracks
+            || draft.crossfade_seconds != saved.crossfade_seconds
+            || draft.exclusive_mode != saved.exclusive_mode
+            || draft.auto_sample_rate != saved.auto_sample_rate
+            || draft.memory_play != saved.memory_play
+            || draft.resampler_quality != saved.resampler_quality
+            || draft.replay_gain_mode != saved.replay_gain_mode
     }
 
     pub fn appearance_changed(&self, saved: &AppSettings) -> bool {
@@ -174,6 +188,12 @@ impl SettingsDraft {
         saved.remember_track_positions = draft.remember_track_positions;
         saved.restore_last_session = draft.restore_last_session;
         saved.skip_unavailable_tracks = draft.skip_unavailable_tracks;
+        saved.crossfade_seconds = draft.crossfade_seconds;
+        saved.exclusive_mode = draft.exclusive_mode;
+        saved.auto_sample_rate = draft.auto_sample_rate;
+        saved.memory_play = draft.memory_play;
+        saved.resampler_quality = draft.resampler_quality;
+        saved.replay_gain_mode = draft.replay_gain_mode;
         if !draft.remember_track_positions {
             settings.session.track_positions.clear();
         }
@@ -385,6 +405,7 @@ mod tests {
     #[test]
     fn disabling_remember_positions_clears_saved_positions() {
         let mut saved = AppSettings::default();
+        saved.playback.remember_track_positions = true;
         saved.session.track_positions.insert("track-1".into(), 42.0);
         let mut draft = SettingsDraft::new(&saved);
         draft.playback.remember_track_positions = false;

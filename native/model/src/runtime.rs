@@ -1,5 +1,5 @@
-//! State only the native app keeps between launches (`native-runtime.json`): volume and mute,
-//! which Electron keeps in renderer storage.
+//! State only the native app keeps between launches (`native-runtime.json`): volume, mute and
+//! sidebar width, which Electron keeps in renderer storage.
 
 use std::path::Path;
 
@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 pub struct RuntimeState {
     pub volume: f64,
     pub muted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_device: Option<String>,
 }
 
 impl Default for RuntimeState {
@@ -17,6 +21,8 @@ impl Default for RuntimeState {
         Self {
             volume: 1.0,
             muted: false,
+            sidebar_width: None,
+            output_device: None,
         }
     }
 }
@@ -30,11 +36,18 @@ impl RuntimeState {
     }
 
     pub fn save(&self, path: &Path) -> crate::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, serde_json::to_vec_pretty(self)?)?;
+        let json = serde_json::to_vec_pretty(self)?;
+        playhead_core::artwork::write_atomically(path, &json)?;
         Ok(())
+    }
+
+    /// Reads the current file, applies `edit`, and replaces it atomically so independent callers
+    /// (playback volume and sidebar width) never clobber each other's fields.
+    pub fn update(path: &Path, edit: impl FnOnce(&mut Self)) -> crate::Result<Self> {
+        let mut state = Self::load(path);
+        edit(&mut state);
+        state.save(path)?;
+        Ok(state)
     }
 }
 
@@ -50,8 +63,21 @@ mod tests {
         let state = RuntimeState {
             volume: 0.4,
             muted: true,
+            sidebar_width: Some(280.0),
+            output_device: Some("USB DAC".into()),
         };
         state.save(&path).unwrap();
         assert_eq!(RuntimeState::load(&path), state);
+    }
+
+    #[test]
+    fn update_preserves_other_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("native-runtime.json");
+        RuntimeState::update(&path, |s| s.volume = 0.5).unwrap();
+        RuntimeState::update(&path, |s| s.sidebar_width = Some(300.0)).unwrap();
+        let loaded = RuntimeState::load(&path);
+        assert_eq!(loaded.volume, 0.5);
+        assert_eq!(loaded.sidebar_width, Some(300.0));
     }
 }

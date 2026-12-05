@@ -86,6 +86,33 @@ impl LyricsPanel {
         cx.notify();
     }
 
+    /// Keyboard navigation (`↑`/`↓`): steps between synced lines (seeking playback) or scrolls
+    /// unsynced lyrics cleanly.
+    pub fn step_line(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if let Some(lyrics) = self.synced_lyrics(cx).cloned() {
+            if lyrics.lines.is_empty() {
+                return;
+            }
+            let current = self.active.unwrap_or(0) as isize;
+            let next = (current + delta).clamp(0, lyrics.lines.len().saturating_sub(1) as isize)
+                as usize;
+            if let Some(time) = lyrics.lines[next].time {
+                self.playback.update(cx, |p, cx| p.seek_to(time, cx));
+            }
+            self.active = Some(next);
+            self.following = true;
+            self.scroll_pending = true;
+            cx.notify();
+            return;
+        }
+        self.following = false;
+        let offset = self.scroll.offset();
+        let max = self.scroll.max_offset();
+        let next_y = (offset.y - px(delta as f32 * 48.0)).clamp(-max.y, px(0.0));
+        self.scroll.set_offset(point(offset.x, next_y));
+        cx.notify();
+    }
+
     /// Puts the playing line a little above the middle, where Electron scrolls it.
     fn scroll_to_active(&mut self) {
         if !self.following {

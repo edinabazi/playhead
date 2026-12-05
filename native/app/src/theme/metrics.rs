@@ -33,8 +33,10 @@ pub const TITLEBAR_INSET: f32 = TRAFFIC_LIGHT_Y + 27.0;
 pub const ROW_INSET: f32 = SPACE_5;
 /// A track row, with `ART_ROW` artwork.
 pub const ROW_TRACK: f32 = 56.0;
-/// The sidebar column, its floating card included.
+/// The sidebar column, its floating card included (also the minimum width when resizing).
 pub const SIDEBAR_COLUMN: f32 = 236.0;
+/// Maximum sidebar column width when dragged wider (+100 px over the default minimum).
+pub const SIDEBAR_MAX_COLUMN: f32 = SIDEBAR_COLUMN + 100.0;
 /// How far the sidebar's card sits in from the window's edges.
 pub const SIDEBAR_INSET: f32 = SPACE_3;
 pub const ART_ROW: f32 = 40.0;

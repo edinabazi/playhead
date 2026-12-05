@@ -50,6 +50,10 @@ pub struct Palette {
     pub scrim: Hsla,
     /// A destructive action's word. Never a fill.
     pub danger: Hsla,
+    /// Brand yellow for enabled/active player states (`#ffff00` in dark, high-contrast gold in light).
+    pub brand: Hsla,
+    /// Text and icons on a `brand` fill (e.g. Repeat-1 badge).
+    pub on_brand: Hsla,
     /// `shadow-floating` and `shadow-overlay`: their colour; offsets live in `metrics`.
     pub shadow_floating: Hsla,
     pub shadow_overlay: Hsla,
@@ -84,6 +88,8 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
     glass: hexa(0x2222_22f5),
     scrim: hexa(0x0000_0080),
     danger: hex(0xff6467),
+    brand: hex(0xffff00),
+    on_brand: hex(0x353500),
     shadow_floating: hexa(0x0000_0066),
     shadow_overlay: hexa(0x0000_008c),
     markers: [
@@ -112,6 +118,8 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     glass: hexa(0xffff_fff5),
     scrim: hexa(0x0000_0033),
     danger: hex(0xc62828),
+    brand: hex(0x8f7f00),
+    on_brand: hex(0xffffff),
     shadow_floating: hexa(0x0000_0024),
     shadow_overlay: hexa(0x0000_004d),
     // Darker so a marker's flag holds 3:1 on white.
@@ -202,6 +210,12 @@ pub fn scrim() -> Hsla {
 }
 pub fn danger() -> Hsla {
     palette().danger
+}
+pub fn brand() -> Hsla {
+    palette().brand
+}
+pub fn on_brand() -> Hsla {
+    palette().on_brand
 }
 
 /// A marker the person coloured, as a flag over the waveform.

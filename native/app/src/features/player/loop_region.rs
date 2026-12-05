@@ -66,8 +66,8 @@ pub fn overlay(
         .left(relative(left))
         .w(relative(width))
         .border_x_2()
-        .border_color(theme::alpha(theme::ink(), EDGE_ALPHA))
-        .bg(theme::alpha(theme::ink(), BAND_ALPHA))
+        .border_color(theme::alpha(theme::brand(), EDGE_ALPHA))
+        .bg(theme::alpha(theme::brand(), BAND_ALPHA))
         .child(edge("loop-start", LoopDrag::Start, drag))
         .child(edge("loop-end", LoopDrag::End, drag))
         .child(
@@ -81,9 +81,9 @@ pub fn overlay(
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .bg(theme::alpha(theme::ink(), CLEAR_ALPHA))
-                .hover(|button| button.bg(theme::ink()))
-                .child(icon(Icon::X, CLEAR_ICON, theme::on_ink()))
+                .bg(theme::alpha(theme::brand(), CLEAR_ALPHA))
+                .hover(|button| button.bg(theme::brand()))
+                .child(icon(Icon::X, CLEAR_ICON, theme::on_brand()))
                 .tooltip(move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
                 })

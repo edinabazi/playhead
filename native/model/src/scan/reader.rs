@@ -132,10 +132,12 @@ fn track_from_tags(
     };
     track.audio_format = Some(tags.container.unwrap_or_else(|| ext.to_uppercase()));
     track.sample_rate = tags.sample_rate.map(f64::from);
+    track.bit_depth = tags.bits_per_sample;
     track.bit_rate = tags.bit_rate;
     track.bpm = tags.bpm.filter(|b| *b != 0.0);
     track.bpm_source = track.bpm.map(|_| "metadata".into());
     track.replay_gain_db = tags.replay_gain_track_db.filter(|db| db.is_finite());
+    track.replay_gain_album_db = tags.replay_gain_album_db.filter(|db| db.is_finite());
     Ok(track)
 }
 
@@ -281,12 +283,12 @@ pub fn scan_folder(
         .map(|n| n.get())
         .unwrap_or(4)
         .min(8);
-    let mut walker = FolderWalker::start(
-        Path::new(folder_path),
-        extensions.iter().map(|e| e.to_lowercase()),
-        threads,
-    );
-    let mut files: Vec<FoundFile> = Vec::new();
+    let mut walk_extensions: Vec<String> = extensions.iter().map(|e| e.to_lowercase()).collect();
+    if !walk_extensions.iter().any(|e| e == ".cue") {
+        walk_extensions.push(".cue".into());
+    }
+    let mut walker = FolderWalker::start(Path::new(folder_path), walk_extensions, threads);
+    let mut all_files: Vec<FoundFile> = Vec::new();
     let mut last_report = Instant::now();
     loop {
         if cancel.load(Ordering::Relaxed) {
@@ -299,8 +301,8 @@ pub fn scan_folder(
                 WalkError::Cancelled => ScanError::Cancelled,
                 other => ScanError::Walk(other.to_string()),
             })?;
-        files.extend(step.files);
-        progress.discovered = files.len();
+        all_files.extend(step.files);
+        progress.discovered = all_files.len();
         progress.directories = step.directories;
         if last_report.elapsed() > Duration::from_millis(200) {
             last_report = Instant::now();
@@ -311,7 +313,17 @@ pub fn scan_folder(
         }
     }
     walker.stop();
+    let mut files: Vec<FoundFile> = Vec::with_capacity(all_files.len());
+    let mut cue_files: Vec<FoundFile> = Vec::new();
+    for f in all_files {
+        if extension(&f.path).eq_ignore_ascii_case("cue") {
+            cue_files.push(f);
+        } else {
+            files.push(f);
+        }
+    }
     files.sort_by(|a, b| cmp_paths_case_insensitive(&a.path, &b.path));
+    cue_files.sort_by(|a, b| cmp_paths_case_insensitive(&a.path, &b.path));
     progress.phase = ScanPhase::Reading;
     on_progress(progress);
 
@@ -354,7 +366,8 @@ pub fn scan_folder(
         progress.processed += batch.len();
         on_progress(progress);
     }
-    let tracks: Vec<LibraryTrack> = tracks.into_iter().flatten().collect();
+    let raw_tracks: Vec<LibraryTrack> = tracks.into_iter().flatten().collect();
+    let tracks = expand_cue_sheets(raw_tracks, &cue_files, &folder_id);
     let name = Path::new(folder_path)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -370,4 +383,89 @@ pub fn scan_folder(
         },
         tracks,
     })
+}
+
+/// Expands `.cue` sheets into virtual per-track entries and replaces their unsplit single-file
+/// backing audio track so lossless album rips appear as individual gapless tracks.
+fn expand_cue_sheets(
+    tracks: Vec<LibraryTrack>,
+    cue_files: &[FoundFile],
+    folder_id: &str,
+) -> Vec<LibraryTrack> {
+    if cue_files.is_empty() {
+        return tracks;
+    }
+    let by_path: HashMap<String, &LibraryTrack> =
+        tracks.iter().map(|t| (t.path.clone(), t)).collect();
+    let mut replaced_paths = std::collections::HashSet::new();
+    let mut cue_tracks_by_backing: HashMap<String, Vec<LibraryTrack>> = HashMap::new();
+
+    for cue_file in cue_files {
+        let Ok(sheet) = playhead_core::cue::parse_cue_file(Path::new(&cue_file.path)) else {
+            continue;
+        };
+        if sheet.tracks.len() < 2 {
+            continue;
+        }
+        for cue in sheet.tracks {
+            let audio_path = cue.audio_path.to_string_lossy().into_owned();
+            let Some(&backing) = by_path.get(&audio_path) else {
+                continue;
+            };
+            replaced_paths.insert(audio_path.clone());
+            let duration = match cue.end_seconds {
+                Some(end) => (end - cue.start_seconds).max(0.0),
+                None => (backing.duration - cue.start_seconds).max(0.0),
+            };
+            let virtual_id = make_id(&format!("{audio_path}#cue:{:02}", cue.track_number));
+            let virtual_track = LibraryTrack {
+                id: virtual_id,
+                source: backing.source.clone(),
+                path: audio_path.clone(),
+                file_name: backing.file_name.clone(),
+                file_size: backing.file_size,
+                file_modified_at: backing.file_modified_at,
+                title: cue.title,
+                artist: cue
+                    .artist
+                    .unwrap_or_else(|| backing.artist.clone()),
+                album: cue.album.or_else(|| backing.album.clone()),
+                album_artist: cue.album_artist.or_else(|| backing.album_artist.clone()),
+                genre: cue.genre.or_else(|| backing.genre.clone()),
+                track_number: Some(f64::from(cue.track_number)),
+                disk_number: cue.disc_number.map(f64::from).or(backing.disk_number),
+                year: cue.year.map(|y| y as f64).or(backing.year),
+                artwork: backing.artwork.clone(),
+                duration,
+                audio_format: backing.audio_format.clone(),
+                sample_rate: backing.sample_rate,
+                bit_depth: backing.bit_depth,
+                bit_rate: backing.bit_rate,
+                replay_gain_db: backing.replay_gain_db,
+                replay_gain_album_db: backing.replay_gain_album_db,
+                cue_start: Some(cue.start_seconds),
+                cue_end: cue.end_seconds,
+                metadata_version: Some(METADATA_VERSION),
+                folder_id: folder_id.to_string(),
+                ..Default::default()
+            };
+            cue_tracks_by_backing
+                .entry(audio_path)
+                .or_default()
+                .push(virtual_track);
+        }
+    }
+
+    if replaced_paths.is_empty() {
+        return tracks;
+    }
+    let mut expanded = Vec::with_capacity(tracks.len());
+    for track in tracks {
+        if let Some(virtuals) = cue_tracks_by_backing.remove(&track.path) {
+            expanded.extend(virtuals);
+        } else if !replaced_paths.contains(&track.path) {
+            expanded.push(track);
+        }
+    }
+    expanded
 }

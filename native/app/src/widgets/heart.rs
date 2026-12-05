@@ -92,7 +92,7 @@ impl RenderOnce for FavoriteHeart {
         if frame.animating {
             window.request_animation_frame();
         }
-        let color = if loved { theme::ink() } else { theme::muted() };
+        let color = if loved { theme::brand() } else { theme::muted() };
         let label = if loved {
             "Remove from Loved"
         } else {
@@ -108,18 +108,18 @@ impl RenderOnce for FavoriteHeart {
                 .size(px(size))
                 .rounded_full()
                 .border_1()
-                .border_color(theme::alpha(theme::ink(), RING_ALPHA))
+                .border_color(theme::alpha(theme::brand(), RING_ALPHA))
                 .opacity(opacity)
         });
         let sparks = frame.sparks.iter().map(|spark| {
-            let glow = theme::alpha(theme::ink(), GLOW_ALPHA);
+            let glow = theme::alpha(theme::brand(), GLOW_ALPHA);
             div()
                 .absolute()
                 .left(px(center + spark.x - spark.size / 2.0))
                 .top(px(center + spark.y - spark.size / 2.0))
                 .size(px(spark.size))
                 .rounded_full()
-                .bg(theme::ink())
+                .bg(theme::brand())
                 .opacity(spark.opacity)
                 .shadow(vec![
                     BoxShadow::new(px(0.0), px(0.0), glow).blur_radius(px(GLOW_BLUR))
@@ -153,8 +153,9 @@ impl RenderOnce for FavoriteHeart {
                             color,
                         )
                         .when(!self.disabled, |icon| {
-                            icon.group_hover("favorite-heart", |style| {
-                                style.text_color(theme::ink())
+                            let hover = if loved { theme::brand() } else { theme::ink() };
+                            icon.group_hover("favorite-heart", move |style| {
+                                style.text_color(hover)
                             })
                         }),
                     ),

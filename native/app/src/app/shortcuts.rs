@@ -20,6 +20,8 @@ actions!(
         VolumeDownLong,
         PreviousRow,
         NextRow,
+        PreviousRowFast,
+        NextRowFast,
         PlaySelected,
         ToggleSelectedFavorite,
         AddMarker,
@@ -27,13 +29,14 @@ actions!(
         ToggleQueue,
         OpenSearch,
         OpenSettings,
+        CloseLyrics,
     ]
 );
 
 pub const CONTEXT: &str = "PlayheadApp";
 
 pub fn bind(cx: &mut App) {
-    let when = Some("PlayheadApp && !Input");
+    let when = Some("PlayheadApp && !Dialog && !Input");
     cx.bind_keys([
         KeyBinding::new("space", TogglePlayback, when),
         KeyBinding::new("left", SeekBack, when),
@@ -46,8 +49,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new(primary_key!("shift-down"), VolumeDownLong, when),
         KeyBinding::new("up", PreviousRow, when),
         KeyBinding::new("down", NextRow, when),
-        KeyBinding::new("shift-up", PreviousRow, when),
-        KeyBinding::new("shift-down", NextRow, when),
+        KeyBinding::new("shift-up", PreviousRowFast, when),
+        KeyBinding::new("shift-down", NextRowFast, when),
         KeyBinding::new("enter", PlaySelected, when),
         KeyBinding::new("l", ToggleSelectedFavorite, when),
         KeyBinding::new("m", AddMarker, when),
@@ -56,6 +59,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new(primary_key!("k"), OpenSearch, Some(CONTEXT)),
         KeyBinding::new(primary_key!("f"), OpenSearch, Some(CONTEXT)),
         KeyBinding::new(primary_key!(","), OpenSettings, Some(CONTEXT)),
+        KeyBinding::new("escape", CloseLyrics, when),
     ]);
 }
 
@@ -89,14 +93,22 @@ impl PlayheadApp {
         });
     }
 
-    fn adjacent(&mut self, direction: i32, cx: &mut Context<Self>) {
+    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
         let Ok(views) = &self.views else { return };
-        let (list, selected) = views
+        if views.lyrics.read(cx).is_open() {
+            views
+                .lyrics_panel
+                .update(cx, |panel, cx| panel.step_line(delta, cx));
+            return;
+        }
+        let playing = views
+            .playback
+            .read(cx)
+            .track()
+            .map(|track| track.id.clone());
+        views
             .tracks
-            .update(cx, |tracks, cx| tracks.ids_and_selection(cx));
-        views.playback.update(cx, |playback, cx| {
-            playback.play_adjacent(&list, selected.as_deref(), direction, cx)
-        });
+            .update(cx, |tracks, cx| tracks.move_selection(delta, playing.as_deref(), cx));
     }
 
     fn play_selected(&mut self, cx: &mut Context<Self>) {
@@ -162,8 +174,10 @@ impl PlayheadApp {
             .on_action(cx.listener(|this, _: &VolumeDown, _, cx| this.volume(-1.0, cx)))
             .on_action(cx.listener(|this, _: &VolumeUpLong, _, cx| this.volume(2.0, cx)))
             .on_action(cx.listener(|this, _: &VolumeDownLong, _, cx| this.volume(-2.0, cx)))
-            .on_action(cx.listener(|this, _: &PreviousRow, _, cx| this.adjacent(-1, cx)))
-            .on_action(cx.listener(|this, _: &NextRow, _, cx| this.adjacent(1, cx)))
+            .on_action(cx.listener(|this, _: &PreviousRow, _, cx| this.move_selection(-1, cx)))
+            .on_action(cx.listener(|this, _: &NextRow, _, cx| this.move_selection(1, cx)))
+            .on_action(cx.listener(|this, _: &PreviousRowFast, _, cx| this.move_selection(-10, cx)))
+            .on_action(cx.listener(|this, _: &NextRowFast, _, cx| this.move_selection(10, cx)))
             .on_action(cx.listener(|this, _: &PlaySelected, _, cx| this.play_selected(cx)))
             .on_action(
                 cx.listener(|this, _: &ToggleSelectedFavorite, _, cx| this.favorite_selected(cx)),
@@ -188,6 +202,16 @@ impl PlayheadApp {
             .on_action(
                 cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &CloseLyrics, _, cx| {
+                if !this.dialogs.is_empty() {
+                    return;
+                }
+                if let Ok(views) = &this.views {
+                    if views.lyrics.read(cx).is_open() {
+                        views.lyrics.update(cx, |lyrics, cx| lyrics.toggle(cx));
+                    }
+                }
+            }))
     }
 }
 

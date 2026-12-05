@@ -7,7 +7,7 @@ mod layout;
 mod reorder;
 mod resize;
 mod row;
-mod row_menu;
+pub mod row_menu;
 mod track_list;
 
 pub use drag::DraggedTracks;

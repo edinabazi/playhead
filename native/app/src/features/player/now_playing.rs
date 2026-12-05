@@ -5,8 +5,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, prelude::*, px, App, Bounds, ClickEvent, IntoElement, ParentElement, Pixels, RenderOnce,
-    Styled, Window,
+    div, prelude::*, px, App, Bounds, ClickEvent, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, RenderOnce, Styled, Window,
 };
 use playhead_model::motion::buttons::IconMotion;
 use playhead_model::records::LibraryTrack;
@@ -26,12 +26,14 @@ pub const TOOL_BUTTON: f32 = 36.0;
 const TOOL_ICON: f32 = 19.0;
 
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+type ContextMenuHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 
 pub struct NowPlayingActions {
     pub sound: Handler,
     pub levels: Handler,
     pub lyrics: Handler,
     pub favorite: Handler,
+    pub context_menu: ContextMenuHandler,
 }
 
 #[derive(IntoElement)]
@@ -63,6 +65,7 @@ impl RenderOnce for NowPlaying {
             levels,
             lyrics,
             favorite,
+            context_menu,
         } = self.actions;
         let anchor = self.sound_anchor;
         let sound_tooltip = if self.sound_active {
@@ -83,6 +86,9 @@ impl RenderOnce for NowPlaying {
                     .min_w_0()
                     .items_center()
                     .gap(px(theme::SPACE_5))
+                    .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                        context_menu(event, window, cx);
+                    })
                     .child(track_info::cover(&frame))
                     .child(track_info::title(&frame)),
             )

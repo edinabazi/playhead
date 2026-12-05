@@ -47,6 +47,11 @@ pub fn play_button(
     let now = motion::now();
     let reduced = motion::reduced(cx);
     state.update(cx, |state, _| {
+        if !enabled {
+            state.press.hovered = false;
+            state.press.pressed = false;
+            state.icon_hovered = false;
+        }
         let press = &state.press;
         let gesture = if enabled {
             Gesture::of(false, press.hovered, press.pressed)
@@ -69,6 +74,7 @@ pub fn play_button(
     let morph = read.morph.value(now);
     let diameter = SIZE * scale;
     let label = if playing { "Pause" } else { "Play" };
+    let sync = state.clone();
     let mut button = div()
         .id("play")
         .relative()
@@ -76,6 +82,26 @@ pub fn play_button(
         .flex_none()
         .size(px(SIZE))
         .when(!enabled, |button| button.opacity(DISABLED_OPACITY))
+        .child(
+            canvas(
+                move |bounds, window, cx| {
+                    if !bounds.contains(&window.mouse_position()) {
+                        let stuck = sync.read(cx);
+                        if stuck.press.hovered || stuck.press.pressed || stuck.icon_hovered {
+                            sync.update(cx, |state, _| {
+                                state.press.hovered = false;
+                                state.press.pressed = false;
+                                state.icon_hovered = false;
+                            });
+                            window.request_animation_frame();
+                        }
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
         .child(
             div()
                 .absolute()
@@ -102,13 +128,20 @@ pub fn play_button(
         };
         let (enter, leave) = (
             set(|s| s.press.hovered = true),
-            set(|s| s.press.hovered = false),
+            set(|s| {
+                s.press.hovered = false;
+                s.icon_hovered = false;
+            }),
         );
         let (down, up) = (
             set(|s| s.press.pressed = true),
             set(|s| s.press.pressed = false),
         );
-        let up_out = set(|s| s.press.pressed = false);
+        let up_out = set(|s| {
+            s.press.pressed = false;
+            s.press.hovered = false;
+            s.icon_hovered = false;
+        });
         button = button
             .on_hover(move |hovered, _, cx| if *hovered { enter(cx) } else { leave(cx) })
             .on_mouse_down(MouseButton::Left, move |_, _, cx| down(cx))

@@ -42,8 +42,7 @@ impl PlaybackStore {
                 .find(|item| item.id == item_id)
                 .map(|item| item.track_id.clone())
         };
-        let Some(track) = track_id.and_then(|id| self.library.read(cx).store().track(&id).ok()?)
-        else {
+        let Some(track) = track_id.and_then(|id| self.lookup_track(&id, cx)) else {
             return;
         };
         let item_id = item_id.to_string();

@@ -8,6 +8,7 @@ pub mod dlna;
 pub mod media_server;
 
 use std::path::Path;
+#[cfg(not(target_os = "macos"))]
 use std::thread;
 use std::time::Duration;
 
@@ -77,19 +78,35 @@ pub struct CastTrackMeta {
     pub duration: f64,
 }
 
-/// Discovers both DLNA/UPnP and AirPlay speakers on the local network in parallel.
+/// Discovers network speakers on the local network.
+///
+/// On macOS, AirPlay 2 is handled natively through AVKit (`AVRoutePickerView` + `AVPlayer`), so
+/// LAN scanning only queries DLNA/UPnP renderers and avoids listing legacy AirPlay 1 entries or
+/// this Mac's own AirPlay Receiver.
 pub fn discover_devices(timeout: Duration) -> Vec<CastDevice> {
-    let dlna_handle = thread::spawn(move || dlna::discover(timeout));
-    let airplay_handle = thread::spawn(move || airplay::discover(timeout));
-    let mut devices = Vec::new();
-    if let Ok(found) = dlna_handle.join() {
-        devices.extend(found.into_iter().map(CastDevice::Dlna));
+    #[cfg(target_os = "macos")]
+    {
+        let mut devices: Vec<CastDevice> = dlna::discover(timeout)
+            .into_iter()
+            .map(CastDevice::Dlna)
+            .collect();
+        devices.sort_by_key(|a| a.name().to_lowercase());
+        devices
     }
-    if let Ok(found) = airplay_handle.join() {
-        devices.extend(found.into_iter().map(CastDevice::AirPlay));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let dlna_handle = thread::spawn(move || dlna::discover(timeout));
+        let airplay_handle = thread::spawn(move || airplay::discover(timeout));
+        let mut devices = Vec::new();
+        if let Ok(found) = dlna_handle.join() {
+            devices.extend(found.into_iter().map(CastDevice::Dlna));
+        }
+        if let Ok(found) = airplay_handle.join() {
+            devices.extend(found.into_iter().map(CastDevice::AirPlay));
+        }
+        devices.sort_by_key(|a| a.name().to_lowercase());
+        devices
     }
-    devices.sort_by_key(|a| a.name().to_lowercase());
-    devices
 }
 
 /// Manages an embedded LAN media server and sends playback commands to an active `CastDevice`.
@@ -236,6 +253,7 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
+    use std::thread;
 
     /// Reads one whole HTTP request: the headers, then exactly `Content-Length` bytes of body.
     /// A single `read` can return before the body arrives, which left the SOAP action out.

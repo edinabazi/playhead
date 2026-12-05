@@ -9,12 +9,13 @@ mod tools;
 
 pub use advanced::{AdvancedAction, Confirmation};
 pub use app::{
-    AppSettings, AppearanceSettings, EqualizerSettings, LastfmSettings, LibraryMode,
-    LibrarySettings, PlaybackSettings, SoundCloudSettings, ToggleSettings, EQ_BAND_COUNT,
+    AppSettings, AppearanceSettings, DeviceEqProfile, EqualizerSettings, LastfmSettings,
+    LibraryMode, LibrarySettings, PlaybackSettings, ReplayGainMode, SoundCloudSettings,
+    ToggleSettings, EQ_BAND_COUNT,
 };
 pub use draft::{
     footer_status, shortcut_sections, shortcuts, SettingsCategory, SettingsDraft, ShortcutRow,
-    FILE_FORMATS, SEEK_STEPS, TRANSPARENCY_RANGE, VOLUME_STEPS,
+    CROSSFADE_STEPS, FILE_FORMATS, SEEK_STEPS, TRANSPARENCY_RANGE, VOLUME_STEPS,
 };
 pub use look::{Appearance, ThemePreference};
 pub use session::{

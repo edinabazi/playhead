@@ -164,6 +164,38 @@ pub fn write_bpm(directory: &Path, track_id: &str, path: &str, entry: &BpmEntry)
     write_atomically_no_sync(&bpm_path(directory, track_id), json.as_bytes())
 }
 
+fn loudness_path(directory: &Path, track_id: &str) -> PathBuf {
+    directory.join(cache_file_name(track_id, ".loudness.json"))
+}
+
+/// Reads the cached integrated loudness (dB), or `None` when missing or the source file changed.
+pub fn read_loudness(directory: &Path, track_id: &str, path: &str) -> Option<f64> {
+    let source = source_stats(path).ok()?;
+    let raw = fs::read_to_string(loudness_path(directory, track_id)).ok()?;
+    let entry: Value = serde_json::from_str(&raw).ok()?;
+    let loudness_db = number(&entry, "loudnessDb")?;
+    let valid = number(&entry, "version") == Some(CACHE_VERSION)
+        && matches_source(&entry, source)
+        && loudness_db.is_finite();
+    valid.then_some(loudness_db)
+}
+
+/// Persists measured integrated loudness (dB) so Normalize volume applies instantly across launches.
+pub fn write_loudness(directory: &Path, track_id: &str, path: &str, loudness_db: f64) -> io::Result<()> {
+    if !loudness_db.is_finite() {
+        return Ok(());
+    }
+    let source = source_stats(path)?;
+    let json = format!(
+        "{{\"version\":1,\"size\":{},\"mtimeMs\":{},\"loudnessDb\":{}}}\n",
+        js_number(source.size),
+        js_number(source.mtime_ms),
+        js_number(loudness_db),
+    );
+    fs::create_dir_all(directory)?;
+    write_atomically_no_sync(&loudness_path(directory, track_id), json.as_bytes())
+}
+
 /// Fast check whether a fresh cached BPM exists, reusing known `(size, mtime_ms)` when available
 /// to avoid extra `stat()` syscalls on large or network libraries.
 pub fn has_valid_bpm(

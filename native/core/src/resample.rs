@@ -6,10 +6,31 @@ use rubato::{
     Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters, SincInterpolationType,
     WindowFunction,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
 
 const CHUNK_FRAMES: usize = 1024;
+
+/// Resampler filter precision when sample-rate conversion is needed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResamplerQuality {
+    /// 128-tap Blackman-Harris sinc (fast, transparent).
+    #[default]
+    Standard,
+    /// 256-tap Blackman-Harris2 sinc with 256x oversampling (audiophile steep stopband).
+    High,
+}
+
+impl ResamplerQuality {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::High => "High",
+        }
+    }
+}
 
 /// Converts an interleaved stream between sample rates. Input may arrive in chunks of any size;
 /// output is appended to the caller's buffer. The resampler's start-up delay is trimmed so output
@@ -78,19 +99,38 @@ impl StreamResampler {
 
     /// Like `new`, with an arbitrary ratio (output frames per input frame).
     pub fn with_ratio(ratio: f64, channels: usize, max_relative: f64) -> Result<Self> {
+        Self::with_ratio_quality(ratio, channels, max_relative, ResamplerQuality::Standard)
+    }
+
+    /// Like `with_ratio`, selecting either Standard (128-tap) or High (256-tap) sinc precision.
+    pub fn with_ratio_quality(
+        ratio: f64,
+        channels: usize,
+        max_relative: f64,
+        quality: ResamplerQuality,
+    ) -> Result<Self> {
         if !ratio.is_finite() || ratio <= 0.0 {
             return Err(CoreError::Other(format!("Invalid resampling ratio {ratio}")));
         }
         let channels = channels.max(1);
-        let inner = if ratio == 1.0 && max_relative <= 1.0 {
+        let inner = if (ratio - 1.0).abs() < 1e-12 && max_relative <= 1.0 {
             None
         } else {
-            let parameters = SincInterpolationParameters {
-                sinc_len: 128,
-                f_cutoff: Some(0.95),
-                interpolation: SincInterpolationType::Cubic,
-                oversampling_factor: 128,
-                window: WindowFunction::BlackmanHarris2,
+            let parameters = match quality {
+                ResamplerQuality::Standard => SincInterpolationParameters {
+                    sinc_len: 128,
+                    f_cutoff: Some(0.95),
+                    interpolation: SincInterpolationType::Cubic,
+                    oversampling_factor: 128,
+                    window: WindowFunction::BlackmanHarris2,
+                },
+                ResamplerQuality::High => SincInterpolationParameters {
+                    sinc_len: 256,
+                    f_cutoff: Some(0.96),
+                    interpolation: SincInterpolationType::Cubic,
+                    oversampling_factor: 256,
+                    window: WindowFunction::BlackmanHarris2,
+                },
             };
             Some(
                 Async::<f32>::new_sinc(
@@ -116,6 +156,11 @@ impl StreamResampler {
             input_frames_total: 0,
             output_frames_total: 0,
         })
+    }
+
+    /// True when the resampler is a bit-exact passthrough (no sample-rate conversion).
+    pub fn is_bypassed(&self) -> bool {
+        self.inner.is_none()
     }
 
     pub fn ratio(&self) -> f64 {
@@ -277,5 +322,45 @@ impl StreamResampler {
         output.extend_from_slice(&scratch[trim * channels..written * channels]);
         *output_total += (written - trim) as u64;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unity_ratio_is_bit_exact_passthrough() {
+        let mut r = StreamResampler::with_ratio_quality(1.0, 2, 1.0, ResamplerQuality::High).unwrap();
+        assert!(r.is_bypassed());
+        let input = vec![0.123_456f32, -0.654_321, 0.5, -0.25];
+        let mut out = Vec::new();
+        r.process(&input, &mut out).unwrap();
+        r.flush(&mut out).unwrap();
+        assert_eq!(out, input);
+    }
+
+    #[test]
+    fn high_quality_resamples_44100_to_96000_cleanly() {
+        let mut r = StreamResampler::with_ratio_quality(
+            96_000.0 / 44_100.0,
+            2,
+            1.0,
+            ResamplerQuality::High,
+        )
+        .unwrap();
+        assert!(!r.is_bypassed());
+        let frames = 4410;
+        let mut input = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let s = (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 44_100.0).sin() * 0.5;
+            input.push(s);
+            input.push(s);
+        }
+        let mut out = Vec::new();
+        r.process(&input, &mut out).unwrap();
+        r.flush(&mut out).unwrap();
+        let out_frames = out.len() / 2;
+        assert!((out_frames as isize - 9600).abs() <= 4, "got {out_frames} frames");
     }
 }

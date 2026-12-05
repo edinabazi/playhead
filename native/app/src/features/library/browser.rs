@@ -229,5 +229,6 @@ impl Render for LibraryBrowser {
         )
         .flex_1()
         .mx(px(-theme::ROW_INSET))
+        .pb(px(theme::SIDEBAR_INSET))
     }
 }

@@ -22,8 +22,63 @@ impl PlayheadApp {
             .update(cx, |toasts, cx| toasts.message(text, tone, cx));
     }
 
-    pub(super) fn not_yet(&self, what: &str, cx: &mut Context<Self>) {
-        self.toast(format!("{what} is not in this build yet."), Tone::Info, cx);
+    pub(super) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+        self.toast("Checking for updates…", Tone::Info, cx);
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        let ua_version = current.clone();
+        let task = cx.background_executor().spawn(async move {
+            let req = playhead_core::http_client::HttpRequest::get(
+                "https://api.github.com/repos/edinabazi/playhead/releases/latest",
+            )
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", format!("Playhead/{ua_version}"))
+            .timeout(std::time::Duration::from_secs(10));
+            let resp = playhead_core::http_client::send(&req).map_err(|e| e.to_string())?;
+            if resp.status == 404 {
+                return Ok::<_, String>(None);
+            }
+            if resp.status >= 400 {
+                return Err(format!("GitHub returned HTTP {}", resp.status));
+            }
+            let body: serde_json::Value =
+                serde_json::from_slice(&resp.body).map_err(|e| e.to_string())?;
+            let tag = body
+                .get("tag_name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim_start_matches('v')
+                .to_string();
+            let url = body
+                .get("html_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("https://github.com/edinabazi/playhead/releases/latest")
+                .to_string();
+            Ok(Some((tag, url)))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(Some((latest, url))) if !latest.is_empty() && is_newer_version(&latest, &current) => {
+                    this.toast(
+                        format!("Playhead v{latest} is available — opening release page."),
+                        Tone::Success,
+                        cx,
+                    );
+                    cx.open_url(&url);
+                }
+                Ok(_) => this.toast(
+                    format!("You're up to date (Playhead v{current})."),
+                    Tone::Success,
+                    cx,
+                ),
+                Err(err) => this.toast(
+                    format!("Could not check for updates: {err}"),
+                    Tone::Error,
+                    cx,
+                ),
+            });
+        })
+        .detach();
     }
 
     /// Opens the folder picker ("Add music folder") and scans what was picked.
@@ -227,4 +282,19 @@ impl PlayheadApp {
         let dialog = cx.new(|cx| DuplicatesDialog::new(&library, playback, window, cx));
         self.show_dialog(dialog, window, cx);
     }
+}
+
+fn is_newer_version(latest: &str, current: &str) -> bool {
+    let parse = |s: &str| -> (u32, u32, u32, bool) {
+        let (core, pre) = match s.split_once('-') {
+            Some((c, _)) => (c, true),
+            None => (s, false),
+        };
+        let mut parts = core.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+        let major = parts.next().unwrap_or(0);
+        let minor = parts.next().unwrap_or(0);
+        let patch = parts.next().unwrap_or(0);
+        (major, minor, patch, !pre)
+    };
+    parse(latest) > parse(current)
 }

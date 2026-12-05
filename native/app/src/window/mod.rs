@@ -5,7 +5,7 @@ mod frame;
 mod state;
 
 pub use drag::{drag_region, drag_root, no_drag};
-pub use frame::window_options;
+pub use frame::{resize_animated, window_options};
 pub use state::{frame_of, save_later};
 
 /// A keystroke with the primary shortcut modifier: ⌘ on macOS, Ctrl elsewhere.

@@ -12,6 +12,9 @@ pub fn file_manager_name() -> &'static str {
 }
 
 pub mod about;
+pub mod airplay;
+pub mod deep_link;
+pub mod discord;
 pub mod menu;
 pub mod now_playing;
 #[cfg(target_os = "windows")]

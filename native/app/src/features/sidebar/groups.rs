@@ -13,13 +13,14 @@ use super::item::{sidebar_empty, DropHandler, SidebarItem};
 use super::menus;
 use crate::widgets::pill::PillProbe;
 use super::view::{Sidebar, SidebarEvent};
-use crate::stores::LibraryStore;
+use crate::stores::{IntegrationsStore, LibraryStore};
 use crate::widgets::disclosure::Disclosure;
 use crate::widgets::Icon;
 
 pub struct GroupContext {
     pub sidebar: Entity<Sidebar>,
     pub library: Entity<LibraryStore>,
+    pub integrations: Entity<IntegrationsStore>,
     /// The group whose header is being dragged.
     pub dragged: Option<SidebarGroupId>,
     pub disclosures: HashMap<SidebarGroupId, Disclosure>,
@@ -76,7 +77,7 @@ pub fn render(
         SidebarGroupId::Library => library_group(collapsed, context, cx),
         SidebarGroupId::Playlists => playlists_group(collapsed, context, cx),
         SidebarGroupId::Tags => tags_group(collapsed, context, cx),
-        SidebarGroupId::Soundcloud => gpui_kit::Empty.into_any_element(),
+        SidebarGroupId::Soundcloud => soundcloud_group(collapsed, context, cx),
     }
 }
 
@@ -270,6 +271,72 @@ fn tags_group(collapsed: bool, context: &GroupContext, cx: &mut Context<Sidebar>
         .on_click(context.select(SelectedSource::new(SourceType::Tag, Some(tag.id.clone()))))
         .on_drop_tracks(context.add_dropped(CollectionKind::Tag, &tag.id));
         group = group.child(menus::tag_menu(item, &tag.id, context));
+    }
+    group.into_any_element()
+}
+
+fn soundcloud_group(
+    collapsed: bool,
+    context: &GroupContext,
+    cx: &mut Context<Sidebar>,
+) -> AnyElement {
+    let selected = context.library.read(cx).shell().selected_source.clone();
+    let integrations_entity = context.integrations.clone();
+    let refresh: ClickHandler = Box::new(move |_, _, cx| {
+        integrations_entity.update(cx, |store, cx| store.refresh_soundcloud_collections(cx));
+    });
+    let group = SidebarGroup::new(
+        "soundcloud",
+        "SoundCloud",
+        collapsed,
+        context.toggle(SidebarGroupId::Soundcloud),
+    );
+    let mut group = context
+        .group(SidebarGroupId::Soundcloud, group)
+        .action(GroupAction::new(
+            "Refresh SoundCloud",
+            Icon::RefreshCw,
+            refresh,
+        ));
+    let integrations = context.integrations.read(cx);
+    let collections = integrations.soundcloud_collections();
+    if collections.is_empty() {
+        let label = if integrations.soundcloud_collections_loading() {
+            "Loading SoundCloud…"
+        } else if integrations.soundcloud_collections_error().is_some() {
+            "Couldn't load SoundCloud"
+        } else {
+            "No SoundCloud collections"
+        };
+        return group.child(sidebar_empty(label)).into_any_element();
+    }
+    for col in collections {
+        let row_icon = match col.id.as_str() {
+            "liked-tracks" => Icon::HeartFilled,
+            "uploads" => Icon::Upload,
+            "feed" => Icon::RadioTower,
+            id if id.starts_with("playlist:") => Icon::ListMusic,
+            _ => Icon::Music,
+        };
+        let mut item = SidebarItem::new(
+            gpui_kit::SharedString::from(format!("sc-{}", col.id)),
+            row_icon,
+            col.title.clone(),
+        )
+        .pill(&context.pill)
+        .active(is_source(
+            selected.as_ref(),
+            SourceType::Soundcloud,
+            Some(&col.id),
+        ))
+        .on_click(context.select(SelectedSource::new(
+            SourceType::Soundcloud,
+            Some(col.id.clone()),
+        )));
+        if let Some(count) = col.track_count {
+            item = item.detail(count.to_string());
+        }
+        group = group.child(item);
     }
     group.into_any_element()
 }

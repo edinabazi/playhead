@@ -1,17 +1,22 @@
 //! The Playback, Appearance and Integrations panes, as headed sections of floating rows.
 
 use gpui_kit::{
-    div, prelude::*, AnyElement, App, Context, IntoElement, ParentElement, Styled, Window,
+    div, prelude::*, px, AnyElement, App, Context, IntoElement, MouseButton, ParentElement, Styled,
+    Window,
 };
+use playhead_core::resample::ResamplerQuality;
 use playhead_model::actions::Change;
 use playhead_model::settings::{
-    footer_status, AppSettings, PlaybackSettings, PlayerTools, ThemePreference, SEEK_STEPS,
-    VOLUME_STEPS,
+    footer_status, AppSettings, PlaybackSettings, PlayerTools, ReplayGainMode, ThemePreference,
+    CROSSFADE_STEPS, SEEK_STEPS, VOLUME_STEPS,
 };
 use playhead_model::shell::ShellKey;
 
 use super::dialog::SettingsDialog;
 use super::rows::{body, footer, row, section, section_with, segmented_row, switch_row, text};
+use crate::theme;
+use crate::widgets::field::Field;
+use crate::widgets::{Button, ButtonVariant};
 
 /// Seek and volume steps share a segment width; the theme's words are longer.
 const STEP_WIDTH: f32 = 52.0;
@@ -70,6 +75,15 @@ pub fn playback(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyE
         ),
     ];
     let playing = vec![
+        segmented_row(
+            "crossfade",
+            "Crossfade",
+            "Gapless when off, or blend tracks",
+            CROSSFADE_STEPS.map(|(label, _)| label),
+            index_of(&CROSSFADE_STEPS, playback.crossfade_seconds),
+            44.0,
+            step(&CROSSFADE_STEPS, |p, v| p.crossfade_seconds = v, cx),
+        ),
         switch_row(
             "normalize-volume",
             "Normalise volume",
@@ -99,9 +113,75 @@ pub fn playback(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyE
             toggle(|p| &mut p.skip_unavailable_tracks, cx),
         ),
     ];
+    let mut engine = Vec::new();
+    if playhead_core::coreaudio_hal::is_supported() {
+        engine.push(switch_row(
+            "exclusive-mode",
+            "Exclusive mode (Hog)",
+            "Direct hardware DAC access on wired outputs; mutes other apps while playing",
+            playback.exclusive_mode,
+            toggle(|p| &mut p.exclusive_mode, cx),
+        ));
+        engine.push(switch_row(
+            "auto-sample-rate",
+            "Auto sample-rate switching",
+            "Match wired DAC clock to each track's native rate (skipped on Bluetooth)",
+            playback.auto_sample_rate,
+            toggle(|p| &mut p.auto_sample_rate, cx),
+        ));
+    }
+    let rg_mode_index = usize::from(playback.replay_gain_mode == ReplayGainMode::Album);
+    let entity_rg = cx.entity();
+    engine.push(segmented_row(
+        "replaygain-mode",
+        "Normalisation mode",
+        "Track evens each song; Album keeps album dynamics",
+        ["Track", "Album"],
+        rg_mode_index,
+        62.0,
+        move |index: usize, _, cx| {
+            let mode = if index == 1 {
+                ReplayGainMode::Album
+            } else {
+                ReplayGainMode::Track
+            };
+            entity_rg.update(cx, |this, cx| {
+                this.edit(cx, |draft| draft.playback.replay_gain_mode = mode)
+            });
+        },
+    ));
+    engine.push(switch_row(
+        "memory-play",
+        "Memory play",
+        "Pre-load local tracks into RAM before playback",
+        playback.memory_play,
+        toggle(|p| &mut p.memory_play, cx),
+    ));
+    let resampler_index = usize::from(playback.resampler_quality == ResamplerQuality::High);
+    let entity_resampler = cx.entity();
+    engine.push(segmented_row(
+        "resampler-quality",
+        "Resampler quality",
+        "Sinc filter precision when rate conversion is required",
+        ["Standard", "High"],
+        resampler_index,
+        74.0,
+        move |index: usize, _, cx| {
+            let quality = if index == 1 {
+                ResamplerQuality::High
+            } else {
+                ResamplerQuality::Standard
+            };
+            entity_resampler.update(cx, |this, cx| {
+                this.edit(cx, |draft| draft.playback.resampler_quality = quality)
+            });
+        },
+    ));
+
     let sections = vec![
         section("Keyboard", keyboard).into_any_element(),
         section("Playing", playing).into_any_element(),
+        section("Audio engine", engine).into_any_element(),
     ];
     pane(
         body("playback-pane", sections),
@@ -270,12 +350,21 @@ fn tool_row(
     })
 }
 
-/// Connection status and the switches that already exist in settings. Signing in to Last.fm
-/// and SoundCloud arrives with the integrations milestone; these switches save at once, as in
-/// Electron, so this pane has no footer.
+/// Last.fm, Discord and SoundCloud connection controls and switches. Changes here take effect
+/// immediately, so this pane has no Save footer.
 pub fn integrations(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
     let settings = this.saved(cx).clone();
     let library = this.library.clone();
+    let integrations = this.integrations.clone();
+    let (lastfm_status, lastfm_busy, sc_status, sc_busy) = {
+        let store = integrations.read(cx);
+        (
+            store.lastfm().clone(),
+            store.lastfm_busy(),
+            store.soundcloud().clone(),
+            store.soundcloud_busy(),
+        )
+    };
     let save = move |edit: fn(&mut AppSettings, bool)| {
         let library = library.clone();
         move |checked: &bool, _: &mut Window, cx: &mut App| {
@@ -288,49 +377,232 @@ pub fn integrations(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> 
             });
         }
     };
-    let status = |title: &'static str, description: &'static str| {
-        row(text(title, description), None).into_any_element()
+
+    // --- Last.fm account row ---
+    let lastfm_row = if lastfm_status.connected {
+        let user = lastfm_status
+            .username
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Last.fm");
+        let desc = if lastfm_status.queued_actions > 0 {
+            format!(
+                "Connected as {user} · {} queued",
+                lastfm_status.queued_actions
+            )
+        } else {
+            format!("Connected as {user}")
+        };
+        let store = integrations.clone();
+        let control = Button::new("lastfm-disconnect", "Disconnect")
+            .variant(ButtonVariant::Secondary)
+            .disabled(lastfm_busy)
+            .on_click(move |_, _, cx| {
+                store.update(cx, |s, cx| s.disconnect_lastfm(cx));
+            })
+            .into_any_element();
+        row(text("Account", desc), Some(control)).into_any_element()
+    } else if lastfm_status.pending_auth {
+        let desc = lastfm_status.last_error.clone().unwrap_or_else(|| {
+            "Approve Playhead in your browser, then click Finish connecting.".into()
+        });
+        let store_cancel = integrations.clone();
+        let store_finish = integrations.clone();
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_2))
+            .child(
+                Button::new("lastfm-cancel", "Cancel")
+                    .variant(ButtonVariant::Ghost)
+                    .disabled(lastfm_busy)
+                    .on_click(move |_, _, cx| {
+                        store_cancel.update(cx, |s, cx| s.cancel_lastfm_auth(cx));
+                    }),
+            )
+            .child(
+                Button::new(
+                    "lastfm-finish",
+                    if lastfm_busy {
+                        "Connecting…"
+                    } else {
+                        "Finish connecting"
+                    },
+                )
+                .variant(ButtonVariant::Primary)
+                .disabled(lastfm_busy)
+                .on_click(move |_, _, cx| {
+                    store_finish.update(cx, |s, cx| s.complete_lastfm_auth(cx));
+                }),
+            )
+            .into_any_element();
+        row(text("Account", desc), Some(controls)).into_any_element()
+    } else {
+        let desc = lastfm_status
+            .last_error
+            .clone()
+            .unwrap_or_else(|| "Not connected".into());
+        let store = integrations.clone();
+        let control = Button::new(
+            "lastfm-connect",
+            if lastfm_busy {
+                "Opening…"
+            } else {
+                "Connect"
+            },
+        )
+        .variant(ButtonVariant::Secondary)
+        .disabled(lastfm_busy)
+        .on_click(move |_, _, cx| {
+            store.update(cx, |s, cx| s.start_lastfm_auth(cx));
+        })
+        .into_any_element();
+        row(text("Account", desc), Some(control)).into_any_element()
     };
-    let sections = vec![
-        section(
-            "Last.fm",
-            vec![
-                status("Account", "Not connected"),
-                switch_row(
-                    "lastfm-scrobble",
-                    "Scrobble plays",
-                    "Send finished plays to Last.fm",
-                    settings.lastfm.scrobbling_enabled,
-                    save(|settings, on| settings.lastfm.scrobbling_enabled = on),
-                ),
-            ],
+
+    // --- SoundCloud rows ---
+    let mut soundcloud_rows = Vec::new();
+    if sc_status.connected {
+        let desc = match sc_status.username.as_deref().filter(|s| !s.is_empty()) {
+            Some(user) => format!("Connected as {user}"),
+            None => "Connected".into(),
+        };
+        let store = integrations.clone();
+        let control = Button::new("soundcloud-disconnect", "Disconnect")
+            .variant(ButtonVariant::Secondary)
+            .disabled(sc_busy)
+            .on_click(move |_, _, cx| {
+                store.update(cx, |s, cx| s.disconnect_soundcloud(cx));
+            })
+            .into_any_element();
+        soundcloud_rows.push(row(text("Account", desc), Some(control)).into_any_element());
+    } else if sc_status.pending_auth {
+        let desc = sc_status
+            .last_error
+            .clone()
+            .unwrap_or_else(|| "Waiting for browser sign-in…".into());
+        let store_cancel = integrations.clone();
+        let store_retry = integrations.clone();
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_2))
+            .child(
+                Button::new("soundcloud-cancel", "Cancel")
+                    .variant(ButtonVariant::Ghost)
+                    .disabled(sc_busy)
+                    .on_click(move |_, _, cx| {
+                        store_cancel.update(cx, |s, cx| s.cancel_soundcloud_auth(cx));
+                    }),
+            )
+            .child(
+                Button::new("soundcloud-reopen", "Open again")
+                    .variant(ButtonVariant::Secondary)
+                    .disabled(sc_busy)
+                    .on_click(move |_, _, cx| {
+                        store_retry.update(cx, |s, cx| s.start_soundcloud_auth(cx));
+                    }),
+            )
+            .into_any_element();
+        soundcloud_rows.push(row(text("Account", desc), Some(controls)).into_any_element());
+
+        let input = this.soundcloud_callback_input.clone();
+        let store_complete = integrations.clone();
+        let input_for_click = input.clone();
+        let paste_row = div()
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_3))
+            .px(px(theme::SPACE_5))
+            .py(px(theme::SPACE_4))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(text(
+                "Manual callback",
+                "If your browser didn't hand off playhead:// automatically, paste the redirect URL or code here.",
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_2))
+                    .child(div().flex_1().min_w_0().child(Field::new(&input).compact()))
+                    .child(
+                        Button::new(
+                            "soundcloud-complete",
+                            if sc_busy { "Connecting…" } else { "Complete" },
+                        )
+                        .variant(ButtonVariant::Primary)
+                        .disabled(sc_busy)
+                        .on_click(move |_, window, cx| {
+                            let value = input_for_click.read(cx).value().to_string();
+                            if !value.trim().is_empty() {
+                                input_for_click.update(cx, |state, cx| {
+                                    state.set_value("", window, cx);
+                                });
+                                store_complete.update(cx, |s, cx| {
+                                    s.complete_soundcloud_auth(value, cx);
+                                });
+                            }
+                        }),
+                    ),
+            )
+            .into_any_element();
+        soundcloud_rows.push(paste_row);
+    } else {
+        let desc = sc_status
+            .last_error
+            .clone()
+            .unwrap_or_else(|| "Not connected".into());
+        let store = integrations.clone();
+        let control = Button::new(
+            "soundcloud-connect",
+            if sc_busy { "Opening…" } else { "Connect" },
         )
-        .into_any_element(),
-        section(
-            "Discord",
-            vec![switch_row(
-                "discord",
-                "Show in Discord",
-                "What you're playing, as your status",
-                settings.discord.enabled,
-                save(|settings, on| settings.discord.enabled = on),
-            )],
-        )
-        .into_any_element(),
-        section(
-            "SoundCloud",
-            vec![
-                status("Account", "Not connected"),
-                switch_row(
-                    "soundcloud-enabled",
-                    "Show SoundCloud in the sidebar",
-                    "Your SoundCloud collections",
-                    settings.soundcloud.enabled,
-                    save(|settings, on| settings.soundcloud.enabled = on),
-                ),
-            ],
-        )
-        .into_any_element(),
-    ];
+        .variant(ButtonVariant::Secondary)
+        .disabled(sc_busy)
+        .on_click(move |_, _, cx| {
+            store.update(cx, |s, cx| s.start_soundcloud_auth(cx));
+        })
+        .into_any_element();
+        soundcloud_rows.push(row(text("Account", desc), Some(control)).into_any_element());
+    }
+    soundcloud_rows.push(switch_row(
+        "soundcloud-enabled",
+        "Show SoundCloud in the sidebar",
+        "Your SoundCloud collections",
+        settings.soundcloud.enabled,
+        save(|settings, on| settings.soundcloud.enabled = on),
+    ));
+
+    let mut sections = vec![section(
+        "Last.fm",
+        vec![
+            lastfm_row,
+            switch_row(
+                "lastfm-scrobble",
+                "Scrobble plays",
+                "Send finished plays to Last.fm",
+                settings.lastfm.scrobbling_enabled,
+                save(|settings, on| settings.lastfm.scrobbling_enabled = on),
+            ),
+        ],
+    )
+    .into_any_element()];
+    if playhead_core::discord::is_configured() {
+        sections.push(
+            section(
+                "Discord",
+                vec![switch_row(
+                    "discord",
+                    "Show in Discord",
+                    "What you're playing, as your status",
+                    settings.discord.enabled,
+                    save(|settings, on| settings.discord.enabled = on),
+                )],
+            )
+            .into_any_element(),
+        );
+    }
+    sections.push(section("SoundCloud", soundcloud_rows).into_any_element());
     body("integrations-pane", sections)
 }

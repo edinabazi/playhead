@@ -128,6 +128,7 @@ enum Field {
     Comment,
     Bpm,
     ReplayGainTrackGain,
+    ReplayGainAlbumGain,
     TotalTracks,
     TotalDiscs,
 }
@@ -166,6 +167,7 @@ fn field_for(tag_type: TagType, id: &str) -> Option<Field> {
             "TBPM" => Bpm,
             "TYER" => Year,
             "TXXX:REPLAYGAIN_TRACK_GAIN" => ReplayGainTrackGain,
+            "TXXX:REPLAYGAIN_ALBUM_GAIN" => ReplayGainAlbumGain,
             _ => return None,
         },
         TagType::Id3v22 => match id {
@@ -198,6 +200,7 @@ fn field_for(tag_type: TagType, id: &str) -> Option<Field> {
             "©CMT" | "©COM" | "----:COM.APPLE.ITUNES:NOTES" => Comment,
             "TMPO" => Bpm,
             "----:COM.APPLE.ITUNES:REPLAYGAIN_TRACK_GAIN" => ReplayGainTrackGain,
+            "----:COM.APPLE.ITUNES:REPLAYGAIN_ALBUM_GAIN" => ReplayGainAlbumGain,
             "----:COM.APPLE.ITUNES:ARTISTS" => Artists,
             _ => return None,
         },
@@ -218,6 +221,7 @@ fn field_for(tag_type: TagType, id: &str) -> Option<Field> {
             "DISCTOTAL" | "TOTALDISCS" => TotalDiscs,
             "BPM" => Bpm,
             "REPLAYGAIN_TRACK_GAIN" => ReplayGainTrackGain,
+            "REPLAYGAIN_ALBUM_GAIN" => ReplayGainAlbumGain,
             _ => return None,
         },
         TagType::Ape => match id {
@@ -235,6 +239,7 @@ fn field_for(tag_type: TagType, id: &str) -> Option<Field> {
             "COMMENT" => Comment,
             "BPM" => Bpm,
             "REPLAYGAIN_TRACK_GAIN" => ReplayGainTrackGain,
+            "REPLAYGAIN_ALBUM_GAIN" => ReplayGainAlbumGain,
             _ => return None,
         },
         TagType::Exif => match id {
@@ -287,6 +292,7 @@ pub struct Collected {
     pub year: Option<i64>,
     pub bpm: Option<f64>,
     pub replay_gain_track_db: Option<f64>,
+    pub replay_gain_album_db: Option<f64>,
     pub picture: Option<Vec<u8>>,
     pub tag_types: Vec<TagType>,
     pub raw_lyrics: Vec<String>,
@@ -316,6 +322,7 @@ pub struct Collector {
     year: Option<f64>,
     bpm: Option<f64>,
     replay_gain_db: Option<f64>,
+    replay_gain_album_db: Option<f64>,
     raw_lyrics: Vec<String>,
     sync_lyrics: Vec<SyncLyricsTag>,
     native_tags: Vec<(String, String)>,
@@ -460,12 +467,16 @@ impl Collector {
                     self.year = Some(year);
                 }
             }
-            Field::ReplayGainTrackGain => {
+            Field::ReplayGainTrackGain | Field::ReplayGainAlbumGain => {
                 // A number here made music-metadata throw; such files never reach this point.
                 let Value::Text(text) = value else { return };
                 let db = to_db(&text);
                 if self.can_set(field, priority) {
-                    self.replay_gain_db = Some(db);
+                    if field == Field::ReplayGainTrackGain {
+                        self.replay_gain_db = Some(db);
+                    } else {
+                        self.replay_gain_album_db = Some(db);
+                    }
                 }
             }
             Field::Title | Field::Album => {
@@ -612,6 +623,7 @@ impl Collector {
                 .map(|year| year as i64),
             bpm: self.bpm.filter(|bpm| bpm.is_finite()),
             replay_gain_track_db: self.replay_gain_db.filter(|db| db.is_finite()),
+            replay_gain_album_db: self.replay_gain_album_db.filter(|db| db.is_finite()),
             picture: self.picture,
             tag_types: self.type_order,
             raw_lyrics: self.raw_lyrics,

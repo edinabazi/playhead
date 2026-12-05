@@ -17,6 +17,8 @@ pub use search_db::SearchDb;
 pub mod watcher;
 pub use watcher::FolderWatcher;
 pub mod analysis;
+pub mod integrations;
 pub mod lyrics;
 pub use analysis::AnalysisQueue;
+pub use integrations::{IntegrationsEvent, IntegrationsStore};
 pub use lyrics::LyricsStore;

@@ -7,7 +7,8 @@ struct StderrLogger;
 
 impl Log for StderrLogger {
     fn enabled(&self, metadata: &Metadata) -> bool {
-        metadata.target().starts_with("playhead")
+        let target = metadata.target();
+        target.starts_with("playhead") || target.starts_with("Playhead")
     }
 
     fn log(&self, record: &Record) {

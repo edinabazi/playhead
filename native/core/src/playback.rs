@@ -16,16 +16,23 @@ use parking_lot::Mutex;
 use serde::Serialize;
 use signalsmith_stretch::Stretch;
 
+use crate::coreaudio_hal::{self, HalStatus, HogGuard};
 use crate::decode::AudioFile;
-use crate::dsp::{db_to_gain, BiquadCoefficients, BiquadState, Limiter, Smoothed};
+use crate::dsp::{
+    db_to_gain, BiquadCoefficients, BiquadState, CrossfeedProcessor, Limiter, ParametricBand,
+    Smoothed, TpdfDither,
+};
 use crate::error::{CoreError, Result};
-use crate::resample::StreamResampler;
+use crate::resample::{ResamplerQuality, StreamResampler};
 
 pub const EQ_FREQUENCIES: [f64; 10] =
     [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
 pub const EQ_Q: f64 = 1.41;
+pub const MAX_PARAMETRIC_BANDS: usize = 32;
 pub const MIN_RATE: f64 = 0.25;
 pub const MAX_RATE: f64 = 4.0;
+/// Cap for Memory Play RAM buffering (512 MiB) to protect against multi-GB recordings.
+const MAX_MEMORY_PLAY_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Everything between the decoder and the device is stereo; the device mapping happens last.
 const CHANNELS: usize = 2;
@@ -43,10 +50,15 @@ const MAX_EXTRAPOLATION_SECONDS: f64 = 0.25;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DspSettings {
-    /// False bypasses every effect (EQ, boost, limiter, ceiling), like the renderer graph.
+    /// False bypasses every effect (EQ, crossfeed, boost, limiter, ceiling).
     pub processing_enabled: bool,
     pub preamp_db: f64,
+    /// Legacy 10-band graphic EQ gains (used when `parametric_bands` is empty, e.g. `playhead-node`).
     pub gains_db: [f64; 10],
+    /// Parametric EQ bands (Peaking, LowShelf, HighShelf, LowPass, HighPass; up to 32).
+    pub parametric_bands: Vec<ParametricBand>,
+    /// Bauer stereophonic-to-binaural (BS2B) headphone crossfeed.
+    pub crossfeed_enabled: bool,
     /// Linear gain above 100% volume, applied inside the processing chain.
     pub boost_gain: f64,
     /// Media element volume, 0..=1.
@@ -60,9 +72,78 @@ impl Default for DspSettings {
             processing_enabled: false,
             preamp_db: 0.0,
             gains_db: [0.0; 10],
+            parametric_bands: Vec::new(),
+            crossfeed_enabled: false,
             boost_gain: 1.0,
             volume: 1.0,
             muted: false,
+        }
+    }
+}
+
+/// Engine-level audiophile configuration (CoreAudio HAL, Memory Play, Resampler precision).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AudiophileConfig {
+    /// Claim macOS CoreAudio Exclusive / Hog mode on the output DAC while playing.
+    pub exclusive_mode: bool,
+    /// Automatically switch DAC hardware sample rate to match each loaded track.
+    pub auto_sample_rate: bool,
+    /// Pre-load local audio files into RAM before decoding to eliminate disk/NAS I/O jitter.
+    pub memory_play: bool,
+    /// Resampler filter precision when conversion is required.
+    pub resampler_quality: ResamplerQuality,
+}
+
+/// Overall signal chain purity classification (shown in the Signal Path popover).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignalQuality {
+    /// Exclusive hardware output, matching sample rate, zero DSP, unity volume, no resampling.
+    BitPerfect,
+    /// Exact sample rate & bypassed DSP, routed through the OS audio mixer (or attenuated volume).
+    Lossless,
+    /// Active EQ, crossfeed, loudness normalization, speed change, DSD→PCM, or sample-rate conversion.
+    Enhanced,
+}
+
+/// Snapshot of the live audio signal path from source file to output hardware.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SignalPath {
+    pub source_sample_rate: u32,
+    pub source_bit_depth: Option<u8>,
+    pub is_dsd: bool,
+    pub dsd_rate_label: Option<String>,
+    pub memory_buffered: bool,
+    pub resampler_active: bool,
+    pub resampler_quality: ResamplerQuality,
+    pub dsp_active: bool,
+    pub eq_bands_active: usize,
+    pub crossfeed_active: bool,
+    pub volume_attenuated: bool,
+    pub rate_changed: bool,
+    pub output_device: String,
+    pub output_sample_rate: u32,
+    pub output_transport: coreaudio_hal::TransportKind,
+    pub exclusive_mode: bool,
+    pub integer_mode: bool,
+}
+
+impl SignalPath {
+    pub fn quality(&self, normalization_active: bool) -> SignalQuality {
+        let altered = self.is_dsd
+            || self.resampler_active
+            || self.dsp_active
+            || self.rate_changed
+            || normalization_active
+            || (self.source_sample_rate > 0
+                && self.output_sample_rate > 0
+                && self.source_sample_rate != self.output_sample_rate);
+        if altered {
+            return SignalQuality::Enhanced;
+        }
+        if !self.volume_attenuated && (self.exclusive_mode || !coreaudio_hal::is_supported()) {
+            SignalQuality::BitPerfect
+        } else {
+            SignalQuality::Lossless
         }
     }
 }
@@ -80,6 +161,9 @@ pub enum PlaybackEvent {
     DurationChange { token: u64, duration: f64 },
     #[serde(rename_all = "camelCase")]
     Ended { token: u64, position: f64 },
+    /// Seamless gapless or crossfade handoff to a pre-queued next track.
+    #[serde(rename_all = "camelCase")]
+    Transitioned { token: u64, duration: f64 },
     #[serde(rename_all = "camelCase")]
     Error { token: u64, code: String, message: String },
     #[serde(rename_all = "camelCase")]
@@ -112,7 +196,14 @@ pub struct PlaybackStatus {
 pub type EventSink = Arc<dyn Fn(PlaybackEvent) + Send + Sync>;
 
 enum Command {
-    Load { path: PathBuf, token: u64, position: f64, fallback_duration: Option<f64> },
+    Load {
+        path: PathBuf,
+        token: u64,
+        position: f64,
+        fallback_duration: Option<f64>,
+        cue_start: Option<f64>,
+        cue_end: Option<f64>,
+    },
     LoadUrl {
         url: String,
         headers: Vec<(String, String)>,
@@ -125,8 +216,48 @@ enum Command {
     Pause,
     Seek(f64),
     SetRate { rate: f64, preserve_pitch: bool },
+    SetOutputDevice(Option<String>),
+    SetAudiophileConfig(AudiophileConfig),
+    QueueNext {
+        path: PathBuf,
+        token: u64,
+        fallback_duration: Option<f64>,
+        cue_start: Option<f64>,
+        cue_end: Option<f64>,
+    },
+    ClearNext,
+    SetCrossfade(f64),
     Unload,
     Shutdown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutputDeviceInfo {
+    pub name: String,
+    pub is_default: bool,
+}
+
+/// Lists available local audio output devices (`cpal`), marking the current system default.
+pub fn list_output_devices() -> Vec<OutputDeviceInfo> {
+    let host = cpal::default_host();
+    let default_id = host.default_output_device().and_then(|d| d.id().ok());
+    let Ok(devices) = host.output_devices() else {
+        return Vec::new();
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for device in devices {
+        let Ok(desc) = device.description() else {
+            continue;
+        };
+        let name = desc.name().to_string();
+        if name.is_empty() || !seen.insert(name.clone()) {
+            continue;
+        }
+        let is_default = default_id.is_some() && device.id().ok() == default_id;
+        out.push(OutputDeviceInfo { name, is_default });
+    }
+    out
 }
 
 /// Where a run of ring frames sits in the source. Only pushed when the mapping changes (load,
@@ -137,6 +268,8 @@ struct Marker {
     source_seconds: f64,
     seconds_per_frame: f64,
     end: bool,
+    /// Seamless transition to a pre-queued next track `(token, duration)`.
+    transition: Option<(u64, f64)>,
 }
 
 struct Shared {
@@ -167,6 +300,7 @@ struct Shared {
 
     events: Mutex<Vec<PlaybackEvent>>,
     sink: Mutex<Option<EventSink>>,
+    signal_path: Mutex<SignalPath>,
 }
 
 impl Shared {
@@ -194,6 +328,7 @@ impl Shared {
             track_ended: AtomicBool::new(false),
             events: Mutex::new(Vec::new()),
             sink: Mutex::new(None),
+            signal_path: Mutex::new(SignalPath::default()),
         }
     }
 
@@ -252,7 +387,26 @@ impl PlaybackEngine {
     }
 
     pub fn load(&self, path: PathBuf, token: u64, position: f64, fallback_duration: Option<f64>) {
-        self.send(Command::Load { path, token, position, fallback_duration });
+        self.load_cue(path, token, position, fallback_duration, None, None);
+    }
+
+    pub fn load_cue(
+        &self,
+        path: PathBuf,
+        token: u64,
+        position: f64,
+        fallback_duration: Option<f64>,
+        cue_start: Option<f64>,
+        cue_end: Option<f64>,
+    ) {
+        self.send(Command::Load {
+            path,
+            token,
+            position,
+            fallback_duration,
+            cue_start,
+            cue_end,
+        });
     }
 
     /// Loads an HTTP/HTTPS audio stream (WebDAV, Subsonic, Jellyfin, or direct stream URL) into
@@ -298,6 +452,67 @@ impl PlaybackEngine {
 
     pub fn set_rate(&self, rate: f64, preserve_pitch: bool) {
         self.send(Command::SetRate { rate, preserve_pitch });
+    }
+
+    /// Switches local hardware output to a named device (`None` = follow system default).
+    pub fn set_output_device(&self, name: Option<String>) {
+        self.send(Command::SetOutputDevice(name));
+    }
+
+    /// Updates audiophile output configuration (Exclusive Mode, Auto Sample-Rate, Memory Play, Resampler Quality).
+    pub fn set_audiophile_config(&self, config: AudiophileConfig) {
+        self.send(Command::SetAudiophileConfig(config));
+    }
+
+    /// Returns a snapshot of the live audio signal path (source → DSP → resampler → output hardware).
+    pub fn signal_path(&self) -> SignalPath {
+        let mut path = self.shared.signal_path.lock().clone();
+        let dsp = self.shared.dsp.lock();
+        let active_eq = if !dsp.parametric_bands.is_empty() {
+            dsp.parametric_bands.iter().filter(|b| b.is_active()).count()
+        } else {
+            dsp.gains_db.iter().filter(|g| g.abs() > 1e-4).count()
+        };
+        let eq_or_preamp = active_eq > 0 || dsp.preamp_db.abs() > 1e-4;
+        let boost_active = (dsp.boost_gain - 1.0).abs() > 1e-4;
+        path.eq_bands_active = if dsp.processing_enabled { active_eq } else { 0 };
+        path.crossfeed_active = dsp.processing_enabled && dsp.crossfeed_enabled;
+        path.dsp_active = dsp.processing_enabled && (eq_or_preamp || boost_active || dsp.crossfeed_enabled);
+        path.volume_attenuated = dsp.muted || (dsp.volume - 1.0).abs() > 1e-4;
+        path
+    }
+
+    /// Pre-opens the next track for sample-accurate gapless playback (or crossfade).
+    pub fn queue_next(&self, path: PathBuf, token: u64, fallback_duration: Option<f64>) {
+        self.queue_next_cue(path, token, fallback_duration, None, None);
+    }
+
+    pub fn queue_next_cue(
+        &self,
+        path: PathBuf,
+        token: u64,
+        fallback_duration: Option<f64>,
+        cue_start: Option<f64>,
+        cue_end: Option<f64>,
+    ) {
+        self.send(Command::QueueNext {
+            path,
+            token,
+            fallback_duration,
+            cue_start,
+            cue_end,
+        });
+    }
+
+    /// Clears any pre-queued next track.
+    pub fn clear_next(&self) {
+        self.send(Command::ClearNext);
+    }
+
+    /// Sets crossfade duration in seconds (`0.0` = pure gapless).
+    pub fn set_crossfade(&self, seconds: f64) {
+        let clamped = if seconds.is_finite() { seconds.clamp(0.0, 12.0) } else { 0.0 };
+        self.send(Command::SetCrossfade(clamped));
     }
 
     pub fn unload(&self) {
@@ -377,10 +592,11 @@ struct DspChain {
     boost: Smoothed,
     band_gains: [Smoothed; 10],
     applied_band_db: [f64; 10],
-    coefficients: [BiquadCoefficients; 10],
-    active_bands: [usize; 10],
+    coefficients: [BiquadCoefficients; MAX_PARAMETRIC_BANDS],
+    active_bands: [usize; MAX_PARAMETRIC_BANDS],
     active_band_count: usize,
-    states: [[BiquadState; 10]; CHANNELS],
+    states: [[BiquadState; MAX_PARAMETRIC_BANDS]; CHANNELS],
+    crossfeed: CrossfeedProcessor,
     limiter: Limiter,
 }
 
@@ -394,10 +610,11 @@ impl DspChain {
             boost: smoothed(settings.boost_gain),
             band_gains: std::array::from_fn(|index| smoothed(settings.gains_db[index])),
             applied_band_db: [f64::NAN; 10],
-            coefficients: [BiquadCoefficients::IDENTITY; 10],
-            active_bands: [0; 10],
+            coefficients: [BiquadCoefficients::IDENTITY; MAX_PARAMETRIC_BANDS],
+            active_bands: [0; MAX_PARAMETRIC_BANDS],
             active_band_count: 0,
-            states: [[BiquadState::default(); 10]; CHANNELS],
+            states: [[BiquadState::default(); MAX_PARAMETRIC_BANDS]; CHANNELS],
+            crossfeed: CrossfeedProcessor::new(sample_rate),
             limiter: Limiter::new(CHANNELS, sample_rate),
             settings,
         };
@@ -414,23 +631,62 @@ impl DspChain {
     }
 
     fn apply(&mut self, settings: DspSettings) {
-        if settings.processing_enabled && !self.settings.processing_enabled {
-            // Re-entering the chain starts from clean filter and limiter state.
+        let reentered = settings.processing_enabled && !self.settings.processing_enabled;
+        let topology_changed = settings.parametric_bands.len() != self.settings.parametric_bands.len()
+            || settings
+                .parametric_bands
+                .iter()
+                .zip(self.settings.parametric_bands.iter())
+                .any(|(a, b)| a.filter_type != b.filter_type);
+        if reentered || topology_changed {
             for channel in self.states.iter_mut() {
                 channel.iter_mut().for_each(BiquadState::reset);
             }
+            self.crossfeed.reset();
             self.limiter.reset();
+        } else if settings.crossfeed_enabled && !self.settings.crossfeed_enabled {
+            self.crossfeed.reset();
         }
         self.volume.target = Self::volume_target(&settings);
         self.preamp.target = db_to_gain(settings.preamp_db);
-        self.boost.target = if settings.boost_gain.is_finite() { settings.boost_gain.max(0.0) } else { 1.0 };
+        self.boost.target = if settings.boost_gain.is_finite() {
+            settings.boost_gain.max(0.0)
+        } else {
+            1.0
+        };
         for (band, gain) in self.band_gains.iter_mut().zip(settings.gains_db.iter()) {
             band.target = if gain.is_finite() { *gain } else { 0.0 };
         }
         self.settings = settings;
+        if !self.settings.parametric_bands.is_empty() {
+            self.rebuild_parametric_coefficients();
+        }
+    }
+
+    fn rebuild_parametric_coefficients(&mut self) {
+        let mut active = 0usize;
+        for (index, band) in self
+            .settings
+            .parametric_bands
+            .iter()
+            .take(MAX_PARAMETRIC_BANDS)
+            .enumerate()
+        {
+            let coeffs = BiquadCoefficients::from_parametric(band, self.sample_rate);
+            self.coefficients[index] = coeffs;
+            if band.is_active() {
+                self.active_bands[active] = index;
+                active += 1;
+            }
+        }
+        self.active_band_count = active;
     }
 
     fn update_coefficients(&mut self, frames: usize) {
+        if !self.settings.parametric_bands.is_empty() {
+            self.rebuild_parametric_coefficients();
+            return;
+        }
         let mut active = 0usize;
         for index in 0..EQ_FREQUENCIES.len() {
             let gain_db = self.band_gains[index].advance(frames);
@@ -460,6 +716,10 @@ impl DspChain {
         let frames = samples.len() / CHANNELS;
         let mut deepest = 0.0f64;
         if !self.settings.processing_enabled {
+            // Bit-exact passthrough when DSP is off and volume is settled at 1.0 (100%).
+            if self.volume.is_settled() && (self.volume.current - 1.0).abs() < 1e-9 {
+                return 0.0;
+            }
             for frame in samples.as_chunks_mut::<CHANNELS>().0 {
                 let volume = self.volume.next() as f32;
                 frame[0] *= volume;
@@ -470,17 +730,24 @@ impl DspChain {
         // EQ gains glide per block (a few ms), which is inaudible and keeps the callback cheap.
         self.update_coefficients(frames);
         let active = &self.active_bands[..self.active_band_count];
+        let crossfeed_on = self.settings.crossfeed_enabled;
         for frame in samples.as_chunks_mut::<CHANNELS>().0 {
             let input_gain = self.volume.next() * self.preamp.next();
             let boost = self.boost.next();
-            for channel in 0..CHANNELS {
-                let mut value = frame[channel] as f64 * input_gain;
+            let mut vals = [frame[0] as f64 * input_gain, frame[1] as f64 * input_gain];
+            for (channel, value) in vals.iter_mut().enumerate() {
                 let states = &mut self.states[channel];
                 for &band in active {
-                    value = states[band].process(&self.coefficients[band], value);
+                    *value = states[band].process(&self.coefficients[band], *value);
                 }
-                frame[channel] = (value * boost) as f32;
             }
+            if crossfeed_on {
+                let (l, r) = self.crossfeed.process_stereo(vals[0], vals[1]);
+                vals[0] = l;
+                vals[1] = r;
+            }
+            frame[0] = (vals[0] * boost) as f32;
+            frame[1] = (vals[1] * boost) as f32;
             self.limiter.process_frame(frame);
             deepest = deepest.min(self.limiter.reduction_db);
             frame[0] = frame[0].clamp(-CEILING, CEILING);
@@ -544,8 +811,14 @@ impl CallbackState {
             if marker.frame > self.consumed {
                 break;
             }
-            self.marker = Some(*marker);
+            let adopted = *marker;
+            self.marker = Some(adopted);
             let _ = self.markers.pop();
+            if let Some((token, duration)) = adopted.transition {
+                self.shared.token.store(token, Ordering::Relaxed);
+                self.shared.duration_bits.store(duration.to_bits(), Ordering::Relaxed);
+                self.shared.emit(PlaybackEvent::Transitioned { token, duration });
+            }
         }
     }
 
@@ -661,6 +934,27 @@ fn write_output<T: SizedSample + FromSample<f32>>(data: &mut [T], stereo: &[f32]
     }
 }
 
+fn write_output_i16_dithered(
+    data: &mut [i16],
+    stereo: &[f32],
+    channels: usize,
+    dither: &mut TpdfDither,
+) {
+    for (frame, output) in data.chunks_exact_mut(channels).enumerate() {
+        let left = stereo[frame * CHANNELS];
+        let right = stereo[frame * CHANNELS + 1];
+        if channels == 1 {
+            output[0] = dither.quantize_i16((left + right) * 0.5);
+        } else {
+            output[0] = dither.quantize_i16(left);
+            output[1] = dither.quantize_i16(right);
+            for extra in output.iter_mut().skip(2) {
+                *extra = 0;
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Engine thread
 // ---------------------------------------------------------------------------------------------
@@ -671,20 +965,47 @@ struct Output {
     markers: rtrb::Producer<Marker>,
     written: u64,
     sample_rate: u32,
+    device_name: String,
     #[allow(dead_code)]
     device_id: Option<cpal::DeviceId>,
     running: bool,
+    hal_status: HalStatus,
+    /// RAII CoreAudio Hog Mode guard — releases the DAC automatically when `Output` is dropped.
+    _hog: Option<HogGuard>,
 }
 
 impl Output {
-    fn build(shared: &Arc<Shared>, host: &cpal::Host) -> Result<Self> {
-        let device = host
-            .default_output_device()
+    fn build(
+        shared: &Arc<Shared>,
+        host: &cpal::Host,
+        preferred: Option<&str>,
+        source_rate: Option<u32>,
+        audiophile: AudiophileConfig,
+    ) -> Result<Self> {
+        let (hog, hal_status) = coreaudio_hal::prepare_output(
+            preferred,
+            source_rate,
+            audiophile.exclusive_mode,
+            audiophile.auto_sample_rate,
+        );
+        let device = preferred
+            .and_then(|wanted| {
+                host.output_devices().ok()?.find(|d| {
+                    d.description()
+                        .map(|desc| desc.name() == wanted)
+                        .unwrap_or(false)
+                })
+            })
+            .or_else(|| host.default_output_device())
             .ok_or_else(|| CoreError::Other("No audio output device".into()))?;
         let supported = device
             .default_output_config()
             .map_err(|error| CoreError::Other(error.to_string()))?;
-        let sample_rate = supported.sample_rate();
+        let sample_rate = if hal_status.transport.supports_direct_hal() && audiophile.auto_sample_rate {
+            hal_status.hardware_rate.unwrap_or_else(|| supported.sample_rate())
+        } else {
+            supported.sample_rate()
+        };
         let channels = supported.channels() as usize;
         if channels == 0 || sample_rate == 0 {
             return Err(CoreError::Other("Unusable audio output configuration".into()));
@@ -712,11 +1033,12 @@ impl Output {
             transport_step: 1.0 / (TRANSPORT_FADE_SECONDS * sample_rate as f64),
         };
 
-        let config = supported.config();
+        let mut config = supported.config();
+        config.sample_rate = sample_rate;
         let stream = match supported.sample_format() {
             SampleFormat::F32 => Self::open::<f32>(&device, config, state, channels, shared),
             SampleFormat::F64 => Self::open::<f64>(&device, config, state, channels, shared),
-            SampleFormat::I16 => Self::open::<i16>(&device, config, state, channels, shared),
+            SampleFormat::I16 => Self::open_i16(&device, config, state, channels, shared),
             SampleFormat::I32 => Self::open::<i32>(&device, config, state, channels, shared),
             SampleFormat::I24 => Self::open::<cpal::I24>(&device, config, state, channels, shared),
             SampleFormat::U16 => Self::open::<u16>(&device, config, state, channels, shared),
@@ -732,7 +1054,7 @@ impl Output {
         shared.sample_rate.store(sample_rate, Ordering::Relaxed);
         shared.stream_failed.store(false, Ordering::Relaxed);
         shared.emit(PlaybackEvent::Output {
-            device: device_name,
+            device: device_name.clone(),
             sample_rate,
             channels: channels as u16,
         });
@@ -742,9 +1064,52 @@ impl Output {
             markers,
             written: 0,
             sample_rate,
+            device_name,
             device_id: device.id().ok(),
             running: false,
+            hal_status,
+            _hog: hog,
         })
+    }
+
+    fn open_i16(
+        device: &cpal::Device,
+        config: cpal::StreamConfig,
+        mut state: CallbackState,
+        channels: usize,
+        shared: &Arc<Shared>,
+    ) -> Result<cpal::Stream> {
+        let error_shared = shared.clone();
+        let mut dither = TpdfDither::default();
+        device
+            .build_output_stream::<i16, _, _>(
+                config,
+                move |data: &mut [i16], info: &cpal::OutputCallbackInfo| {
+                    let frames = data.len() / channels;
+                    let timestamp = info.timestamp();
+                    let latency = timestamp
+                        .playback
+                        .checked_duration_since(timestamp.callback)
+                        .map(|latency| latency.as_secs_f64())
+                        .unwrap_or(0.0)
+                        .min(1.0);
+                    state.render(frames, latency);
+                    write_output_i16_dithered(
+                        data,
+                        &state.scratch[..frames * CHANNELS],
+                        channels,
+                        &mut dither,
+                    );
+                },
+                move |error: cpal::Error| match error.kind() {
+                    cpal::ErrorKind::Xrun => {}
+                    #[cfg(target_os = "macos")]
+                    cpal::ErrorKind::DeviceChanged => {}
+                    _ => error_shared.stream_failed.store(true, Ordering::Release),
+                },
+                None,
+            )
+            .map_err(|error| CoreError::Other(error.to_string()))
     }
 
     fn open<T: SizedSample + FromSample<f32> + 'static>(
@@ -794,7 +1159,13 @@ impl Output {
 
     /// Starts a new run of audio at `source_seconds`, discarding everything queued before it.
     fn restart(&mut self, shared: &Shared, source_seconds: f64, seconds_per_frame: f64) -> bool {
-        let marker = Marker { frame: self.written, source_seconds, seconds_per_frame, end: false };
+        let marker = Marker {
+            frame: self.written,
+            source_seconds,
+            seconds_per_frame,
+            end: false,
+            transition: None,
+        };
         if self.markers.push(marker).is_err() {
             return false;
         }
@@ -804,8 +1175,31 @@ impl Output {
         true
     }
 
+    fn push_transition(
+        &mut self,
+        source_seconds: f64,
+        seconds_per_frame: f64,
+        token: u64,
+        duration: f64,
+    ) -> bool {
+        let marker = Marker {
+            frame: self.written,
+            source_seconds,
+            seconds_per_frame,
+            end: false,
+            transition: Some((token, duration)),
+        };
+        self.markers.push(marker).is_ok()
+    }
+
     fn push_end(&mut self, source_seconds: f64, seconds_per_frame: f64) -> bool {
-        let marker = Marker { frame: self.written, source_seconds, seconds_per_frame, end: true };
+        let marker = Marker {
+            frame: self.written,
+            source_seconds,
+            seconds_per_frame,
+            end: true,
+            transition: None,
+        };
         self.markers.push(marker).is_ok()
     }
 
@@ -921,6 +1315,7 @@ struct Track {
     token: u64,
     file: AudioFile,
     duration: f64,
+    memory_buffered: bool,
     pipeline: Option<Pipeline>,
     /// Device-rate stereo frames waiting for ring space.
     pending: Vec<f32>,
@@ -940,12 +1335,23 @@ impl Track {
     }
 }
 
+struct Crossfade {
+    total_frames: u64,
+    done_frames: u64,
+}
+
 struct Engine {
     shared: Arc<Shared>,
     commands: Receiver<Command>,
     host: cpal::Host,
     output: Option<Output>,
+    preferred_output_device: Option<String>,
+    audiophile: AudiophileConfig,
     track: Option<Track>,
+    next_track: Option<Track>,
+    crossfade_seconds: f64,
+    crossfade: Option<Crossfade>,
+    crossfade_mix: Vec<f32>,
     rate: f64,
     preserve_pitch: bool,
     paused_at: Option<Instant>,
@@ -960,7 +1366,13 @@ impl Engine {
             commands,
             host: cpal::default_host(),
             output: None,
+            preferred_output_device: None,
+            audiophile: AudiophileConfig::default(),
             track: None,
+            next_track: None,
+            crossfade_seconds: 0.0,
+            crossfade: None,
+            crossfade_mix: Vec::new(),
             rate: 1.0,
             preserve_pitch: true,
             paused_at: None,
@@ -1016,9 +1428,14 @@ impl Engine {
 
     fn handle(&mut self, command: Command) -> bool {
         match command {
-            Command::Load { path, token, position, fallback_duration } => {
-                self.load(path, token, position, fallback_duration)
-            }
+            Command::Load {
+                path,
+                token,
+                position,
+                fallback_duration,
+                cue_start,
+                cue_end,
+            } => self.load(path, token, position, fallback_duration, cue_start, cue_end),
             Command::LoadUrl {
                 url,
                 headers,
@@ -1033,6 +1450,8 @@ impl Engine {
                 self.paused_at = Some(Instant::now());
             }
             Command::Seek(seconds) => {
+                self.next_track = None;
+                self.crossfade = None;
                 if let Some(token) = self.track.as_ref().map(|track| track.token) {
                     let position = self.restart_at(seconds);
                     self.shared.emit(PlaybackEvent::Seeked { token, position });
@@ -1043,10 +1462,57 @@ impl Engine {
                 if rate != self.rate || preserve_pitch != self.preserve_pitch {
                     self.rate = rate;
                     self.preserve_pitch = preserve_pitch;
+                    self.crossfade = None;
+                    if let Some(next) = self.next_track.as_mut() {
+                        next.pipeline = None;
+                    }
                     if self.track.is_some() {
                         let resume = self.consumed_position();
                         self.restart_at(resume);
                     }
+                }
+            }
+            Command::SetOutputDevice(name) => {
+                if self.preferred_output_device != name {
+                    self.preferred_output_device = name;
+                    let resume = self.track.as_ref().map(|_| self.consumed_position());
+                    self.rebuild_output(resume);
+                }
+            }
+            Command::SetAudiophileConfig(config) => {
+                let prev = self.audiophile;
+                if prev != config {
+                    self.audiophile = config;
+                    let hal_changed = prev.exclusive_mode != config.exclusive_mode
+                        || prev.auto_sample_rate != config.auto_sample_rate;
+                    if hal_changed && self.output.is_some() {
+                        let resume = self.track.as_ref().map(|_| self.consumed_position());
+                        self.rebuild_output(resume);
+                    } else if prev.resampler_quality != config.resampler_quality && self.track.is_some() {
+                        let resume = self.consumed_position();
+                        self.restart_at(resume);
+                    } else {
+                        self.publish_signal_path();
+                    }
+                }
+            }
+            Command::QueueNext {
+                path,
+                token,
+                fallback_duration,
+                cue_start,
+                cue_end,
+            } => {
+                self.queue_next(path, token, fallback_duration, cue_start, cue_end);
+            }
+            Command::ClearNext => {
+                self.next_track = None;
+                self.crossfade = None;
+            }
+            Command::SetCrossfade(seconds) => {
+                self.crossfade_seconds = seconds.clamp(0.0, 12.0);
+                if self.crossfade_seconds <= 0.0 {
+                    self.crossfade = None;
                 }
             }
             Command::Unload => self.unload(),
@@ -1059,13 +1525,40 @@ impl Engine {
         f64::from_bits(self.shared.consumed_bits.load(Ordering::Relaxed))
     }
 
-    fn load(&mut self, path: PathBuf, token: u64, position: f64, fallback_duration: Option<f64>) {
+    fn open_local_file(&self, path: &PathBuf) -> Result<(AudioFile, bool)> {
+        if self.audiophile.memory_play {
+            if let Ok(meta) = std::fs::metadata(path) {
+                if meta.len() <= MAX_MEMORY_PLAY_BYTES {
+                    if let Ok(bytes) = std::fs::read(path) {
+                        let ext = path.extension().and_then(|e| e.to_str());
+                        if let Ok(file) = AudioFile::open_bytes(bytes, ext) {
+                            return Ok((file, true));
+                        }
+                    }
+                }
+            }
+        }
+        Ok((AudioFile::open(path)?, false))
+    }
+
+    fn load(
+        &mut self,
+        path: PathBuf,
+        token: u64,
+        position: f64,
+        fallback_duration: Option<f64>,
+        cue_start: Option<f64>,
+        cue_end: Option<f64>,
+    ) {
         self.prepare_for_load();
-        let file = match AudioFile::open(&path) {
-            Ok(file) => file,
+        let (mut file, memory_buffered) = match self.open_local_file(&path) {
+            Ok(opened) => opened,
             Err(error) => return self.fail_load(token, error),
         };
-        self.finish_load(file, token, position, fallback_duration);
+        if cue_start.is_some() || cue_end.is_some() {
+            file.set_cue_bounds(cue_start, cue_end);
+        }
+        self.finish_load(file, memory_buffered, token, position, fallback_duration);
     }
 
     fn load_url(
@@ -1082,7 +1575,7 @@ impl Engine {
             Ok(file) => file,
             Err(error) => return self.fail_load(token, error),
         };
-        self.finish_load(file, token, position, fallback_duration);
+        self.finish_load(file, false, token, position, fallback_duration);
     }
 
     fn prepare_for_load(&mut self) {
@@ -1096,12 +1589,26 @@ impl Engine {
     fn finish_load(
         &mut self,
         file: AudioFile,
+        memory_buffered: bool,
         token: u64,
         position: f64,
         fallback_duration: Option<f64>,
     ) {
-        if self.output.is_none() {
-            match Output::build(&self.shared, &self.host) {
+        let desired_rate = file.sample_rate;
+        let needs_rate_switch = self.audiophile.auto_sample_rate
+            && self.output.as_ref().is_some_and(|out| {
+                out.hal_status.transport.supports_direct_hal() && out.sample_rate != desired_rate
+            });
+        if self.output.is_none() || needs_rate_switch {
+            // Release any existing output/hog guard before switching hardware sample rates.
+            self.output = None;
+            match Output::build(
+                &self.shared,
+                &self.host,
+                self.preferred_output_device.as_deref(),
+                Some(desired_rate),
+                self.audiophile,
+            ) {
                 Ok(output) => self.output = Some(output),
                 Err(error) => return self.fail_load(token, error),
             }
@@ -1117,6 +1624,7 @@ impl Engine {
             token,
             file,
             duration,
+            memory_buffered,
             pipeline: None,
             pending: Vec::new(),
             pending_offset: 0,
@@ -1127,16 +1635,140 @@ impl Engine {
             decoded: Vec::new(),
             stereo: Vec::new(),
         });
+        self.next_track = None;
+        self.crossfade = None;
         self.shared.token.store(token, Ordering::Relaxed);
         self.shared.duration_bits.store(duration.to_bits(), Ordering::Relaxed);
         self.restart_at(position);
+        self.publish_signal_path();
         if self.track.is_some() {
             self.shared.emit(PlaybackEvent::Loaded { token, duration, sample_rate, channels });
         }
     }
 
+    fn queue_next(
+        &mut self,
+        path: PathBuf,
+        token: u64,
+        fallback_duration: Option<f64>,
+        cue_start: Option<f64>,
+        cue_end: Option<f64>,
+    ) {
+        self.crossfade = None;
+        let Ok((mut file, memory_buffered)) = self.open_local_file(&path) else {
+            self.next_track = None;
+            return;
+        };
+        if cue_start.is_some() || cue_end.is_some() {
+            file.set_cue_bounds(cue_start, cue_end);
+        }
+        // When Auto Sample-Rate Switching is enabled and the next track has a different sample rate,
+        // let the track end cleanly so `finish_load` can switch the DAC hardware clock natively.
+        if self.audiophile.auto_sample_rate
+            && self.output.as_ref().is_some_and(|out| {
+                out.hal_status.transport.supports_direct_hal()
+                    && out.sample_rate != file.sample_rate
+            })
+        {
+            self.next_track = None;
+            return;
+        }
+        let duration = file
+            .duration
+            .or(fallback_duration)
+            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+            .unwrap_or(0.0);
+        self.next_track = Some(Track {
+            token,
+            file,
+            duration,
+            memory_buffered,
+            pipeline: None,
+            pending: Vec::new(),
+            pending_offset: 0,
+            eof: false,
+            end_pushed: false,
+            segment_start: 0.0,
+            produced_frames: 0,
+            decoded: Vec::new(),
+            stereo: Vec::new(),
+        });
+    }
+
+    fn build_next_pipeline(&self, file_rate: u32, output_rate: u32) -> Result<Pipeline> {
+        let rate = self.rate;
+        let stretching = self.preserve_pitch && (rate - 1.0).abs() > 1e-6;
+        let resample_ratio = if stretching {
+            output_rate as f64 / file_rate as f64
+        } else {
+            output_rate as f64 / (file_rate as f64 * rate)
+        };
+        let resampler = StreamResampler::with_ratio_quality(
+            resample_ratio,
+            CHANNELS,
+            1.0,
+            self.audiophile.resampler_quality,
+        )?;
+        let stretch = if stretching {
+            let s = Stretch::preset_default(CHANNELS as u32, output_rate);
+            Some(StretchStage {
+                discard: s.output_latency(),
+                preroll: vec![0.0; s.input_latency() * CHANNELS],
+                preroll_needed: 0,
+                stretch: s,
+                rate,
+                fraction: 0.0,
+                output: Vec::new(),
+            })
+        } else {
+            None
+        };
+        Ok(Pipeline {
+            resampler,
+            stretch,
+            seconds_per_frame: rate / output_rate as f64,
+            scratch: Vec::new(),
+        })
+    }
+
+    fn publish_signal_path(&self) {
+        let mut path = self.shared.signal_path.lock();
+        if let Some(track) = &self.track {
+            path.source_sample_rate = track.file.sample_rate;
+            path.source_bit_depth = track.file.bits_per_sample;
+            path.is_dsd = track.file.is_dsd;
+            path.dsd_rate_label = track.file.dsd_rate_label.map(str::to_string);
+            path.memory_buffered = track.memory_buffered;
+            path.resampler_active = track
+                .pipeline
+                .as_ref()
+                .is_some_and(|p| !p.resampler.is_bypassed());
+        } else {
+            path.source_sample_rate = 0;
+            path.source_bit_depth = None;
+            path.is_dsd = false;
+            path.dsd_rate_label = None;
+            path.memory_buffered = false;
+            path.resampler_active = false;
+        }
+        path.resampler_quality = self.audiophile.resampler_quality;
+        path.rate_changed = (self.rate - 1.0).abs() > 1e-6;
+        if let Some(out) = &self.output {
+            path.output_device = out.device_name.clone();
+            path.output_sample_rate = out.sample_rate;
+            path.output_transport = out.hal_status.transport;
+            path.exclusive_mode = out.hal_status.exclusive_active;
+            path.integer_mode = out.hal_status.integer_mode;
+        } else {
+            path.exclusive_mode = false;
+            path.integer_mode = false;
+        }
+    }
+
     fn fail_load(&mut self, token: u64, error: CoreError) {
         self.track = None;
+        self.next_track = None;
+        self.crossfade = None;
         self.shared.token.store(0, Ordering::Relaxed);
         self.shared.emit(PlaybackEvent::LoadFailed {
             token,
@@ -1148,11 +1780,17 @@ impl Engine {
     fn unload(&mut self) {
         self.shared.playing.store(false, Ordering::Release);
         self.track = None;
+        self.next_track = None;
+        self.crossfade = None;
         self.shared.token.store(0, Ordering::Relaxed);
         self.shared.duration_bits.store(0f64.to_bits(), Ordering::Relaxed);
         self.shared.track_ended.store(false, Ordering::Relaxed);
         self.shared.set_position(0.0);
         self.flush_output();
+        if self.audiophile.exclusive_mode {
+            self.output = None;
+        }
+        self.publish_signal_path();
         self.paused_at = Some(Instant::now());
     }
 
@@ -1233,7 +1871,12 @@ impl Engine {
         } else {
             output_rate as f64 / (track.file.sample_rate as f64 * rate)
         };
-        let resampler = match StreamResampler::with_ratio(resample_ratio, CHANNELS, 1.0) {
+        let resampler = match StreamResampler::with_ratio_quality(
+            resample_ratio,
+            CHANNELS,
+            1.0,
+            self.audiophile.resampler_quality,
+        ) {
             Ok(resampler) => resampler,
             Err(error) => {
                 let token = track.token;
@@ -1306,6 +1949,21 @@ impl Engine {
     }
 
     fn produce(&mut self) {
+        // Equal-power crossfade when approaching the end of the current track with a queued next.
+        if self.crossfade_seconds > 0.0 && self.next_track.is_some() {
+            let should_crossfade = self.crossfade.is_some()
+                || self.track.as_ref().is_some_and(|t| {
+                    t.duration > self.crossfade_seconds * 1.5
+                        && t.end_position() >= t.duration - self.crossfade_seconds
+                });
+            if should_crossfade {
+                self.produce_crossfade();
+                return;
+            }
+        }
+        let Some(output_rate) = self.output.as_ref().map(|o| o.sample_rate) else {
+            return;
+        };
         let (Some(output), Some(track)) = (self.output.as_mut(), self.track.as_mut()) else {
             return;
         };
@@ -1321,6 +1979,27 @@ impl Engine {
         }
         let Some(pipeline) = track.pipeline.as_mut() else { return };
         if track.eof {
+            // Pure gapless handoff when a pre-opened next track is ready.
+            if let Some(mut next) = self.next_track.take() {
+                if next.pipeline.is_none() {
+                    if let Ok(next_pipe) = self.build_next_pipeline(next.file.sample_rate, output_rate)
+                    {
+                        next.pipeline = Some(next_pipe);
+                    }
+                }
+                if let Some(next_spf) = next.pipeline.as_ref().map(|p| p.seconds_per_frame) {
+                    if let Some(out) = self.output.as_mut() {
+                        if out.push_transition(0.0, next_spf, next.token, next.duration) {
+                            self.track = Some(next);
+                            return;
+                        }
+                    }
+                }
+            }
+            let (Some(output), Some(track)) = (self.output.as_mut(), self.track.as_mut()) else {
+                return;
+            };
+            let Some(pipeline) = track.pipeline.as_ref() else { return };
             let end = track.segment_start + track.produced_frames as f64 * pipeline.seconds_per_frame;
             if output.push_end(end, pipeline.seconds_per_frame) {
                 track.end_pushed = true;
@@ -1352,6 +2031,99 @@ impl Engine {
         }
     }
 
+    fn produce_crossfade(&mut self) {
+        let Some(output_rate) = self.output.as_ref().map(|o| o.sample_rate) else {
+            return;
+        };
+        if self.crossfade.is_none() {
+            let need_pipe = self
+                .next_track
+                .as_ref()
+                .filter(|n| n.pipeline.is_none())
+                .map(|n| n.file.sample_rate);
+            if let Some(next_rate) = need_pipe {
+                match self.build_next_pipeline(next_rate, output_rate) {
+                    Ok(pipe) => {
+                        if let Some(next) = self.next_track.as_mut() {
+                            next.pipeline = Some(pipe);
+                        }
+                    }
+                    Err(_) => {
+                        self.next_track = None;
+                        return;
+                    }
+                }
+            }
+            let total = (self.crossfade_seconds * output_rate as f64).round().max(1.0) as u64;
+            self.crossfade = Some(Crossfade { total_frames: total, done_frames: 0 });
+        }
+
+        let (Some(track), Some(next)) = (self.track.as_mut(), self.next_track.as_mut()) else {
+            self.crossfade = None;
+            return;
+        };
+        fill_pending(track);
+        fill_pending(next);
+
+        let avail_out = (track.pending.len() - track.pending_offset) / CHANNELS;
+        let avail_in = (next.pending.len() - next.pending_offset) / CHANNELS;
+        let Some(output) = self.output.as_mut() else { return };
+        let free = output.free_frames();
+        let Some(xf) = self.crossfade.as_mut() else { return };
+        let remaining = (xf.total_frames.saturating_sub(xf.done_frames)) as usize;
+        let frames = avail_out.min(avail_in).min(free).min(remaining);
+
+        if frames > 0 {
+            self.crossfade_mix.clear();
+            self.crossfade_mix.reserve(frames * CHANNELS);
+            for i in 0..frames {
+                let frac = ((xf.done_frames + i as u64) as f64 / xf.total_frames as f64)
+                    .clamp(0.0, 1.0);
+                let angle = frac * std::f64::consts::FRAC_PI_2;
+                let g_out = angle.cos() as f32;
+                let g_in = angle.sin() as f32;
+                let o = track.pending_offset + i * CHANNELS;
+                let n = next.pending_offset + i * CHANNELS;
+                self.crossfade_mix
+                    .push(track.pending[o] * g_out + next.pending[n] * g_in);
+                self.crossfade_mix
+                    .push(track.pending[o + 1] * g_out + next.pending[n + 1] * g_in);
+            }
+            let pushed = output.write(&self.crossfade_mix);
+            let pushed_frames = pushed / CHANNELS;
+            track.pending_offset += pushed;
+            track.produced_frames += pushed_frames as u64;
+            next.pending_offset += pushed;
+            next.produced_frames += pushed_frames as u64;
+            xf.done_frames += pushed_frames as u64;
+            if track.pending_offset >= track.pending.len() {
+                track.pending.clear();
+                track.pending_offset = 0;
+            }
+            if next.pending_offset >= next.pending.len() {
+                next.pending.clear();
+                next.pending_offset = 0;
+            }
+        }
+
+        let fade_done = xf.done_frames >= xf.total_frames
+            || (track.eof && track.pending_offset >= track.pending.len());
+        if fade_done {
+            let next_pos = next.end_position();
+            let next_spf = next
+                .pipeline
+                .as_ref()
+                .map(|p| p.seconds_per_frame)
+                .unwrap_or(1.0 / output_rate as f64);
+            let next_token = next.token;
+            let next_dur = next.duration;
+            if output.push_transition(next_pos, next_spf, next_token, next_dur) {
+                self.crossfade = None;
+                self.track = self.next_track.take();
+            }
+        }
+    }
+
     fn housekeeping(&mut self) {
         let now = Instant::now();
         if self.shared.ended.swap(false, Ordering::AcqRel) {
@@ -1373,6 +2145,7 @@ impl Engine {
             self.rebuild_output(resume);
         } else if playing
             && self.output.is_some()
+            && self.preferred_output_device.is_none()
             && now.duration_since(self.last_device_poll) >= DEVICE_POLL_INTERVAL
         {
             self.last_device_poll = now;
@@ -1404,14 +2177,30 @@ impl Engine {
                 let idle = self.paused_at.map(|at| now.duration_since(at) >= IDLE_STREAM_TIMEOUT);
                 if idle.unwrap_or(true) {
                     let _ = output.set_running(false);
+                    // Release Exclusive / Hog Mode when paused idle so other macOS apps can use the DAC.
+                    if self.audiophile.exclusive_mode {
+                        self.output = None;
+                        self.publish_signal_path();
+                    }
                 }
             }
+        }
+        if playing && self.output.is_none() && self.track.is_some() {
+            let resume = Some(self.consumed_position());
+            self.rebuild_output(resume);
         }
     }
 
     fn rebuild_output(&mut self, resume_at: Option<f64>) {
         self.output = None;
-        match Output::build(&self.shared, &self.host) {
+        let source_rate = self.track.as_ref().map(|t| t.file.sample_rate);
+        match Output::build(
+            &self.shared,
+            &self.host,
+            self.preferred_output_device.as_deref(),
+            source_rate,
+            self.audiophile,
+        ) {
             Ok(output) => {
                 self.output = Some(output);
                 self.output_retry_at = None;
@@ -1421,6 +2210,7 @@ impl Engine {
                         self.restart_at(position);
                     }
                 }
+                self.publish_signal_path();
                 if self.shared.playing.load(Ordering::Relaxed) {
                     if let Some(output) = self.output.as_mut() {
                         let _ = output.set_running(true);
@@ -1436,6 +2226,27 @@ impl Engine {
 }
 
 /// Downmixes or upmixes interleaved audio to stereo using Web Audio's speaker rules.
+fn fill_pending(track: &mut Track) {
+    if track.pending_offset < track.pending.len() || track.eof {
+        return;
+    }
+    let Some(pipeline) = track.pipeline.as_mut() else {
+        return;
+    };
+    match track.file.next_chunk(&mut track.decoded) {
+        Ok(Some(_)) => {
+            to_stereo(&track.decoded, track.file.channels, &mut track.stereo);
+            if pipeline.process(&track.stereo, &mut track.pending).is_err() {
+                track.eof = true;
+            }
+        }
+        Ok(None) | Err(_) => {
+            let _ = pipeline.finish(&mut track.pending);
+            track.eof = true;
+        }
+    }
+}
+
 fn to_stereo(input: &[f32], channels: usize, out: &mut Vec<f32>) {
     out.clear();
     let channels = channels.max(1);
@@ -1529,5 +2340,42 @@ mod tests {
         for (output, expected) in block[delay..].iter().zip(input.iter()) {
             assert!((output - expected).abs() < 1e-4, "{output} vs {expected}");
         }
+    }
+
+    #[test]
+    fn bypassed_unity_volume_is_bit_exact_passthrough() {
+        let mut chain = DspChain::new(48_000.0, DspSettings::default());
+        let original = vec![0.123_456_7f32, -0.765_432_1, 0.000_001, -0.999_999];
+        let mut block = original.clone();
+        chain.process(&mut block);
+        assert_eq!(block, original);
+    }
+
+    #[test]
+    fn signal_path_classifies_bit_perfect_lossless_and_enhanced() {
+        let base = SignalPath {
+            source_sample_rate: 96_000,
+            output_sample_rate: 96_000,
+            exclusive_mode: true,
+            ..Default::default()
+        };
+        assert_eq!(base.quality(false), SignalQuality::BitPerfect);
+
+        // Attenuating digital volume drops Bit-Perfect to Lossless
+        let mut attenuated = base.clone();
+        attenuated.volume_attenuated = true;
+        assert_eq!(attenuated.quality(false), SignalQuality::Lossless);
+
+        // Enabling DSP or normalization moves to Enhanced
+        assert_eq!(base.quality(true), SignalQuality::Enhanced);
+        let mut eq_on = base.clone();
+        eq_on.dsp_active = true;
+        assert_eq!(eq_on.quality(false), SignalQuality::Enhanced);
+
+        // Resampling moves to Enhanced
+        let mut resampled = base;
+        resampled.output_sample_rate = 48_000;
+        resampled.resampler_active = true;
+        assert_eq!(resampled.quality(false), SignalQuality::Enhanced);
     }
 }

@@ -7,8 +7,12 @@ use gpui_kit::{
 };
 use playhead_model::paths::DataPaths;
 use playhead_model::window_state::{
-    WindowState, WorkArea, DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH,
+    WindowState, WorkArea, DEFAULT_HEIGHT, DEFAULT_WIDTH,
 };
+
+/// Minimum window dimensions that allow Mini-Player mode (`440 × 236`).
+const MINI_MIN_WIDTH: f32 = 420.0;
+const MINI_MIN_HEIGHT: f32 = 220.0;
 
 use crate::theme;
 
@@ -78,8 +82,60 @@ pub fn window_options(paths: &DataPaths, cx: &App) -> WindowOptions {
             )),
         }),
         window_background: background(),
-        window_min_size: Some(size(px(MIN_WIDTH as f32), px(MIN_HEIGHT as f32))),
+        window_min_size: Some(size(px(MINI_MIN_WIDTH), px(MINI_MIN_HEIGHT))),
         app_id: Some("com.playhead.app".into()),
         ..Default::default()
     }
+}
+
+/// Smoothly animates the window to `target` (keeping the top-left corner pinned so traffic lights
+/// stay anchored) using macOS's non-blocking `NSAnimationContext`, or resizes immediately when
+/// `animate` is false (Reduce Motion) or on non-macOS platforms.
+pub fn resize_animated(
+    window: &mut gpui_kit::Window,
+    target: gpui_kit::Size<Pixels>,
+    animate: bool,
+) {
+    #[cfg(target_os = "macos")]
+    {
+        if animate {
+            use objc2::rc::Retained;
+            use objc2::runtime::{AnyClass, AnyObject, Bool};
+            use objc2::{msg_send, MainThreadMarker};
+            use objc2_app_kit::NSApplication;
+            use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+            if let Some(mtm) = MainThreadMarker::new() {
+                let app = NSApplication::sharedApplication(mtm);
+                if let Some(ns_win) = app.keyWindow().or_else(|| app.mainWindow()) {
+                    let current = ns_win.frame();
+                    let new_w = f64::from(f32::from(target.width));
+                    let new_h = f64::from(f32::from(target.height));
+                    // Keep the top-left corner fixed in AppKit's bottom-left screen coordinates.
+                    let top = current.origin.y + current.size.height;
+                    let rect = NSRect::new(
+                        NSPoint::new(current.origin.x, top - new_h),
+                        NSSize::new(new_w, new_h),
+                    );
+                    if let Some(ctx_cls) = AnyClass::get(c"NSAnimationContext") {
+                        let duration = crate::theme::curves::settle().length(0.0);
+                        // SAFETY: Documented non-blocking AppKit animator API on the main thread.
+                        unsafe {
+                            let _: () = msg_send![ctx_cls, beginGrouping];
+                            let ctx: Retained<AnyObject> = msg_send![ctx_cls, currentContext];
+                            let _: () = msg_send![&ctx, setDuration: duration];
+                            let _: () = msg_send![&ctx, setAllowsImplicitAnimation: Bool::YES];
+                            let animator: Retained<AnyObject> = msg_send![&ns_win, animator];
+                            let _: () =
+                                msg_send![&animator, setFrame: rect, display: Bool::YES];
+                            let _: () = msg_send![ctx_cls, endGrouping];
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    let _ = animate;
+    window.resize(target);
 }

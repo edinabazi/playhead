@@ -24,8 +24,8 @@ fn main() {
             let _ = window.update(cx, |_, window, _| window.activate_window());
         }
     });
-    // `playhead://` links only carry the SoundCloud sign-in callback, which arrives with M6.
-    application.on_open_urls(|urls| log::info!("ignoring playhead:// links until M6: {urls:?}"));
+    // Route `playhead://` deep links (e.g. SoundCloud OAuth callbacks) into IntegrationsStore.
+    application.on_open_urls(platform::deep_link::push_urls);
     application.run(move |cx: &mut App| {
         gpui_kit::init(cx);
         if let Err(error) = theme::register(cx) {
@@ -41,13 +41,16 @@ fn main() {
         platform::about::set_dock_icon();
         let options = window::window_options(&paths, cx);
         let paths = paths.clone();
+        let paths_on_close = paths.clone();
         let main = cx
             .open_window(options, |window, cx| {
                 cx.new(|cx| app::PlayheadApp::new(paths, window, cx))
             })
             .expect("the main window should open");
         let _ = main.update(cx, |_, window, cx| {
-            window.on_window_should_close(cx, |_, cx| {
+            window.on_window_should_close(cx, move |window, cx| {
+                let state = window::frame_of(window.window_bounds());
+                let _ = state.write(&paths_on_close.window_state());
                 platform::menu::close_window(cx);
                 // The window stays, hidden, for the Dock or the tray to show again.
                 !platform::menu::close_keeps_running()

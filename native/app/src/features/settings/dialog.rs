@@ -2,6 +2,7 @@
 //! active pane on `ground` at the right. Edits go to a draft that each pane saves with its one
 //! filled Save.
 
+use gpui_kit::component::input::InputState;
 use gpui_kit::{
     deferred, div, prelude::*, px, AnyElement, App, Context, DismissEvent, Entity, EventEmitter,
     FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton, ParentElement,
@@ -14,7 +15,7 @@ use playhead_model::source;
 
 use super::{advanced, library, panes, shortcuts};
 use crate::features::dialogs::Accept;
-use crate::stores::{AnalysisQueue, LibraryStore};
+use crate::stores::{AnalysisQueue, IntegrationsStore, LibraryStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::modal::CloseHandler;
@@ -46,6 +47,8 @@ pub struct SettingsHooks {
 pub struct SettingsDialog {
     pub(super) library: Entity<LibraryStore>,
     pub(super) analysis: Entity<AnalysisQueue>,
+    pub(super) integrations: Entity<IntegrationsStore>,
+    pub(super) soundcloud_callback_input: Entity<InputState>,
     pub(super) draft: SettingsDraft,
     pub(super) category: SettingsCategory,
     pub(super) hooks: SettingsHooks,
@@ -66,18 +69,26 @@ impl SettingsDialog {
     pub fn new(
         library: Entity<LibraryStore>,
         analysis: Entity<AnalysisQueue>,
+        integrations: Entity<IntegrationsStore>,
         hooks: SettingsHooks,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         cx.observe(&analysis, |_, _, cx| cx.notify()).detach();
+        cx.observe(&integrations, |_, _, cx| cx.notify()).detach();
+        let soundcloud_callback_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Paste playhead://soundcloud/callback?code=…")
+        });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let draft = SettingsDraft::new(&library.read(cx).shell().settings);
         Self {
             library,
             analysis,
+            integrations,
+            soundcloud_callback_input,
             draft,
             category: SettingsCategory::Library,
             hooks,
@@ -307,7 +318,13 @@ impl Render for SettingsDialog {
                     }
                 }
             }))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    window.focus(&this.focus, cx);
+                }),
+            )
             .flex()
             .w_full()
             .max_w(px(WIDTH))

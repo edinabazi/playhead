@@ -1,8 +1,8 @@
 //! The toast stack (`sonner.tsx` and `action-toasts.tsx`), bottom right, newest at the bottom.
 
 use gpui_kit::{
-    deferred, div, px, Context, Entity, FontWeight, IntoElement, ParentElement, Render, Styled,
-    Window,
+    deferred, div, px, AnyElement, App, Context, ElementId, Entity, FontWeight, IntoElement,
+    ParentElement, Render, Styled, Window,
 };
 use playhead_model::actions::Tone;
 
@@ -10,6 +10,7 @@ use crate::stores::toasts::{ToastItem, ToastKind, ToastStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::artwork::Artwork;
 use crate::widgets::icon::{icon, Icon};
+use crate::widgets::motion::{self, Track};
 use crate::widgets::surface;
 
 /// The stack's corner: clear of the window's rounded corner and the page card's edge.
@@ -19,6 +20,10 @@ const STACK_BOTTOM: f32 = 30.0;
 const MESSAGE_WIDTH: f32 = 356.0;
 const THING_WIDTH: f32 = 320.0;
 const TILE: f32 = 48.0;
+
+/// How far a toast rises into the stack on enter, and sinks as it fades out.
+const ENTER_RISE: f32 = 16.0;
+const EXIT_DROP: f32 = 8.0;
 
 pub struct Toasts {
     store: Entity<ToastStore>,
@@ -126,7 +131,19 @@ fn folder(name: &str, tracks: usize) -> impl IntoElement {
     about(tile, "Folder added", name.to_string(), count)
 }
 
-fn toast(item: &ToastItem) -> gpui_kit::AnyElement {
+fn estimated_height(kind: &ToastKind) -> f32 {
+    let border = 2.0;
+    let padding = theme::SPACE_5 * 2.0;
+    match kind {
+        ToastKind::Message { .. } => TextStyle::Footnote.line_height() + padding + border,
+        ToastKind::Track { .. } | ToastKind::Folder { .. } => {
+            let text = TextStyle::Caption.line_height() * 2.0 + TextStyle::BodyMedium.line_height();
+            text.max(TILE) + padding + border
+        }
+    }
+}
+
+fn toast(item: &ToastItem) -> AnyElement {
     match &item.kind {
         ToastKind::Message { text, tone } => message(text, *tone).into_any_element(),
         ToastKind::Track {
@@ -138,9 +155,73 @@ fn toast(item: &ToastItem) -> gpui_kit::AnyElement {
     }
 }
 
+/// Brand toast motion:
+/// - Enter: rises `ENTER_RISE` into place (and smoothly lifts older toasts above it) on
+///   `theme::curves::settle()` (320 ms, no overshoot), while fading in on `theme::curves::quick()`
+///   (140 ms).
+/// - Exit: sinks `EXIT_DROP` and fades out on `theme::curves::quick()` (140 ms).
+fn animated(item: &ToastItem, has_above: bool, cx: &App) -> AnyElement {
+    let shift = estimated_height(&item.kind) + theme::SPACE_3;
+    let body = div().relative().child(toast(item));
+    if item.exiting {
+        let tracks = vec![
+            Track::movement(theme::curves::quick()),
+            Track::fade(theme::curves::quick()),
+        ];
+        motion::together(
+            body,
+            ElementId::NamedInteger("toast-out".into(), item.id),
+            tracks,
+            cx,
+            move |el, index, p| match index {
+                0 => {
+                    let el = el.top(px(EXIT_DROP * p));
+                    if has_above {
+                        el.mt(px(-shift * p))
+                    } else {
+                        el
+                    }
+                }
+                _ => el.opacity((1.0 - p).clamp(0.0, 1.0)),
+            },
+        )
+        .into_any_element()
+    } else {
+        let tracks = vec![
+            Track::movement(theme::curves::settle()),
+            Track::fade(theme::curves::quick()),
+        ];
+        motion::together(
+            body,
+            ElementId::NamedInteger("toast-in".into(), item.id),
+            tracks,
+            cx,
+            move |el, index, p| match index {
+                0 => {
+                    let el = el.top(px(ENTER_RISE * (1.0 - p)));
+                    if has_above {
+                        el.mt(px(-shift * (1.0 - p)))
+                    } else {
+                        el
+                    }
+                }
+                _ => el.opacity(p.clamp(0.0, 1.0)),
+            },
+        )
+        .into_any_element()
+    }
+}
+
 impl Render for Toasts {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let items: Vec<_> = self.store.read(cx).items().iter().map(toast).collect();
+        let items: Vec<_> = self
+            .store
+            .read(cx)
+            .items()
+            .iter()
+            .enumerate()
+            .map(|(index, item)| animated(item, index > 0, cx))
+            .collect();
         if items.is_empty() {
             // Out of the shell's flex row, so it adds no gap beside the main column.
             return div().absolute().into_any_element();

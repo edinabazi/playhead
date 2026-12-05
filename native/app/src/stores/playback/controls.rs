@@ -17,7 +17,7 @@ impl PlaybackStore {
     /// M: a marker at the playhead, with its toast.
     pub fn add_marker(&mut self, cx: &mut Context<Self>) {
         let Some(track) = &self.track else { return };
-        let status = self.player.status();
+        let status = self.status();
         if status.duration <= 0.0 {
             return;
         }
@@ -67,6 +67,7 @@ impl PlaybackStore {
         self.player.set_volume(volume, &settings);
         if self.player.is_muted() && volume > 0.0 {
             self.player.set_muted(false, &settings);
+            self.cast_set_mute(false, cx);
         }
         self.cast_set_volume(self.player.volume().clamp(0.0, 1.0), cx);
         self.save_runtime(cx);
@@ -121,22 +122,27 @@ impl PlaybackStore {
         }
     }
 
-    /// Re-sends rate, volume and equalizer after the playback settings changed.
+    /// Re-sends rate, volume, equalizer, crossfeed, and audiophile HAL config after settings change.
     pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
         let settings = self.shell(cx).settings.sound();
         self.player.apply_dsp(&settings);
         self.player
             .set_rate(settings.playback_rate, settings.preserve_pitch);
+        self.player.set_crossfade(settings.crossfade_seconds);
+        self.player.set_audiophile_config(&settings);
         cx.notify();
     }
 
     fn save_runtime(&mut self, cx: &mut Context<Self>) {
-        self.runtime.volume = self.player.volume();
-        self.runtime.muted = self.player.is_muted();
-        if let Err(error) = self
-            .runtime
-            .save(&self.library.read(cx).paths().native_runtime())
-        {
+        let volume = self.player.volume();
+        let muted = self.player.is_muted();
+        self.runtime.volume = volume;
+        self.runtime.muted = muted;
+        let path = self.library.read(cx).paths().native_runtime();
+        if let Err(error) = playhead_model::runtime::RuntimeState::update(&path, |rt| {
+            rt.volume = volume;
+            rt.muted = muted;
+        }) {
             log::warn!("could not save the native runtime state: {error}");
         }
     }

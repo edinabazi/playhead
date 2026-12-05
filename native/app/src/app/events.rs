@@ -8,7 +8,9 @@ use crate::features::sidebar::{Sidebar, SidebarEvent};
 use crate::features::tracks::{TrackList, TrackListEvent};
 use crate::stores::playback::QueuePosition;
 use crate::stores::toasts::ToastKind;
-use crate::stores::{LibraryEvent, LibraryStore, PlaybackEvent, PlaybackStore};
+use crate::stores::{
+    IntegrationsEvent, IntegrationsStore, LibraryEvent, LibraryStore, PlaybackEvent, PlaybackStore,
+};
 
 impl PlayheadApp {
     pub(super) fn on_library(
@@ -43,6 +45,20 @@ impl PlayheadApp {
             },
         };
         views.toasts.update(cx, |toasts, cx| toasts.push(kind, cx));
+    }
+
+    pub(super) fn on_integrations(
+        &mut self,
+        _: Entity<IntegrationsStore>,
+        event: &IntegrationsEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        if let IntegrationsEvent::Toast { text, tone } = event {
+            views
+                .toasts
+                .update(cx, |toasts, cx| toasts.message(text.clone(), *tone, cx));
+        }
     }
 
     pub(super) fn on_sidebar(
@@ -131,7 +147,7 @@ impl PlayheadApp {
             TrackListEvent::PlayLater(ids) => views.playback.update(cx, |playback, cx| {
                 playback.add_to_queue(ids, QueuePosition::Later, cx)
             }),
-            TrackListEvent::Metadata(id) => self.metadata_dialog(id, window, cx),
+            TrackListEvent::Metadata(ids) => self.metadata_dialog(ids, window, cx),
             TrackListEvent::RemoveFromPlaylist { ids, playlist_id } => {
                 self.remove_tracks_dialog(ids.clone(), playlist_id.clone(), window, cx)
             }

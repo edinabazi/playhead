@@ -345,6 +345,7 @@ impl NativePlayer {
             boost_gain: settings.boost_gain,
             volume: settings.volume,
             muted: settings.muted,
+            ..DspSettings::default()
         });
         Ok(())
     }

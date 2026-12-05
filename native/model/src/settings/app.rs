@@ -1,9 +1,47 @@
+use std::collections::BTreeMap;
+
+use playhead_core::dsp::ParametricBand;
+use playhead_core::resample::ResamplerQuality;
 use serde::{Deserialize, Serialize};
 
 use super::session::SessionSettings;
 use crate::records::Extra;
 
 pub const EQ_BAND_COUNT: usize = 10;
+
+/// Loudness normalization mode: per-track or album-preserving ReplayGain.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReplayGainMode {
+    #[default]
+    Track,
+    Album,
+}
+
+impl ReplayGainMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Track => "Track",
+            Self::Album => "Album",
+        }
+    }
+}
+
+/// Saved parametric EQ + crossfeed profile for a specific audio output device (e.g., headphone DAC).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DeviceEqProfile {
+    pub enabled: bool,
+    pub preset: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_name: Option<String>,
+    #[serde(serialize_with = "crate::records::js_number::num")]
+    pub preamp_db: f64,
+    #[serde(default)]
+    pub bands: Vec<ParametricBand>,
+    #[serde(default)]
+    pub crossfeed_enabled: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,7 +107,8 @@ impl Default for LibrarySettings {
         Self {
             mode: LibraryMode::Library,
             enabled_audio_extensions: [
-                ".aac", ".aif", ".aiff", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav",
+                ".aac", ".aif", ".aiff", ".dff", ".dsf", ".flac", ".m4a", ".mp3", ".ogg", ".opus",
+                ".wav",
             ]
             .map(String::from)
             .to_vec(),
@@ -85,7 +124,7 @@ impl Default for LibrarySettings {
 #[serde(rename_all = "camelCase", default)]
 pub struct EqualizerSettings {
     pub enabled: bool,
-    /// `flat`, `quiet`, `bass`, `vocal` or `custom`.
+    /// `flat`, `quiet`, `bass`, `vocal`, `autoeq`, or `custom`.
     pub preset: String,
     /// `light`, `medium` or `strong` (quiet listening).
     pub strength: String,
@@ -97,6 +136,15 @@ pub struct EqualizerSettings {
     pub custom_gains_db: Vec<f64>,
     #[serde(serialize_with = "crate::records::js_number::num")]
     pub custom_preamp_db: f64,
+    /// Parametric EQ bands (Peaking, LowShelf, HighShelf, LowPass, HighPass). Native only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bands: Vec<ParametricBand>,
+    /// Label of an imported AutoEQ / headphone profile, when active. Native only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_name: Option<String>,
+    /// Optional per-output-device EQ profiles keyed by CoreAudio / OS device name. Native only.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub device_profiles: BTreeMap<String, DeviceEqProfile>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -111,9 +159,28 @@ impl Default for EqualizerSettings {
             gains_db: vec![0.0; EQ_BAND_COUNT],
             custom_gains_db: vec![0.0; EQ_BAND_COUNT],
             custom_preamp_db: 0.0,
+            bands: Vec::new(),
+            profile_name: None,
+            device_profiles: BTreeMap::new(),
             extra: Extra::new(),
         }
     }
+}
+
+fn is_zero_f64(value: &f64) -> bool {
+    *value == 0.0
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn is_default_quality(value: &ResamplerQuality) -> bool {
+    *value == ResamplerQuality::default()
+}
+
+fn is_default_rg_mode(value: &ReplayGainMode) -> bool {
+    *value == ReplayGainMode::default()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -132,6 +199,31 @@ pub struct PlaybackSettings {
     #[serde(serialize_with = "crate::records::js_number::num")]
     pub playback_rate: f64,
     pub preserve_pitch: bool,
+    /// Crossfade duration in seconds (`0` = pure gapless). Native only.
+    #[serde(
+        default,
+        skip_serializing_if = "is_zero_f64",
+        serialize_with = "crate::records::js_number::num"
+    )]
+    pub crossfade_seconds: f64,
+    /// macOS CoreAudio Exclusive / Hog mode for direct DAC access. Native only.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub exclusive_mode: bool,
+    /// Automatic DAC hardware sample-rate switching per track. Native only.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub auto_sample_rate: bool,
+    /// Pre-load local audio files into RAM before playback. Native only.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub memory_play: bool,
+    /// Resampler filter precision when conversion is required. Native only.
+    #[serde(default, skip_serializing_if = "is_default_quality")]
+    pub resampler_quality: ResamplerQuality,
+    /// ReplayGain normalization mode (Track vs Album). Native only.
+    #[serde(default, skip_serializing_if = "is_default_rg_mode")]
+    pub replay_gain_mode: ReplayGainMode,
+    /// BS2B headphone crossfeed (Sound panel). Native only.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub crossfeed_enabled: bool,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -142,13 +234,20 @@ impl Default for PlaybackSettings {
             seek_step_seconds: 5.0,
             volume_step_percent: 5.0,
             normalize_volume: false,
-            remember_track_positions: true,
+            remember_track_positions: false,
             restore_last_session: true,
             skip_unavailable_tracks: true,
             volume_boost_enabled: false,
             equalizer: EqualizerSettings::default(),
             playback_rate: 1.0,
             preserve_pitch: true,
+            crossfade_seconds: 0.0,
+            exclusive_mode: false,
+            auto_sample_rate: false,
+            memory_play: false,
+            resampler_quality: ResamplerQuality::default(),
+            replay_gain_mode: ReplayGainMode::default(),
+            crossfeed_enabled: false,
             extra: Extra::new(),
         }
     }

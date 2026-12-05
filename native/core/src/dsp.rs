@@ -3,6 +3,116 @@
 
 use std::f64::consts::PI;
 
+use serde::{Deserialize, Serialize};
+
+/// Filter topology for one parametric EQ band (matches EqualizerAPO / AutoEQ filter types).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FilterType {
+    #[default]
+    Peaking,
+    LowShelf,
+    HighShelf,
+    LowPass,
+    HighPass,
+}
+
+impl FilterType {
+    pub const ALL: [Self; 5] = [
+        Self::Peaking,
+        Self::LowShelf,
+        Self::HighShelf,
+        Self::LowPass,
+        Self::HighPass,
+    ];
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Peaking => "PK",
+            Self::LowShelf => "LS",
+            Self::HighShelf => "HS",
+            Self::LowPass => "LP",
+            Self::HighPass => "HP",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Peaking => "Peak",
+            Self::LowShelf => "Low Shelf",
+            Self::HighShelf => "High Shelf",
+            Self::LowPass => "Low Pass",
+            Self::HighPass => "High Pass",
+        }
+    }
+
+    pub fn uses_gain(self) -> bool {
+        matches!(self, Self::Peaking | Self::LowShelf | Self::HighShelf)
+    }
+}
+
+/// One parametric EQ band: topology, center/corner frequency (Hz), gain (dB), and Q factor.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParametricBand {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub filter_type: FilterType,
+    pub frequency: f64,
+    pub gain_db: f64,
+    pub q: f64,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl ParametricBand {
+    pub fn peaking(frequency: f64, gain_db: f64, q: f64) -> Self {
+        Self {
+            enabled: true,
+            filter_type: FilterType::Peaking,
+            frequency,
+            gain_db,
+            q,
+        }
+    }
+
+    pub fn low_shelf(frequency: f64, gain_db: f64, q: f64) -> Self {
+        Self {
+            enabled: true,
+            filter_type: FilterType::LowShelf,
+            frequency,
+            gain_db,
+            q,
+        }
+    }
+
+    pub fn high_shelf(frequency: f64, gain_db: f64, q: f64) -> Self {
+        Self {
+            enabled: true,
+            filter_type: FilterType::HighShelf,
+            frequency,
+            gain_db,
+            q,
+        }
+    }
+
+    /// True when this band alters the signal (enabled and non-unity).
+    pub fn is_active(&self) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        match self.filter_type {
+            FilterType::Peaking | FilterType::LowShelf | FilterType::HighShelf => {
+                self.gain_db.abs() > 1e-4
+            }
+            FilterType::LowPass | FilterType::HighPass => true,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BiquadCoefficients {
     pub b0: f64,
@@ -58,6 +168,128 @@ impl BiquadCoefficients {
             -2.0 * k,
             1.0 - alpha / a,
         )
+    }
+
+    /// RBJ Audio EQ Cookbook low-shelf filter (`q` is linear shelf slope/Q, default 0.707).
+    pub fn low_shelf(frequency: f64, q: f64, gain_db: f64, sample_rate: f64) -> Self {
+        let normalized = frequency / (sample_rate / 2.0);
+        if normalized <= 0.0 || normalized >= 1.0 || gain_db.abs() < 1e-9 {
+            return Self::IDENTITY;
+        }
+        let a = 10f64.powf(gain_db / 40.0);
+        let q = q.max(0.1);
+        let w0 = PI * normalized;
+        let cosw = w0.cos();
+        let sinw = w0.sin();
+        let alpha = sinw / (2.0 * q);
+        let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
+        Self::normalized(
+            a * ((a + 1.0) - (a - 1.0) * cosw + two_sqrt_a_alpha),
+            2.0 * a * ((a - 1.0) - (a + 1.0) * cosw),
+            a * ((a + 1.0) - (a - 1.0) * cosw - two_sqrt_a_alpha),
+            (a + 1.0) + (a - 1.0) * cosw + two_sqrt_a_alpha,
+            -2.0 * ((a - 1.0) + (a + 1.0) * cosw),
+            (a + 1.0) + (a - 1.0) * cosw - two_sqrt_a_alpha,
+        )
+    }
+
+    /// RBJ Audio EQ Cookbook high-shelf filter (`q` is linear shelf slope/Q, default 0.707).
+    pub fn high_shelf(frequency: f64, q: f64, gain_db: f64, sample_rate: f64) -> Self {
+        let normalized = frequency / (sample_rate / 2.0);
+        if normalized <= 0.0 || normalized >= 1.0 || gain_db.abs() < 1e-9 {
+            return Self::IDENTITY;
+        }
+        let a = 10f64.powf(gain_db / 40.0);
+        let q = q.max(0.1);
+        let w0 = PI * normalized;
+        let cosw = w0.cos();
+        let sinw = w0.sin();
+        let alpha = sinw / (2.0 * q);
+        let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
+        Self::normalized(
+            a * ((a + 1.0) + (a - 1.0) * cosw + two_sqrt_a_alpha),
+            -2.0 * a * ((a - 1.0) + (a + 1.0) * cosw),
+            a * ((a + 1.0) + (a - 1.0) * cosw - two_sqrt_a_alpha),
+            (a + 1.0) - (a - 1.0) * cosw + two_sqrt_a_alpha,
+            2.0 * ((a - 1.0) - (a + 1.0) * cosw),
+            (a + 1.0) - (a - 1.0) * cosw - two_sqrt_a_alpha,
+        )
+    }
+
+    /// RBJ Audio EQ Cookbook 2nd-order low-pass filter (`q` is linear).
+    pub fn low_pass_q(frequency: f64, q: f64, sample_rate: f64) -> Self {
+        let normalized = frequency / (sample_rate / 2.0);
+        if normalized >= 1.0 {
+            return Self::IDENTITY;
+        }
+        if normalized <= 0.0 {
+            return Self { b0: 0.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 };
+        }
+        let w0 = PI * normalized;
+        let cosw = w0.cos();
+        let alpha = w0.sin() / (2.0 * q.max(0.1));
+        Self::normalized(
+            (1.0 - cosw) / 2.0,
+            1.0 - cosw,
+            (1.0 - cosw) / 2.0,
+            1.0 + alpha,
+            -2.0 * cosw,
+            1.0 - alpha,
+        )
+    }
+
+    /// RBJ Audio EQ Cookbook 2nd-order high-pass filter (`q` is linear).
+    pub fn high_pass(frequency: f64, q: f64, sample_rate: f64) -> Self {
+        let normalized = frequency / (sample_rate / 2.0);
+        if normalized <= 0.0 {
+            return Self::IDENTITY;
+        }
+        if normalized >= 1.0 {
+            return Self { b0: 0.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 };
+        }
+        let w0 = PI * normalized;
+        let cosw = w0.cos();
+        let alpha = w0.sin() / (2.0 * q.max(0.1));
+        Self::normalized(
+            (1.0 + cosw) / 2.0,
+            -(1.0 + cosw),
+            (1.0 + cosw) / 2.0,
+            1.0 + alpha,
+            -2.0 * cosw,
+            1.0 - alpha,
+        )
+    }
+
+    /// Builds biquad coefficients for a [`ParametricBand`], returning [`Self::IDENTITY`] if bypassed.
+    pub fn from_parametric(band: &ParametricBand, sample_rate: f64) -> Self {
+        if !band.is_active() || sample_rate <= 0.0 {
+            return Self::IDENTITY;
+        }
+        let freq = band.frequency.clamp(10.0, (sample_rate * 0.49).max(10.0));
+        let q = band.q.clamp(0.1, 20.0);
+        match band.filter_type {
+            FilterType::Peaking => Self::peaking(freq, q, band.gain_db, sample_rate),
+            FilterType::LowShelf => Self::low_shelf(freq, q, band.gain_db, sample_rate),
+            FilterType::HighShelf => Self::high_shelf(freq, q, band.gain_db, sample_rate),
+            FilterType::LowPass => Self::low_pass_q(freq, q, sample_rate),
+            FilterType::HighPass => Self::high_pass(freq, q, sample_rate),
+        }
+    }
+
+    /// Exact frequency response magnitude in dB at `frequency` (Hz) for `sample_rate`.
+    pub fn magnitude_db(&self, frequency: f64, sample_rate: f64) -> f64 {
+        let w = 2.0 * PI * frequency / sample_rate;
+        let cos1 = w.cos();
+        let sin1 = w.sin();
+        let cos2 = (2.0 * w).cos();
+        let sin2 = (2.0 * w).sin();
+        let num_re = self.b0 + self.b1 * cos1 + self.b2 * cos2;
+        let num_im = -(self.b1 * sin1 + self.b2 * sin2);
+        let den_re = 1.0 + self.a1 * cos1 + self.a2 * cos2;
+        let den_im = -(self.a1 * sin1 + self.a2 * sin2);
+        let num_sq = num_re * num_re + num_im * num_im;
+        let den_sq = (den_re * den_re + den_im * den_im).max(1e-30);
+        10.0 * (num_sq / den_sq).max(1e-30).log10()
     }
 
     /// BS.1770 K-weighting pre-filter (high shelf), as used by the renderer's loudness analysis.
@@ -270,6 +502,135 @@ impl Limiter {
     }
 }
 
+/// Bauer stereophonic-to-binaural (BS2B) headphone crossfeed processor (default 700 Hz / 4.5 dB).
+///
+/// Reduces hard-panned listening fatigue on headphones while maintaining unity DC gain on mono
+/// signals so loudness and headroom remain unchanged.
+#[derive(Clone, Copy, Debug)]
+pub struct CrossfeedProcessor {
+    a0_lo: f64,
+    b1_lo: f64,
+    a0_hi: f64,
+    a1_hi: f64,
+    b1_hi: f64,
+    gain: f64,
+    lo_l: f64,
+    lo_r: f64,
+    hi_l: f64,
+    hi_r: f64,
+    prev_l: f64,
+    prev_r: f64,
+}
+
+impl CrossfeedProcessor {
+    /// Creates a BS2B crossfeed processor with standard Bauer parameters (700 Hz cutoff, 4.5 dB feed).
+    pub fn new(sample_rate: f64) -> Self {
+        Self::with_params(sample_rate, 700.0, 4.5)
+    }
+
+    pub fn with_params(sample_rate: f64, fcut_hz: f64, feed_db: f64) -> Self {
+        let sr = sample_rate.max(8_000.0);
+        let fc = fcut_hz.clamp(300.0, 2000.0);
+        let feed_db = feed_db.clamp(1.0, 15.0);
+        let gb_lo = 10f64.powf(-(feed_db * 10.0) / 200.0);
+        let gb_hi = 1.0 - gb_lo;
+
+        // Cross-feed single-pole low-pass filter
+        let x_lo = (-2.0 * PI * fc / sr).exp();
+        let b1_lo = x_lo;
+        let a0_lo = gb_lo * (1.0 - x_lo);
+
+        // Direct path high-shelf filter (compensated so mono sum stays flat)
+        let fc_hi = fc * 2.0f64.powf((feed_db - 3.0) / 6.0);
+        let x_hi = (-2.0 * PI * fc_hi / sr).exp();
+        let b1_hi = x_hi;
+        let a0_hi = 1.0 - gb_hi * (1.0 - x_hi) * 0.5;
+        let a1_hi = -x_hi - gb_hi * (1.0 - x_hi) * 0.5;
+
+        // Normalize so DC gain of (direct + cross) on mono equals exactly 1.0.
+        let dc_direct = (a0_hi + a1_hi) / (1.0 - b1_hi);
+        let dc_cross = a0_lo / (1.0 - b1_lo);
+        let gain = 1.0 / (dc_direct + dc_cross).max(1e-6);
+
+        Self {
+            a0_lo,
+            b1_lo,
+            a0_hi,
+            a1_hi,
+            b1_hi,
+            gain,
+            lo_l: 0.0,
+            lo_r: 0.0,
+            hi_l: 0.0,
+            hi_r: 0.0,
+            prev_l: 0.0,
+            prev_r: 0.0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.lo_l = 0.0;
+        self.lo_r = 0.0;
+        self.hi_l = 0.0;
+        self.hi_r = 0.0;
+        self.prev_l = 0.0;
+        self.prev_r = 0.0;
+    }
+
+    #[inline]
+    pub fn process_stereo(&mut self, left: f64, right: f64) -> (f64, f64) {
+        // Direct high-shelf path
+        let hi_l = self.a0_hi * left + self.a1_hi * self.prev_l + self.b1_hi * self.hi_l;
+        let hi_r = self.a0_hi * right + self.a1_hi * self.prev_r + self.b1_hi * self.hi_r;
+        self.prev_l = left;
+        self.prev_r = right;
+        self.hi_l = if hi_l.abs() < 1e-30 { 0.0 } else { hi_l };
+        self.hi_r = if hi_r.abs() < 1e-30 { 0.0 } else { hi_r };
+
+        // Cross-channel low-pass path
+        let lo_l = self.a0_lo * left + self.b1_lo * self.lo_l;
+        let lo_r = self.a0_lo * right + self.b1_lo * self.lo_r;
+        self.lo_l = if lo_l.abs() < 1e-30 { 0.0 } else { lo_l };
+        self.lo_r = if lo_r.abs() < 1e-30 { 0.0 } else { lo_r };
+
+        ((self.hi_l + self.lo_r) * self.gain, (self.hi_r + self.lo_l) * self.gain)
+    }
+}
+
+/// Triangular Probability Density Function (TPDF) dither for 16-bit integer output conversion.
+#[derive(Clone, Copy, Debug)]
+pub struct TpdfDither {
+    state: u64,
+}
+
+impl Default for TpdfDither {
+    fn default() -> Self {
+        Self { state: 0x9e37_79b9_7f4a_7c15 }
+    }
+}
+
+impl TpdfDither {
+    #[inline]
+    fn next_uniform(&mut self) -> f32 {
+        // xorshift64*
+        let mut x = self.state;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.state = x;
+        let bits = (x.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 40) as u32;
+        bits as f32 * (1.0 / 16_777_216.0)
+    }
+
+    /// Adds 1 LSB of TPDF dither at 16-bit precision and quantizes to `i16`.
+    #[inline]
+    pub fn quantize_i16(&mut self, sample: f32) -> i16 {
+        let dither = (self.next_uniform() - self.next_uniform()) / 32_768.0;
+        let scaled = ((sample + dither).clamp(-1.0, 1.0) * 32_767.0).round();
+        scaled.clamp(i16::MIN as f32, i16::MAX as f32) as i16
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,5 +661,45 @@ mod tests {
         }
         assert!(last < 0.95, "limited output {last}");
         assert!(limiter.reduction_db < -0.5);
+    }
+
+    #[test]
+    fn low_shelf_and_high_shelf_hit_target_gain() {
+        let ls = BiquadCoefficients::low_shelf(100.0, 0.707, 6.0, 48_000.0);
+        assert!((ls.magnitude_db(20.0, 48_000.0) - 6.0).abs() < 0.35);
+        assert!(ls.magnitude_db(10_000.0, 48_000.0).abs() < 0.1);
+
+        let hs = BiquadCoefficients::high_shelf(8_000.0, 0.707, -4.0, 48_000.0);
+        assert!(hs.magnitude_db(100.0, 48_000.0).abs() < 0.1);
+        assert!((hs.magnitude_db(18_000.0, 48_000.0) + 4.0).abs() < 0.6);
+    }
+
+    #[test]
+    fn bs2b_crossfeed_feeds_hard_panned_left_into_right_and_preserves_mono_dc() {
+        let mut cf = CrossfeedProcessor::new(48_000.0);
+        let mut out = (0.0, 0.0);
+        // Mono DC stays at unity gain
+        for _ in 0..4_000 {
+            out = cf.process_stereo(0.5, 0.5);
+        }
+        assert!((out.0 - 0.5).abs() < 1e-3, "mono left {}", out.0);
+        assert!((out.1 - 0.5).abs() < 1e-3, "mono right {}", out.1);
+
+        // Hard-panned left DC bleeds into right channel
+        cf.reset();
+        for _ in 0..4_000 {
+            out = cf.process_stereo(1.0, 0.0);
+        }
+        assert!(out.0 > 0.5 && out.0 < 1.0, "hard-panned left {}", out.0);
+        assert!(out.1 > 0.15 && out.1 < 0.7, "hard-panned right bleed {}", out.1);
+    }
+
+    #[test]
+    fn tpdf_dither_stays_within_one_lsb_for_silence() {
+        let mut dither = TpdfDither::default();
+        for _ in 0..1024 {
+            let s = dither.quantize_i16(0.0);
+            assert!(s.abs() <= 1, "silence dither exceeded 1 LSB: {s}");
+        }
     }
 }

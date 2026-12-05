@@ -7,7 +7,7 @@ use crate::theme::{self, TextStyle, TypeStyled};
 
 const MIN_HEIGHT: f32 = 180.0;
 
-pub fn empty_state() -> impl IntoElement {
+pub fn empty_state(message: &str) -> impl IntoElement {
     div()
         .flex()
         .flex_1()
@@ -17,5 +17,5 @@ pub fn empty_state() -> impl IntoElement {
         .justify_center()
         .text_style(TextStyle::Body)
         .text_color(theme::muted())
-        .child("No tracks here yet. Start by adding something.")
+        .child(message.to_string())
 }

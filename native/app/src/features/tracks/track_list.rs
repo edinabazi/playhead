@@ -40,7 +40,7 @@ pub enum RowAction {
     ViewArtist(String),
     ViewAlbum(String),
     ShowInFolder(String),
-    Metadata(String),
+    Metadata(Vec<String>),
 }
 
 /// What the list hands to the app: playback, the queue and the metadata editor.
@@ -52,7 +52,7 @@ pub enum TrackListEvent {
     },
     PlayNext(Vec<String>),
     PlayLater(Vec<String>),
-    Metadata(String),
+    Metadata(Vec<String>),
     /// Remove several tracks from a playlist, after confirming.
     RemoveFromPlaylist {
         ids: Vec<String>,
@@ -138,6 +138,24 @@ impl TrackList {
         }
     }
 
+    /// Moves list selection by `delta` rows (↑/↓, ⇧↑/⇧↓) without changing playback, scrolling
+    /// just enough to keep the selected row in view (OS Finder / file-list style).
+    pub fn move_selection(
+        &mut self,
+        delta: isize,
+        fallback_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(index) = self
+            .store
+            .update(cx, |store, cx| store.move_selection(delta, fallback_id, cx))
+        {
+            self.scroll
+                .scroll_to_item(index, gpui_kit::ScrollStrategy::Nearest);
+            cx.notify();
+        }
+    }
+
     pub fn select(
         &mut self,
         index: usize,
@@ -169,7 +187,7 @@ impl TrackList {
             }
             RowAction::PlayNext(ids) => cx.emit(TrackListEvent::PlayNext(ids)),
             RowAction::PlayLater(ids) => cx.emit(TrackListEvent::PlayLater(ids)),
-            RowAction::Metadata(id) => cx.emit(TrackListEvent::Metadata(id)),
+            RowAction::Metadata(ids) => cx.emit(TrackListEvent::Metadata(ids)),
             RowAction::ToggleFavorite(id) => {
                 edit(cx, Box::new(move |shell| toggle_favorite(shell, &id)))
             }
@@ -333,7 +351,12 @@ impl Render for TrackList {
         };
         let base_menu = self.menu_base(cx);
         let body = if count == 0 {
-            empty::empty_state().into_any_element()
+            let message = if self.store.read(cx).is_loading(cx) {
+                "Loading SoundCloud tracks…"
+            } else {
+                "No tracks here yet. Start by adding something."
+            };
+            empty::empty_state(message).into_any_element()
         } else {
             uniform_list(
                 "track-rows",
@@ -389,6 +412,7 @@ impl Render for TrackList {
             .flex_1()
             .mt(px(theme::SPACE_2))
             .mx(px(-theme::ROW_INSET))
+            .pb(px(theme::SIDEBAR_INSET))
             .with_animation(
                 rows_key,
                 motion::animation(Transition::duration(0.14)),

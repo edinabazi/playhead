@@ -61,8 +61,8 @@ impl Waveform {
         self.columns_cached(columns).to_vec()
     }
 
-    /// Cached variant of [`Self::columns`] returning a shared slice without rescanning `peaks`
-    /// when drawn repeatedly at the same pixel width.
+    /// Mean energy per bucket, re-normalised to the loudest bar with a gentle contrast curve so
+    /// mastered tracks show drops, grooves and breakdowns instead of a flat ceiling wall.
     pub fn columns_cached(&self, columns: usize) -> Arc<[f32]> {
         if columns == 0 || self.peaks.is_empty() {
             return Arc::from([]);
@@ -75,16 +75,22 @@ impl Waveform {
             }
         }
         let len = self.peaks.len();
-        let computed: Vec<f32> = (0..columns)
+        let mut computed: Vec<f32> = (0..columns)
             .map(|column| {
                 let start = column * len / columns;
                 let end = ((column + 1) * len / columns).max(start + 1).min(len);
-                self.peaks[start.min(len - 1)..end]
-                    .iter()
-                    .copied()
-                    .fold(0.0, f32::max)
+                let slice = &self.peaks[start.min(len - 1)..end];
+                let sum: f32 = slice.iter().copied().sum();
+                sum / slice.len() as f32
             })
             .collect();
+        let max = computed.iter().copied().fold(0.0_f32, f32::max);
+        if max > f32::EPSILON {
+            let inv = 1.0 / max;
+            for bar in &mut computed {
+                *bar = (*bar * inv).powf(1.5);
+            }
+        }
         let shared: Arc<[f32]> = Arc::from(computed);
         if let Ok(mut guard) = self.cached.lock() {
             *guard = Some((columns, shared.clone()));
@@ -108,7 +114,10 @@ mod tests {
     fn normalises_and_buckets_peaks() {
         let waveform = Waveform::from_channel([0.1, -0.5, 0.25, 0.0]);
         assert_eq!(waveform.peaks, vec![0.2, 1.0, 0.5, 0.0]);
-        assert_eq!(waveform.columns(2), vec![1.0, 0.5]);
+        let cols = waveform.columns(2);
+        assert_eq!(cols.len(), 2);
+        assert!((cols[0] - 1.0).abs() < 1e-6);
+        assert!(cols[1] > 0.0 && cols[1] < 0.4);
         assert_eq!(waveform.columns(8).len(), 8);
     }
 }

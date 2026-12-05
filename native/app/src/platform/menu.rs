@@ -19,6 +19,7 @@ actions!(
         CloseWindow,
         Minimize,
         Zoom,
+        ToggleMiniPlayer,
         BringAllToFront,
     ]
 );
@@ -71,6 +72,7 @@ pub fn install(cx: &mut App) {
         KeyBinding::new(primary_key!("q"), Quit, None),
         KeyBinding::new(primary_key!("w"), CloseWindow, None),
         KeyBinding::new(primary_key!("m"), Minimize, None),
+        KeyBinding::new(primary_key!("shift-m"), ToggleMiniPlayer, None),
     ]);
     if !cfg!(target_os = "macos") {
         return;
@@ -104,6 +106,7 @@ pub fn install(cx: &mut App) {
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),
             MenuItem::action("Zoom", Zoom),
+            MenuItem::action("Mini Player", ToggleMiniPlayer),
             MenuItem::separator(),
             MenuItem::action("Bring All to Front", BringAllToFront),
         ]),

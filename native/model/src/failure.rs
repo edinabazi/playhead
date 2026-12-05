@@ -28,6 +28,13 @@ fn failure(kind: FailureKind, title: &'static str, message: &'static str) -> Pla
 pub fn classify(error: &str) -> PlaybackFailure {
     let text = error.to_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|needle| text.contains(needle));
+    if has(&["casting failed", "airplay", "dlna"]) {
+        return failure(
+            FailureKind::Unavailable,
+            "Couldn't cast to speaker",
+            "Check that the speaker is awake and on the same network, then retry.",
+        );
+    }
     if has(&[
         "input/output error",
         "stale",
@@ -112,6 +119,10 @@ mod tests {
         assert_eq!(
             classify("symphonia: unsupported codec").kind,
             FailureKind::Decode
+        );
+        assert_eq!(
+            classify("Casting failed: AirPlay /play failed with HTTP 403").title,
+            "Couldn't cast to speaker"
         );
         assert_eq!(classify("something odd").title, "Playback interrupted");
     }

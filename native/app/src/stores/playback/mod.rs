@@ -8,18 +8,21 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Entity, EventEmitter, Subscription, Task};
 use playhead_core::cast::{CastDevice, CastSession};
+use playhead_core::playback::{OutputDeviceInfo, SignalPath};
 use playhead_core::playback_copy::PlaybackCopies;
+use playhead_core::soundcloud::ResolvedStream;
 use playhead_model::navigation::{self, NextTrack};
 use playhead_model::playback_loop::PlaybackLoop;
 use playhead_model::player::{Player, PlayerStatus};
 use playhead_model::records::LibraryTrack;
 use playhead_model::runtime::RuntimeState;
-use playhead_model::settings::QueueSource;
+use playhead_model::settings::{QueueSource, ReplayGainMode};
 use playhead_model::shell::LibraryShell;
 use playhead_model::sleep::SleepTimer;
 use playhead_model::waveform::Waveform;
 use playhead_model::{positions, queue, source};
 
+use super::integrations::IntegrationsStore;
 use super::library::LibraryStore;
 
 mod analysis;
@@ -46,6 +49,7 @@ pub enum PlaybackEvent {
 
 pub struct PlaybackStore {
     library: Entity<LibraryStore>,
+    integrations: Entity<IntegrationsStore>,
     player: Player,
     track: Option<LibraryTrack>,
     waveform: Option<Arc<Waveform>>,
@@ -60,8 +64,8 @@ pub struct PlaybackStore {
     _waveform_task: Option<Task<()>>,
     /// Measured loudness per track this session, for volume normalisation.
     loudness: HashMap<String, f64>,
-    /// Normalize volume and volume boost as last applied; a change re-applies the gain.
-    normalization_settings: (bool, bool),
+    /// Normalize volume, volume boost, and ReplayGain mode as last applied; a change re-applies gain.
+    normalization_settings: (bool, bool, ReplayGainMode),
     /// Whether Settings offers the equalizer, to notice it being turned on or off.
     equalizer_tool: bool,
     loudness_cancel: Option<Arc<AtomicBool>>,
@@ -75,20 +79,37 @@ pub struct PlaybackStore {
     copy_attempted: bool,
     copy_cancel: Option<Arc<AtomicBool>>,
     _copy_task: Option<Task<()>>,
-    /// Active DLNA / AirPlay casting session and discovered LAN speakers.
+    /// Active DLNA / native macOS AirPlay 2 casting session and discovered LAN speakers.
     cast_session: Arc<Mutex<CastSession>>,
     cast_devices: Vec<CastDevice>,
     cast_device: Option<CastDevice>,
+    cast_airplay: bool,
+    cast_status: PlayerStatus,
     cast_discovering: bool,
     cast_playing: bool,
     _cast_discover_task: Option<Task<()>>,
     _cast_cmd_task: Option<Task<()>>,
+    /// Local hardware output device selection (`None` = system default) and cached device list.
+    output_device: Option<String>,
+    output_devices: Vec<OutputDeviceInfo>,
+    _output_scan_task: Option<Task<()>>,
+    /// Temporary decoded WAV file used when casting OGG/Opus tracks over macOS AirPlay 2.
+    airplay_wav_path: Option<std::path::PathBuf>,
+    _airplay_transcode_task: Option<Task<()>>,
+    /// Async SoundCloud stream resolution generation and in-flight task.
+    sc_resolve_gen: u64,
+    _sc_resolve_task: Option<Task<()>>,
+    _integrations_sub: Subscription,
 }
 
 impl EventEmitter<PlaybackEvent> for PlaybackStore {}
 
 impl PlaybackStore {
-    pub fn new(library: Entity<LibraryStore>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        library: Entity<LibraryStore>,
+        integrations: Entity<IntegrationsStore>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let runtime = RuntimeState::load(&library.read(cx).paths().native_runtime());
         let mut player = Player::new();
         let settings = library.read(cx).shell().settings.sound();
@@ -96,12 +117,35 @@ impl PlaybackStore {
         player.set_volume(runtime.volume, &settings);
         player.set_muted(runtime.muted, &settings);
         player.set_rate(settings.playback_rate, settings.preserve_pitch);
+        player.set_crossfade(settings.crossfade_seconds);
+        player.set_audiophile_config(&settings);
+        if runtime.output_device.is_some() {
+            player.set_output_device(runtime.output_device.clone());
+        }
+        let output_device = runtime.output_device.clone();
         let settings_observer = cx.observe(&library, |this, _, cx| {
             this.normalization_changed(cx);
             this.tools_changed(cx);
+            let playback = this.shell(cx).settings.sound();
+            this.player.set_crossfade(playback.crossfade_seconds);
+            this.player.set_audiophile_config(&playback);
+            this.sync_gapless_next(cx);
+        });
+        let integrations_observer = cx.observe(&integrations, |this, integrations, cx| {
+            if let Some(track) = this.track.as_mut() {
+                if track.is_soundcloud() && track.artwork.is_none() {
+                    if let Some(updated) = integrations.read(cx).soundcloud_track(&track.id) {
+                        if updated.artwork.is_some() {
+                            track.artwork = updated.artwork.clone();
+                            cx.notify();
+                        }
+                    }
+                }
+            }
         });
         let mut this = Self {
             library,
+            integrations,
             player,
             track: None,
             waveform: None,
@@ -114,7 +158,11 @@ impl PlaybackStore {
             waveform_cancel: None,
             _waveform_task: None,
             loudness: HashMap::new(),
-            normalization_settings: (settings.normalize_volume, settings.volume_boost_enabled),
+            normalization_settings: (
+                settings.normalize_volume,
+                settings.volume_boost_enabled,
+                settings.replay_gain_mode,
+            ),
             equalizer_tool,
             loudness_cancel: None,
             _loudness_task: None,
@@ -128,13 +176,57 @@ impl PlaybackStore {
             cast_session: Arc::new(Mutex::new(CastSession::default())),
             cast_devices: Vec::new(),
             cast_device: None,
+            cast_airplay: false,
+            cast_status: PlayerStatus::default(),
             cast_discovering: false,
             cast_playing: false,
             _cast_discover_task: None,
             _cast_cmd_task: None,
+            output_device,
+            output_devices: Vec::new(),
+            _output_scan_task: None,
+            airplay_wav_path: None,
+            _airplay_transcode_task: None,
+            sc_resolve_gen: 0,
+            _sc_resolve_task: None,
+            _integrations_sub: integrations_observer,
         };
         this.restore_session(cx);
         this
+    }
+
+    pub fn integrations(&self) -> &Entity<IntegrationsStore> {
+        &self.integrations
+    }
+
+    pub fn signal_path(&self) -> SignalPath {
+        self.player.signal_path()
+    }
+
+    pub fn normalization_active(&self) -> bool {
+        self.player.normalization_active()
+    }
+
+    /// Key for per-device EQ profiles: selected hardware device name, or live output device, or `"Default"`.
+    pub fn active_output_device_key(&self) -> String {
+        if let Some(name) = self.output_device.as_deref().filter(|s| !s.is_empty()) {
+            return name.to_string();
+        }
+        let live = self.player.signal_path().output_device;
+        if !live.is_empty() {
+            return live;
+        }
+        "Default".to_string()
+    }
+
+    pub(super) fn lookup_track(&self, track_id: &str, cx: &Context<Self>) -> Option<LibraryTrack> {
+        self.library
+            .read(cx)
+            .store()
+            .track(track_id)
+            .ok()
+            .flatten()
+            .or_else(|| self.integrations.read(cx).soundcloud_track(track_id).cloned())
     }
 
     /// Starts or wakes the adaptive polling loop so idle playback uses zero timers/CPU.
@@ -157,7 +249,11 @@ impl PlaybackStore {
     }
 
     pub fn status(&self) -> &PlayerStatus {
-        self.player.status()
+        if self.is_casting() {
+            &self.cast_status
+        } else {
+            self.player.status()
+        }
     }
 
     pub fn track(&self) -> Option<&LibraryTrack> {
@@ -187,6 +283,7 @@ impl PlaybackStore {
     pub fn set_section(&mut self, section: Option<PlaybackLoop>, cx: &mut Context<Self>) {
         if self.section != section {
             self.section = section;
+            self.sync_gapless_next(cx);
             cx.notify();
         }
     }
@@ -204,6 +301,7 @@ impl PlaybackStore {
 
     pub fn set_sleep_timer(&mut self, timer: Option<SleepTimer>, cx: &mut Context<Self>) {
         self.sleep = timer;
+        self.sync_gapless_next(cx);
         if self.sleep.is_some() {
             self.wake_poll(cx);
         }
@@ -230,24 +328,43 @@ impl PlaybackStore {
 
     /// Double-click in a list: the queue becomes that list from this track on.
     pub fn play_from_list(&mut self, track_id: &str, list: Vec<String>, cx: &mut Context<Self>) {
-        let library = self.library.read(cx);
-        let Ok(Some(track)) = library.store().track(track_id) else {
+        let Some(track) = self.lookup_track(track_id, cx) else {
             return;
         };
-        let shell = library.shell();
-        let shuffle = shell.settings.session.shuffle_enabled;
-        let keys = if shuffle {
-            library.store().shuffle_keys(&list).unwrap_or_default()
-        } else {
-            Default::default()
+        let (keys, queue_source, panel_open, shuffle) = {
+            let library = self.library.read(cx);
+            let shell = library.shell();
+            let shuffle = shell.settings.session.shuffle_enabled;
+            let keys = if shuffle {
+                library.store().shuffle_keys(&list).unwrap_or_default()
+            } else {
+                Default::default()
+            };
+            let queue_source = shell.selected_source.as_ref().map(|selected| {
+                let title = if selected.kind == playhead_model::records::SourceType::Soundcloud {
+                    selected
+                        .id
+                        .as_deref()
+                        .and_then(|cid| self.integrations.read(cx).soundcloud_collection_title(cid))
+                        .map(str::to_string)
+                        .unwrap_or_else(|| source::title(shell, selected))
+                } else {
+                    source::title(shell, selected)
+                };
+                QueueSource {
+                    kind: selected.kind,
+                    id: selected.id.clone(),
+                    path: selected.path.clone(),
+                    title: Some(title),
+                }
+            });
+            (
+                keys,
+                queue_source,
+                shell.settings.session.queue.panel_open,
+                shuffle,
+            )
         };
-        let queue_source = shell.selected_source.as_ref().map(|selected| QueueSource {
-            kind: selected.kind,
-            id: selected.id.clone(),
-            path: selected.path.clone(),
-            title: Some(source::title(shell, selected)),
-        });
-        let panel_open = shell.settings.session.queue.panel_open;
         let mut next = queue::build(&list, track_id, queue_source, &keys, shuffle);
         next.panel_open = panel_open;
         self.library.update(cx, |library, cx| {
@@ -289,8 +406,79 @@ impl PlaybackStore {
         if let Some(prev) = self.copy_cancel.take() {
             prev.store(true, Ordering::Relaxed);
         }
+        self.sc_resolve_gen = self.sc_resolve_gen.wrapping_add(1);
+        self._sc_resolve_task = None;
+
+        if track.is_soundcloud() {
+            self.player.unload();
+            self.waveform = None;
+            let gen = self.sc_resolve_gen;
+            let id = track.id.clone();
+            self.library.update(cx, |library, cx| {
+                library.update_session(cx, |shell| {
+                    shell.settings.session.active_track_id = Some(id.clone());
+                    queue::set_active_track(&mut shell.settings.session.queue, &id);
+                })
+            });
+            self.integrations.update(cx, |integrations, cx| {
+                integrations.prefetch_soundcloud_artwork(&track, None, cx);
+            });
+            let resolve_task = self
+                .integrations
+                .read(cx)
+                .resolve_soundcloud_stream(&track, cx);
+            self.track = Some(track.clone());
+            self.player.clear_next();
+            self._sc_resolve_task = Some(cx.spawn(async move |this, cx| {
+                let result = resolve_task.await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.sc_resolve_gen != gen {
+                        return;
+                    }
+                    match result {
+                        Ok(resolved) => {
+                            let mut playable = track.clone();
+                            let headers = match resolved {
+                                ResolvedStream::Url { url, headers } => {
+                                    playable.path = url;
+                                    headers
+                                }
+                                ResolvedStream::LocalFile(path) => {
+                                    playable.path = path.to_string_lossy().into_owned();
+                                    this.load_waveform(&playable, cx);
+                                    Vec::new()
+                                }
+                            };
+                            if this.cast_airplay {
+                                this.airplay_load_track(&playable, headers, start, autoplay, cx);
+                            } else if this.cast_device.is_some() {
+                                if autoplay {
+                                    this.cast_current_track(&playable, start, cx);
+                                }
+                            } else {
+                                this.player
+                                    .load_with_headers(&playable, headers, start, autoplay);
+                            }
+                            this.wake_poll(cx);
+                            cx.notify();
+                        }
+                        Err(error) => {
+                            this.error = Some(format!("SoundCloud playback failed: {error}"));
+                            cx.notify();
+                        }
+                    }
+                });
+            }));
+            cx.emit(PlaybackEvent::TrackChanged(id));
+            cx.notify();
+            return;
+        }
+
         let headers = self.library.read(cx).auth_headers_for_url(&track.path);
-        if self.cast_device.is_some() {
+        if self.cast_airplay {
+            self.player.unload();
+            self.airplay_load_track(&track, headers, start, autoplay, cx);
+        } else if self.cast_device.is_some() {
             self.player.unload();
             if autoplay {
                 self.cast_current_track(&track, start, cx);
@@ -309,28 +497,47 @@ impl PlaybackStore {
         });
         self.load_waveform(&track, cx);
         self.track = Some(track);
+        self.sync_gapless_next(cx);
         cx.emit(PlaybackEvent::TrackChanged(id));
         cx.notify();
     }
 
-    /// ↑/↓ in a list: plays the neighbour of the playing (or selected) track from the start,
-    /// keeping the queue.
-    pub fn play_adjacent(
-        &mut self,
-        list: &[String],
-        selected: Option<&str>,
-        direction: i32,
-        cx: &mut Context<Self>,
-    ) {
-        let active = self.track.as_ref().map(|track| track.id.clone());
-        let Some(index) =
-            playhead_model::list::adjacent(list, active.as_deref(), selected, direction)
-        else {
+    /// Pre-queues the next track in `playhead-core` for sample-accurate gapless playback or
+    /// crossfade whenever local playback is active without an A/B loop or end-of-track sleep.
+    pub(super) fn sync_gapless_next(&mut self, cx: &Context<Self>) {
+        if self.is_casting()
+            || self.section.is_some()
+            || self.sleep == Some(SleepTimer::EndOfTrack)
+        {
+            self.player.clear_next();
+            return;
+        }
+        let Some(current) = &self.track else {
+            self.player.clear_next();
             return;
         };
-        if let Ok(Some(track)) = self.library.read(cx).store().track(&list[index]) {
-            self.load_at(track, true, Some(0.0), cx);
+        let session = &self.shell(cx).settings.session;
+        let next = navigation::on_end(
+            &session.queue,
+            session.shuffle_enabled,
+            session.repeat_mode,
+            &[],
+            &current.id,
+        );
+        let next_id = match next {
+            NextTrack::QueueItem { track_id, .. } | NextTrack::ListTrack(track_id) => Some(track_id),
+            NextTrack::Restart => Some(current.id.clone()),
+            NextTrack::Stop => None,
+        };
+        if let Some(next_id) = next_id {
+            if let Some(next_track) = self.lookup_track(&next_id, cx) {
+                if !next_track.is_soundcloud() {
+                    self.player.prepare_next(&next_track);
+                    return;
+                }
+            }
         }
+        self.player.clear_next();
     }
 
     /// Loads the current track again after a failure and plays it.
@@ -341,6 +548,11 @@ impl PlaybackStore {
             return;
         }
         self.player.unload();
+        if self.cast_airplay {
+            crate::platform::airplay::stop();
+            self.cast_playing = false;
+            self.cast_status = PlayerStatus::default();
+        }
         self.track = None;
         self.waveform = None;
         self.error = None;
@@ -350,14 +562,14 @@ impl PlaybackStore {
 
     pub fn retry(&mut self, cx: &mut Context<Self>) {
         if let Some(track) = self.track.clone() {
-            let resume = self.player.status().position;
-            let autoplay = self.player.is_autoplay() || !self.player.status().playing;
+            let resume = self.status().position;
+            let autoplay = self.player.is_autoplay() || !self.is_playing();
             self.load_at(track, autoplay, Some(resume), cx);
         }
     }
 
     pub fn is_playing(&self) -> bool {
-        if self.cast_device.is_some() {
+        if self.is_casting() {
             self.cast_playing
         } else {
             self.player.status().playing
@@ -368,8 +580,9 @@ impl PlaybackStore {
         if self.track.is_none() {
             return;
         }
-        if self.cast_device.is_some() {
+        if self.is_casting() {
             self.cast_toggle(cx);
+            self.remember_position(cx);
             return;
         }
         self.player.toggle();
@@ -381,16 +594,16 @@ impl PlaybackStore {
     /// Seeks to a fraction of the track.
     pub fn seek_fraction(&mut self, fraction: f64, cx: &mut Context<Self>) {
         let duration = self
-            .player
             .status()
             .duration
             .max(self.track.as_ref().map_or(0.0, |t| t.duration));
         if duration > 0.0 {
             let target = fraction.clamp(0.0, 1.0) * duration;
-            if self.cast_device.is_some() {
+            if self.is_casting() {
                 self.cast_seek(target, cx);
             } else {
                 self.player.seek(target);
+                self.sync_gapless_next(cx);
             }
             self.wake_poll(cx);
             cx.notify();
@@ -401,10 +614,11 @@ impl PlaybackStore {
     pub fn seek_to(&mut self, seconds: f64, cx: &mut Context<Self>) {
         if self.track.is_some() {
             let target = seconds.max(0.0);
-            if self.cast_device.is_some() {
+            if self.is_casting() {
                 self.cast_seek(target, cx);
             } else {
                 self.player.seek(target);
+                self.sync_gapless_next(cx);
             }
             self.wake_poll(cx);
             cx.notify();
@@ -422,8 +636,12 @@ impl PlaybackStore {
     }
 
     pub fn seek_by(&mut self, seconds: f64, cx: &mut Context<Self>) {
-        let position = self.player.status().position;
-        self.player.seek(position + seconds);
+        let target = (self.status().position + seconds).max(0.0);
+        if self.is_casting() {
+            self.cast_seek(target, cx);
+        } else {
+            self.player.seek(target);
+        }
         self.wake_poll(cx);
         cx.notify();
     }
@@ -455,20 +673,34 @@ impl PlaybackStore {
             }
             NextTrack::ListTrack(track_id) => track_id,
             NextTrack::Restart => {
-                self.player.seek(0.0);
-                self.player.play();
+                if self.is_casting() {
+                    self.cast_seek(0.0, cx);
+                    if !self.cast_playing {
+                        self.cast_toggle(cx);
+                    }
+                } else {
+                    self.player.seek(0.0);
+                    self.player.play();
+                }
                 self.wake_poll(cx);
                 return;
             }
             NextTrack::Stop => {
-                self.player.pause();
-                self.player.seek(0.0);
+                if self.is_casting() {
+                    if self.cast_playing {
+                        self.cast_toggle(cx);
+                    }
+                    self.cast_seek(0.0, cx);
+                } else {
+                    self.player.pause();
+                    self.player.seek(0.0);
+                }
                 self.wake_poll(cx);
                 cx.notify();
                 return;
             }
         };
-        if let Ok(Some(track)) = self.library.read(cx).store().track(&track_id) {
+        if let Some(track) = self.lookup_track(&track_id, cx) {
             self.load_at(track, autoplay, Some(0.0), cx);
         }
     }
@@ -498,7 +730,7 @@ impl PlaybackStore {
         if !self.shell(cx).settings.playback.remember_track_positions {
             return;
         }
-        let status = self.player.status();
+        let status = self.status();
         let (id, time, duration) = (track.id.clone(), status.position, status.duration);
         self.last_position_save = Instant::now();
         self.library.update(cx, |library, cx| {

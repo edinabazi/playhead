@@ -119,6 +119,24 @@ pub fn slider(
                 this.set_transparency(value_at(event.position.x, bounds.get()), window, cx);
             }),
         )
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                if this.previewing {
+                    this.previewing = false;
+                    cx.notify();
+                }
+            }),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                if this.previewing {
+                    this.previewing = false;
+                    cx.notify();
+                }
+            }),
+        )
         .on_drag(TransparencyDrag, |_, _, _, cx| cx.new(|_| TransparencyDrag))
         .on_drag_move(cx.listener(
             move |this, event: &DragMoveEvent<TransparencyDrag>, window, cx| {

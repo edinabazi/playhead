@@ -51,10 +51,13 @@ pub struct TrackTags {
     pub year: Option<i64>,
     pub bpm: Option<f64>,
     pub replay_gain_track_db: Option<f64>,
+    pub replay_gain_album_db: Option<f64>,
     pub duration: f64,
     /// Container name as music-metadata reports it ("MPEG", "FLAC", "WAVE", "M4A/isom/iso2" …).
     pub container: Option<String>,
     pub sample_rate: Option<u32>,
+    /// Bits per sample (e.g. 16, 24, 32, or 1 for DSD) when known.
+    pub bits_per_sample: Option<u8>,
     /// Bits per second.
     pub bit_rate: Option<f64>,
     /// The first embedded picture.
@@ -236,6 +239,9 @@ pub fn inspect_track_metadata(path: &Path) -> Result<InspectedMetadata, TagReadE
     if let Some(rg) = tags.replay_gain_track_db {
         common.push(("replaygain_track_gain".to_string(), format!("{rg:.2} dB")));
     }
+    if let Some(rg) = tags.replay_gain_album_db {
+        common.push(("replaygain_album_gain".to_string(), format!("{rg:.2} dB")));
+    }
 
     Ok(InspectedMetadata {
         tags,
@@ -254,6 +260,55 @@ fn read_tags_internal(
     let file = File::open(path).map_err(|error| io_error(&error))?;
     let file_size = file.metadata().map_err(|error| io_error(&error))?.len();
     let mut reader = BufReader::new(file);
+
+    // Handle native DSD containers (`.dsf` / `.dff`) before lofty probing.
+    if crate::dsd::is_dsd_extension(path.extension().and_then(|e| e.to_str())) {
+        if let Ok(dsd) = crate::dsd::probe_reader(&mut reader) {
+            if let Some(id3_offset) = dsd.id3_offset {
+                if id3_offset < file_size {
+                    let _ = reader.seek(SeekFrom::Start(id3_offset));
+                    let _ = id3::read_id3v2(&mut reader, file_size, include_picture, collector);
+                }
+            }
+            let collected = std::mem::take(collector).finish();
+            let bit_rate = Some(dsd.dsd_sample_rate as f64 * dsd.channels as f64);
+            let label = dsd.rate_label().to_string();
+            let properties = AudioProperties {
+                duration: dsd.duration,
+                sample_rate: Some(dsd.dsd_sample_rate),
+                bit_rate,
+                channels: Some(dsd.channels.min(255) as u8),
+                bits_per_sample: Some(1),
+                lossless: Some(true),
+                codec: Some(label.clone()),
+            };
+            let tags = TrackTags {
+                title: collected.title.clone(),
+                artist: collected.artist.clone(),
+                album: collected.album.clone(),
+                album_artist: collected.album_artist.clone(),
+                genre: collected.genre.clone(),
+                composer: collected.composer.clone(),
+                comment: collected.comment.clone(),
+                disc: collected.disc.clone(),
+                track_number: collected.track_number,
+                disk_number: collected.disk_number,
+                year: collected.year,
+                bpm: collected.bpm,
+                replay_gain_track_db: collected.replay_gain_track_db,
+                replay_gain_album_db: collected.replay_gain_album_db,
+                duration: properties.duration,
+                container: Some(label),
+                sample_rate: properties.sample_rate,
+                bits_per_sample: properties.bits_per_sample,
+                bit_rate: properties.bit_rate,
+                picture: collected.picture.clone(),
+            };
+            return Ok((tags, properties, collected));
+        }
+        let _ = reader.seek(SeekFrom::Start(0));
+    }
+
     let Some(file_type) = detect_file_type(path, &mut reader).map_err(|error| io_error(&error))?
     else {
         return Err(TagReadError::Format("Unknown audio format".into()));
@@ -302,8 +357,8 @@ fn read_tags_internal(
                     .audio_start
                     .filter(|_| duration > 0.0)
                     .map(|start| 8.0 * file_size.saturating_sub(start) as f64 / duration),
-                channels: None,
-                bits_per_sample: None,
+                channels: (stream.channels > 0).then_some(stream.channels),
+                bits_per_sample: (stream.bits_per_sample > 0).then_some(stream.bits_per_sample),
                 lossless: Some(true),
                 codec: Some("FLAC".to_string()),
             });
@@ -378,9 +433,11 @@ fn read_tags_internal(
         year: collected.year,
         bpm: collected.bpm,
         replay_gain_track_db: collected.replay_gain_track_db,
+        replay_gain_album_db: collected.replay_gain_album_db,
         duration: properties.duration,
         container: container.or_else(|| Some(format!("{file_type:?}"))),
         sample_rate: properties.sample_rate,
+        bits_per_sample: properties.bits_per_sample,
         bit_rate: properties.bit_rate,
         picture: collected.picture.clone(),
     };

@@ -59,7 +59,22 @@ mod tests {
     }
 }
 
-/// The player's info line (`Player.tsx`): format, bit rate and BPM, e.g. `WAV · 1411 kbps · 140 BPM`.
+/// Formats a sample rate concisely: `44.1 kHz`, `96 kHz`, `2.8 MHz` (for DSD).
+pub fn sample_rate(hz: f64) -> String {
+    if hz >= 1_000_000.0 {
+        format!("{:.1} MHz", hz / 1_000_000.0)
+    } else {
+        let khz = hz / 1000.0;
+        if (khz - khz.round()).abs() < 0.05 {
+            format!("{} kHz", khz.round() as u32)
+        } else {
+            format!("{khz:.1} kHz")
+        }
+    }
+}
+
+/// The player's info line (`Player.tsx`): format, bit depth / sample rate (when lossless/hi-res),
+/// bit rate and BPM, e.g. `FLAC · 24-bit / 96 kHz · 2840 kbps · 128 BPM`.
 pub fn track_info(track: &crate::records::LibraryTrack) -> Vec<String> {
     let mut parts = Vec::new();
     if track.is_soundcloud() {
@@ -72,7 +87,12 @@ pub fn track_info(track: &crate::records::LibraryTrack) -> Vec<String> {
             .rsplit_once('.')
             .map(|(_, ext)| ext)
             .unwrap_or("");
-        let format = if extension.is_empty() {
+        let format = if extension.is_empty()
+            || track
+                .audio_format
+                .as_deref()
+                .is_some_and(|f| f.starts_with("DSD"))
+        {
             track.audio_format.as_deref().unwrap_or("")
         } else {
             extension
@@ -80,6 +100,15 @@ pub fn track_info(track: &crate::records::LibraryTrack) -> Vec<String> {
         if !format.is_empty() {
             parts.push(format.to_uppercase());
         }
+    }
+    match (
+        track.bit_depth.filter(|&b| b > 0),
+        track.sample_rate.filter(|&r| r > 0.0),
+    ) {
+        (Some(1), Some(sr)) => parts.push(sample_rate(sr)),
+        (Some(bits), Some(sr)) => parts.push(format!("{bits}-bit / {}", sample_rate(sr))),
+        (None, Some(sr)) if sr >= 88_200.0 => parts.push(sample_rate(sr)),
+        _ => {}
     }
     if let Some(rate) = track.bit_rate.filter(|rate| *rate > 0.0) {
         parts.push(format!("{} kbps", (rate / 1000.0).round()));
@@ -106,5 +135,26 @@ mod info_tests {
             super::track_info(&track).join(" · "),
             "WAV · 1411 kbps · 140 BPM"
         );
+
+        let hires = LibraryTrack {
+            file_name: "Track.flac".into(),
+            bit_depth: Some(24),
+            sample_rate: Some(96_000.0),
+            bit_rate: Some(2_840_000.0),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::track_info(&hires).join(" · "),
+            "FLAC · 24-bit / 96 kHz · 2840 kbps"
+        );
+
+        let dsd = LibraryTrack {
+            file_name: "Album.dsf".into(),
+            audio_format: Some("DSD64".into()),
+            bit_depth: Some(1),
+            sample_rate: Some(2_822_400.0),
+            ..Default::default()
+        };
+        assert_eq!(super::track_info(&dsd).join(" · "), "DSD64 · 2.8 MHz");
     }
 }

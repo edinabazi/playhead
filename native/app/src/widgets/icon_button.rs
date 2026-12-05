@@ -129,7 +129,11 @@ impl RenderOnce for IconButton {
         }
         let clear = theme::alpha(theme::ink(), 0.0);
         let (color, background, hover_background) = if self.active {
-            (theme::ink(), theme::wash_tint(), theme::wash_tint())
+            (
+                theme::brand(),
+                theme::alpha(theme::brand(), 0.15),
+                theme::alpha(theme::brand(), 0.20),
+            )
         } else {
             (
                 self.color.unwrap_or_else(theme::muted),
@@ -142,7 +146,11 @@ impl RenderOnce for IconButton {
         } else {
             (background, hover_background)
         };
-        let hover_color = theme::ink();
+        let hover_color = if self.active {
+            theme::brand()
+        } else {
+            theme::ink()
+        };
         let mut button = no_drag(div().id(self.id))
             .flex()
             .flex_none()

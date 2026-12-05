@@ -1,9 +1,11 @@
 //! The player's bottom row: the track info line, shuffle / previous / play / next / repeat, the
 //! limiter badge and the volume scrubber.
 
+use std::rc::Rc;
+
 use gpui_kit::{
-    div, prelude::*, px, App, Entity, FontWeight, IntoElement, ParentElement, RenderOnce, Styled,
-    Window,
+    div, prelude::*, px, App, ClickEvent, Entity, FontWeight, IntoElement, ParentElement,
+    RenderOnce, Styled, Window,
 };
 use playhead_model::motion::buttons::IconMotion;
 use playhead_model::settings::RepeatMode;
@@ -28,6 +30,8 @@ const LIMITER_TEXT: f32 = 10.0;
 /// While the limiter works its ring is danger at this alpha.
 const LIMITER_RING_ALPHA: f32 = 0.6;
 
+pub type InfoClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
 #[derive(IntoElement)]
 pub struct Transport {
     pub info: String,
@@ -40,6 +44,8 @@ pub struct Transport {
     pub boost: bool,
     pub volume: f64,
     pub muted: bool,
+    pub compact: bool,
+    pub on_info_click: Option<InfoClickHandler>,
     pub playback: Entity<PlaybackStore>,
 }
 
@@ -66,11 +72,16 @@ impl Transport {
             RepeatMode::Off => "Repeat",
         };
         let repeat_one = self.repeat == RepeatMode::One;
+        let control_gap = if self.compact {
+            theme::SPACE_2
+        } else {
+            theme::SPACE_5
+        };
         no_drag(div())
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(theme::SPACE_5))
+            .gap(px(control_gap))
             .child(
                 player_button(
                     "shuffle",
@@ -136,10 +147,10 @@ impl Transport {
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(theme::RADIUS_FULL))
-                                .bg(theme::ink())
+                                .bg(theme::brand())
                                 .text_size(px(BADGE_TEXT))
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(theme::on_ink())
+                                .text_color(theme::on_brand())
                                 .child("1"),
                         )
                     }),
@@ -178,38 +189,59 @@ impl RenderOnce for Transport {
                 .text_color(text)
                 .child("LIM")
         });
-        div()
+        let right = no_drag(div())
             .flex()
+            .when(!self.compact, |el| el.flex_1())
+            .justify_end()
             .items_center()
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .pr(px(theme::SPACE_6))
-                    .truncate()
-                    .text_style(TextStyle::Caption)
-                    .text_color(theme::muted())
-                    .child(self.info.clone()),
-            )
-            .child(self.controls(window, cx))
-            .child(
-                no_drag(div())
-                    .flex()
-                    .flex_1()
-                    .justify_end()
-                    .items_center()
-                    .gap(px(theme::SPACE_3))
-                    .children(limiter)
-                    .child(CastButton {
-                        playback: self.playback.clone(),
-                    })
-                    .child(VolumeScrubber {
-                        volume: self.volume,
-                        max,
-                        muted: self.muted,
-                        playback: self.playback.clone(),
-                    }),
-            )
+            .gap(px(theme::SPACE_3))
+            .children(limiter)
+            .child(CastButton {
+                playback: self.playback.clone(),
+            })
+            .child(VolumeScrubber {
+                volume: self.volume,
+                max,
+                muted: self.muted,
+                playback: self.playback.clone(),
+            });
+        if self.compact {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(theme::SPACE_3))
+                .child(self.controls(window, cx))
+                .child(right)
+        } else {
+            let clickable = self.has_track && !self.info.is_empty() && self.on_info_click.is_some();
+            let on_click = self.on_info_click.clone();
+            div()
+                .flex()
+                .items_center()
+                .child(
+                    no_drag(div())
+                        .id("transport-track-info")
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .pr(px(theme::SPACE_6))
+                        .truncate()
+                        .text_style(TextStyle::Caption)
+                        .text_color(theme::muted())
+                        .when(clickable, |el| {
+                            el.cursor_pointer()
+                                .hover(|s| s.text_color(theme::ink()))
+                                .on_click(move |event, window, cx| {
+                                    if let Some(cb) = &on_click {
+                                        cb(event, window, cx);
+                                    }
+                                })
+                        })
+                        .child(self.info.clone()),
+                )
+                .child(self.controls(window, cx))
+                .child(right)
+        }
     }
 }

@@ -35,6 +35,7 @@ impl PlayerTools {
         let mut sound = playback.clone();
         if !self.equalizer {
             sound.equalizer.enabled = false;
+            sound.crossfeed_enabled = false;
             sound.volume_boost_enabled = false;
             sound.playback_rate = 1.0;
         }

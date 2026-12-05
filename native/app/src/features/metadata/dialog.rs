@@ -1,6 +1,7 @@
 //! The Metadata dialog (`MetadataDialog.tsx`): artwork, the editable tag fields, and the file,
 //! format and tag tables. Saving writes only the edited tags.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -10,7 +11,7 @@ use gpui_kit::{
     FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, ParentElement,
     PathPromptOptions, Render, SharedString, Styled, Subscription, Window,
 };
-use playhead_core::tags::{inspect_track_metadata, InspectedMetadata, Picture};
+use playhead_core::tags::{inspect_track_metadata, read_track_tags, InspectedMetadata, Picture};
 use playhead_model::metadata::{can_save, MetadataField, MetadataForm, SAVE_UNSUPPORTED};
 use playhead_model::records::LibraryTrack;
 
@@ -18,18 +19,27 @@ use crate::theme;
 use crate::widgets::button::ButtonSize;
 use crate::widgets::{dialog_motion, modal, surface, Button, ButtonVariant};
 
-/// Writes the changes for a track and returns an error to show, if any.
-pub type SaveMetadata =
-    Rc<dyn Fn(&LibraryTrack, MetadataForm, Option<Picture>, &mut App) -> Result<(), String>>;
+/// Writes the edited fields for one or more tracks and returns an error to show, if any.
+pub type SaveMetadata = Rc<
+    dyn Fn(
+        &[LibraryTrack],
+        MetadataForm,
+        HashSet<MetadataField>,
+        Option<Picture>,
+        &mut App,
+    ) -> Result<(), String>,
+>;
 
 pub(super) const FIELDS: usize = 11;
 const WIDTH: f32 = 672.0;
 
 pub struct MetadataDialog {
-    pub(super) track: LibraryTrack,
+    pub(super) tracks: Vec<LibraryTrack>,
     pub(super) inspected: Option<InspectedMetadata>,
     baseline: MetadataForm,
     form: MetadataForm,
+    /// Fields actually edited by the user; in batch mode untouched mixed fields stay preserved.
+    edited_fields: HashSet<MetadataField>,
     pub(super) inputs: Vec<(MetadataField, gpui_kit::Entity<InputState>)>,
     pub(super) picture: Option<(PathBuf, Picture)>,
     error: Option<String>,
@@ -49,19 +59,51 @@ impl Focusable for MetadataDialog {
 
 impl MetadataDialog {
     pub fn new(
-        track: LibraryTrack,
+        tracks: Vec<LibraryTrack>,
         on_save: SaveMetadata,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let inspected = inspect_track_metadata(Path::new(&track.path))
-            .map_err(|error| log::warn!("reading tags of {} failed: {error:?}", track.path))
-            .ok();
-        let baseline = inspected
-            .as_ref()
-            .map(|inspected| MetadataForm::from_tags(&inspected.tags))
-            .unwrap_or_default();
-        let editable = can_save(&track.path);
+        let is_batch = tracks.len() > 1;
+        let inspected = if tracks.len() == 1 {
+            inspect_track_metadata(Path::new(&tracks[0].path))
+                .map_err(|error| {
+                    log::warn!("reading tags of {} failed: {error:?}", tracks[0].path)
+                })
+                .ok()
+        } else {
+            None
+        };
+        let mut mixed = HashSet::new();
+        let baseline = if is_batch {
+            let forms: Vec<MetadataForm> = tracks
+                .iter()
+                .map(|t| {
+                    read_track_tags(Path::new(&t.path), false)
+                        .map(|tags| MetadataForm::from_tags(&tags))
+                        .unwrap_or_default()
+                })
+                .collect();
+            let mut merged = MetadataForm::default();
+            for field in MetadataField::GRID
+                .into_iter()
+                .chain([MetadataField::Comment])
+            {
+                let first = forms.first().map(|f| f.get(field)).unwrap_or("");
+                if forms.iter().all(|f| f.get(field) == first) {
+                    merged.set(field, first.to_string());
+                } else {
+                    mixed.insert(field);
+                }
+            }
+            merged
+        } else {
+            inspected
+                .as_ref()
+                .map(|inspected| MetadataForm::from_tags(&inspected.tags))
+                .unwrap_or_default()
+        };
+        let editable = tracks.iter().any(|t| can_save(&t.path));
         let mut inputs = Vec::with_capacity(FIELDS);
         let mut subscriptions = Vec::with_capacity(FIELDS);
         for field in MetadataField::GRID
@@ -69,8 +111,12 @@ impl MetadataDialog {
             .chain([MetadataField::Comment])
         {
             let value = baseline.get(field).to_string();
+            let is_mixed = mixed.contains(&field);
             let input = cx.new(|cx| {
                 let mut state = InputState::new(window, cx).default_value(value);
+                if is_mixed {
+                    state = state.placeholder("Keep existing (mixed)");
+                }
                 state.set_disabled(!editable, cx);
                 state
             });
@@ -80,6 +126,7 @@ impl MetadataDialog {
                 move |this, input, event, _, cx| {
                     if matches!(event, InputEvent::Change) {
                         this.form.set(field, input.read(cx).value().to_string());
+                        this.edited_fields.insert(field);
                         cx.notify();
                     }
                 },
@@ -91,8 +138,9 @@ impl MetadataDialog {
         Self {
             form: baseline.clone(),
             baseline,
+            edited_fields: HashSet::new(),
             inspected,
-            track,
+            tracks,
             inputs,
             picture: None,
             error: None,
@@ -104,7 +152,7 @@ impl MetadataDialog {
     }
 
     fn dirty(&self) -> bool {
-        self.form != self.baseline || self.picture.is_some()
+        !self.edited_fields.is_empty() || self.form != self.baseline || self.picture.is_some()
     }
 
     fn request_close(&mut self, cx: &mut Context<Self>) {
@@ -118,7 +166,13 @@ impl MetadataDialog {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let picture = self.picture.as_ref().map(|(_, picture)| picture.clone());
-        match (self.on_save)(&self.track, self.form.clone(), picture, cx) {
+        match (self.on_save)(
+            &self.tracks,
+            self.form.clone(),
+            self.edited_fields.clone(),
+            picture,
+            cx,
+        ) {
             Ok(()) => cx.emit(DismissEvent),
             Err(error) => {
                 self.error = Some(error);
@@ -170,7 +224,26 @@ impl MetadataDialog {
 
 impl Render for MetadataDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let editable = can_save(&self.track.path);
+        let editable_count = self.tracks.iter().filter(|t| can_save(&t.path)).count();
+        let editable = editable_count > 0;
+        let is_batch = self.tracks.len() > 1;
+        let subtitle = if is_batch {
+            if editable_count == self.tracks.len() {
+                format!("Editing {} tracks — untouched fields stay as-is", self.tracks.len())
+            } else {
+                format!(
+                    "Editing {} of {} tracks ({} read-only)",
+                    editable_count,
+                    self.tracks.len(),
+                    self.tracks.len() - editable_count
+                )
+            }
+        } else {
+            self.tracks
+                .first()
+                .map(|t| t.title.clone())
+                .unwrap_or_default()
+        };
         let viewport = f32::from(window.viewport_size().height);
         let mut grid = div().flex().flex_col().gap(px(theme::SPACE_6));
         for pair in (0..MetadataField::GRID.len()).collect::<Vec<_>>().chunks(2) {
@@ -188,7 +261,7 @@ impl Render for MetadataDialog {
             .gap(px(theme::SPACE_6))
             .child(modal::title_block(
                 "Metadata",
-                SharedString::from(self.track.title.clone()),
+                SharedString::from(subtitle),
             ))
             .child(
                 div()

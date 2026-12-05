@@ -1,13 +1,13 @@
 //! Opening the editors: the smart playlist editor and the metadata editor.
 
-use std::rc::Rc;
-
+use std::collections::HashSet;
 use std::path::Path;
+use std::rc::Rc;
 
 use gpui_kit::{App, AppContext, Context, Entity, Window};
 use playhead_core::tags::{read_track_tags, write_track_tags, Picture};
-use playhead_model::actions::{save_smart_playlist, SmartPlaylistDraft};
-use playhead_model::metadata::{can_save, MetadataForm, SAVE_UNSUPPORTED};
+use playhead_model::actions::{save_smart_playlist, SmartPlaylistDraft, Tone};
+use playhead_model::metadata::{can_save, MetadataField, MetadataForm, SAVE_UNSUPPORTED};
 use playhead_model::records::LibraryTrack;
 use playhead_model::scan::read_track;
 
@@ -16,47 +16,103 @@ use crate::features::dialogs::SmartPlaylistDialog;
 use crate::features::metadata::{MetadataDialog, SaveMetadata};
 use crate::stores::LibraryStore;
 
-/// Writes the edited tags of `track` and stores the track read back from the file.
+/// Writes edited tags for one or more tracks and reloads them from disk.
 fn save_metadata(
     library: &Entity<LibraryStore>,
-    track: &LibraryTrack,
+    tracks: &[LibraryTrack],
     form: MetadataForm,
+    edited_fields: HashSet<MetadataField>,
     picture: Option<Picture>,
     cx: &mut App,
 ) -> Result<(), String> {
-    let path = Path::new(&track.path);
-    if !can_save(&track.path) {
-        return Err(SAVE_UNSUPPORTED.into());
-    }
-    let previous = read_track_tags(path, false).map_err(|error| format!("{error:?}"))?;
-    let changes = form.changes(&MetadataForm::from_tags(&previous), picture);
-    if !changes.is_empty() {
-        write_track_tags(path, &changes).map_err(|error| error.to_string())?;
-    }
+    let is_batch = tracks.len() > 1;
     let artwork_dir = library.read(cx).paths().artwork();
-    let updated = read_track(path, &track.folder_id, &artwork_dir, Some(track))
-        .map_err(|error| error.to_string())?;
-    library.update(cx, |library, cx| library.save_track(updated, cx));
+    let mut updated_count = 0usize;
+    let mut first_err: Option<String> = None;
+
+    for track in tracks {
+        let path = Path::new(&track.path);
+        if !can_save(&track.path) {
+            if !is_batch {
+                return Err(SAVE_UNSUPPORTED.into());
+            }
+            continue;
+        }
+        let previous = match read_track_tags(path, false) {
+            Ok(tags) => tags,
+            Err(error) => {
+                first_err.get_or_insert_with(|| format!("{error:?}"));
+                continue;
+            }
+        };
+        let prev_form = MetadataForm::from_tags(&previous);
+        let target_form = if is_batch {
+            let mut merged = prev_form.clone();
+            for &field in &edited_fields {
+                merged.set(field, form.get(field).to_string());
+            }
+            merged
+        } else {
+            form.clone()
+        };
+        let changes = target_form.changes(&prev_form, picture.clone());
+        if !changes.is_empty() {
+            if let Err(error) = write_track_tags(path, &changes) {
+                first_err.get_or_insert_with(|| error.to_string());
+                continue;
+            }
+        }
+        match read_track(path, &track.folder_id, &artwork_dir, Some(track)) {
+            Ok(updated) => {
+                library.update(cx, |library, cx| library.save_track(updated, cx));
+                updated_count += 1;
+            }
+            Err(error) => {
+                first_err.get_or_insert_with(|| error.to_string());
+            }
+        }
+    }
+
+    if let Some(error) = first_err {
+        if updated_count == 0 {
+            return Err(error);
+        }
+    }
+    if is_batch && updated_count > 0 {
+        library.update(cx, |lib, cx| {
+            lib.toast(
+                format!(
+                    "Updated metadata for {updated_count} {}.",
+                    if updated_count == 1 { "track" } else { "tracks" }
+                ),
+                Tone::Success,
+                cx,
+            )
+        });
+    }
     Ok(())
 }
 
 impl PlayheadApp {
     pub(super) fn metadata_dialog(
         &mut self,
-        id: &str,
+        ids: &[String],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Ok(views) = &self.views else { return };
         let library = views.library.clone();
-        let track = match library.read(cx).store().track(id) {
-            Ok(Some(track)) => track,
-            _ => return,
-        };
-        let on_save: SaveMetadata = Rc::new(move |track, form, picture, cx| {
-            save_metadata(&library, track, form, picture, cx)
+        let tracks: Vec<LibraryTrack> = ids
+            .iter()
+            .filter_map(|id| library.read(cx).store().track(id).ok().flatten())
+            .collect();
+        if tracks.is_empty() {
+            return;
+        }
+        let on_save: SaveMetadata = Rc::new(move |tracks, form, edited, picture, cx| {
+            save_metadata(&library, tracks, form, edited, picture, cx)
         });
-        let dialog = cx.new(|cx| MetadataDialog::new(track, on_save, window, cx));
+        let dialog = cx.new(|cx| MetadataDialog::new(tracks, on_save, window, cx));
         self.show_dialog(dialog, window, cx);
     }
 

@@ -20,7 +20,11 @@ const COVER: f32 = 96.0;
 
 impl MetadataDialog {
     pub(super) fn artwork_card(&self, editable: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let cover = self.track.artwork_file();
+        let cover = if self.tracks.len() == 1 {
+            self.tracks[0].artwork_file()
+        } else {
+            None
+        };
         let preview: AnyElement = match (&self.picture, cover) {
             (Some((path, _)), _) => img(path.clone())
                 .size_full()
@@ -129,7 +133,10 @@ impl MetadataDialog {
     }
 
     pub(super) fn tables(&self) -> Vec<AnyElement> {
-        let track = &self.track;
+        if self.tracks.len() != 1 {
+            return Vec::new();
+        }
+        let track = &self.tracks[0];
         let file = vec![
             ("Name".to_string(), track.file_name.clone()),
             ("Path".into(), track.path.clone()),

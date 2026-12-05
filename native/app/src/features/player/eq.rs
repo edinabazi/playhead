@@ -1,90 +1,152 @@
-//! The equalizer's response curve and its vertical band sliders (`EqualizerControls.tsx`).
+//! Interactive Parametric EQ frequency response curve (`20 Hz – 20 kHz`, `±12 dB`) with
+//! draggable band nodes and hit-testing.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    canvas, div, fill, point, prelude::*, px, size, Bounds, Hsla, IntoElement, ParentElement,
-    PathBuilder, Pixels, Styled, Window,
+    canvas, div, fill, point, prelude::*, px, size, Bounds, Hsla, ParentElement, PathBuilder,
+    Pixels, Point, Styled, Window,
 };
-use playhead_model::audio::equalizer::{self, GAIN_LIMIT_DB};
+use playhead_core::dsp::ParametricBand;
+use playhead_model::audio::equalizer::{self, GAIN_LIMIT_DB, MAX_FREQ_HZ, MIN_FREQ_HZ};
 use playhead_model::settings::EqualizerSettings;
 
 use crate::theme;
 
-pub const SLIDER_HEIGHT: f32 = 104.0;
-/// The frequency and gain labels, in mono.
-const LABEL_SIZE: f32 = 10.0;
-const THUMB_HEIGHT: f32 = 8.0;
-const CURVE_HEIGHT: f32 = 84.0;
-const MIN_FREQUENCY: f64 = 20.0;
-const DECADES: f64 = 3.0;
-const CURVE_POINTS: usize = 141;
-/// The curve: a 2 px line over an ink wash.
+pub const CURVE_HEIGHT: f32 = 112.0;
+const DECADES: f64 = 3.0; // log10(20000 / 20) = 3.0
+const CURVE_POINTS: usize = 161;
 const CURVE_STROKE: f32 = 2.0;
 const CURVE_FILL_ALPHA: f32 = 0.08;
-/// The 100 / 1k / 10k marks, just inside the curve's bottom-left of each frequency.
+const CURVE_PAD_Y: f32 = 10.0;
+const NODE_RADIUS: f32 = 5.0;
+const SELECTED_RING_RADIUS: f32 = 8.5;
+const HIT_RADIUS: f32 = 14.0;
+const LABEL_SIZE: f32 = 10.0;
 const MARK_BOTTOM: f32 = 3.0;
 const MARK_INSET: f32 = 4.0;
-/// A band: its label row, track width, rail inset and thumb inset.
-const LABEL_ROW: f32 = 14.0;
-const BAND_GAP: f32 = 6.0;
-const BAND_WIDTH: f32 = 22.0;
-const RAIL: f32 = 2.0;
-const RAIL_LEFT: f32 = (BAND_WIDTH - RAIL) / 2.0;
-const THUMB_INSET: f32 = 3.0;
-const THUMB_RADIUS: f32 = 3.0;
-const DISABLED_OPACITY: f32 = 0.45;
 
 pub fn format_gain(gain_db: f64) -> String {
-    if gain_db == 0.0 {
-        "0".into()
-    } else if gain_db > 0.0 {
-        format!("+{gain_db}")
+    let rounded = (gain_db * 10.0).round() / 10.0;
+    if rounded.abs() < 0.05 {
+        "0.0 dB".into()
+    } else if rounded > 0.0 {
+        format!("+{rounded:.1} dB")
     } else {
-        format!("{gain_db}")
+        format!("{rounded:.1} dB")
     }
 }
 
-fn paint_curve(bounds: Bounds<Pixels>, settings: &EqualizerSettings, window: &mut Window) {
+pub fn freq_to_x(frequency: f64, width: f32) -> f32 {
+    let clamped = frequency.clamp(MIN_FREQ_HZ, MAX_FREQ_HZ);
+    ((clamped / MIN_FREQ_HZ).log10() / DECADES) as f32 * width
+}
+
+pub fn gain_to_y(gain_db: f64, height: f32) -> f32 {
+    let clamped = gain_db.clamp(-GAIN_LIMIT_DB, GAIN_LIMIT_DB);
+    let mid = height / 2.0;
+    let span = (mid - CURVE_PAD_Y).max(1.0);
+    mid - (clamped / GAIN_LIMIT_DB) as f32 * span
+}
+
+/// Converts a pointer position over the curve canvas into `(frequency_hz, gain_db)`.
+pub fn freq_gain_at(bounds: Bounds<Pixels>, pos: Point<Pixels>) -> (f64, f64) {
+    let width = f32::from(bounds.size.width).max(1.0);
+    let height = f32::from(bounds.size.height).max(1.0);
+    let rx = (f32::from(pos.x - bounds.origin.x) / width).clamp(0.0, 1.0) as f64;
+    let freq = equalizer::clamp_frequency(MIN_FREQ_HZ * 10f64.powf(rx * DECADES));
+    let mid = height / 2.0;
+    let span = (mid - CURVE_PAD_Y).max(1.0);
+    let ry = (mid - f32::from(pos.y - bounds.origin.y)) / span;
+    let gain = equalizer::clamp_gain(ry as f64 * GAIN_LIMIT_DB);
+    (freq, gain)
+}
+
+/// Finds the closest parametric band node within `HIT_RADIUS` pixels of `pos`.
+pub fn hit_test_band(
+    bounds: Bounds<Pixels>,
+    bands: &[ParametricBand],
+    pos: Point<Pixels>,
+) -> Option<usize> {
+    let width = f32::from(bounds.size.width);
+    let height = f32::from(bounds.size.height);
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let lx = f32::from(pos.x - bounds.origin.x);
+    let ly = f32::from(pos.y - bounds.origin.y);
+    let mut best: Option<(usize, f32)> = None;
+    for (index, band) in bands.iter().enumerate() {
+        let bx = freq_to_x(band.frequency, width);
+        let by = gain_to_y(if band.filter_type.uses_gain() { band.gain_db } else { 0.0 }, height);
+        let dist = ((lx - bx).powi(2) + (ly - by).powi(2)).sqrt();
+        if dist <= HIT_RADIUS && best.is_none_or(|(_, d)| dist < d) {
+            best = Some((index, dist));
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
+fn paint_curve(
+    bounds: Bounds<Pixels>,
+    settings: &EqualizerSettings,
+    bands: &[ParametricBand],
+    selected: usize,
+    window: &mut Window,
+) {
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    if width <= 0.0 {
+    if width <= 0.0 || height <= 0.0 {
         return;
     }
     let origin = bounds.origin;
-    let x = |frequency: f64| ((frequency / MIN_FREQUENCY).log10() / DECADES) as f32 * width;
-    let y = |gain_db: f64| height / 2.0 - (gain_db / GAIN_LIMIT_DB) as f32 * (height / 2.0 - 6.0);
     let at = |x: f32, y: f32| point(origin.x + px(x), origin.y + px(y));
-    for frequency in [100.0, 1000.0, 10000.0] {
+
+    // Vertical frequency guides (100 Hz, 1 kHz, 10 kHz)
+    for frequency in [100.0, 1000.0, 10_000.0] {
         window.paint_quad(fill(
-            Bounds::new(at(x(frequency), 0.0), size(px(1.0), px(height))),
+            Bounds::new(at(freq_to_x(frequency, width), 0.0), size(px(1.0), px(height))),
             theme::hairline(),
         ));
     }
+    // Horizontal ±6 dB subtle guides + 0 dB axis
+    for db in [-6.0, 6.0] {
+        window.paint_quad(fill(
+            Bounds::new(at(0.0, gain_to_y(db, height)), size(px(width), px(1.0))),
+            theme::alpha(theme::hairline(), 0.55),
+        ));
+    }
+    let zero_y = gain_to_y(0.0, height);
     window.paint_quad(fill(
-        Bounds::new(at(0.0, y(0.0)), size(px(width), px(1.0))),
+        Bounds::new(at(0.0, zero_y), size(px(width), px(1.0))),
         theme::line_strong(),
     ));
+
+    // Composite frequency response curve (shown even if EQ disabled, tinted muted)
+    let mut eval_settings = settings.clone();
+    eval_settings.enabled = true;
+    eval_settings.bands = bands.to_vec();
     let points: Vec<(f32, f32)> = (0..CURVE_POINTS)
         .map(|index| {
             let frequency =
-                MIN_FREQUENCY * 10f64.powf(index as f64 / (CURVE_POINTS - 1) as f64 * DECADES);
-            let gain =
-                equalizer::response_db(settings, frequency).clamp(-GAIN_LIMIT_DB, GAIN_LIMIT_DB);
-            (x(frequency), y(gain))
+                MIN_FREQ_HZ * 10f64.powf(index as f64 / (CURVE_POINTS - 1) as f64 * DECADES);
+            let gain = equalizer::response_db(&eval_settings, frequency)
+                .clamp(-GAIN_LIMIT_DB, GAIN_LIMIT_DB);
+            (freq_to_x(frequency, width), gain_to_y(gain, height))
         })
         .collect();
+
     let color: Hsla = if settings.enabled {
         theme::ink()
     } else {
         theme::muted()
     };
     let mut area = PathBuilder::fill();
-    area.move_to(at(0.0, y(0.0)));
+    area.move_to(at(0.0, zero_y));
     for &(px_, py) in &points {
         area.line_to(at(px_, py));
     }
-    area.line_to(at(width, y(0.0)));
+    area.line_to(at(width, zero_y));
     area.close();
     if let Ok(path) = area.build() {
         window.paint_path(path, theme::alpha(color, CURVE_FILL_ALPHA));
@@ -100,16 +162,63 @@ fn paint_curve(bounds: Bounds<Pixels>, settings: &EqualizerSettings, window: &mu
     if let Ok(path) = line.build() {
         window.paint_path(path, color);
     }
+
+    // Draggable control nodes for each parametric band
+    for (index, band) in bands.iter().enumerate() {
+        let bx = freq_to_x(band.frequency, width);
+        let by = gain_to_y(
+            if band.filter_type.uses_gain() {
+                band.gain_db
+            } else {
+                0.0
+            },
+            height,
+        );
+        let is_selected = index == selected;
+        if is_selected {
+            let r = SELECTED_RING_RADIUS;
+            let ring_color = if settings.enabled && band.enabled {
+                theme::alpha(theme::brand(), 0.25)
+            } else {
+                theme::alpha(theme::muted(), 0.22)
+            };
+            let mut ring = fill(
+                Bounds::new(at(bx - r, by - r), size(px(r * 2.0), px(r * 2.0))),
+                ring_color,
+            );
+            ring.corner_radii = gpui_kit::Corners::all(px(r));
+            window.paint_quad(ring);
+        }
+        let r = if is_selected { NODE_RADIUS + 0.5 } else { NODE_RADIUS };
+        let fill_color = if !settings.enabled || !band.enabled {
+            theme::faint()
+        } else if is_selected {
+            theme::brand()
+        } else {
+            theme::ink()
+        };
+        let mut dot = fill(
+            Bounds::new(at(bx - r, by - r), size(px(r * 2.0), px(r * 2.0))),
+            fill_color,
+        );
+        dot.corner_radii = gpui_kit::Corners::all(px(r));
+        window.paint_quad(dot);
+    }
 }
 
-/// The curve with the 100 / 1k / 10k marks under it.
-pub fn curve(settings: EqualizerSettings) -> impl IntoElement {
+/// Interactive parametric response curve with draggable nodes and 100 / 1k / 10k axis labels.
+pub fn curve(
+    settings: EqualizerSettings,
+    bands: Vec<ParametricBand>,
+    selected: usize,
+    bounds_out: Rc<Cell<Bounds<Pixels>>>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
     let mark = |label: &'static str, frequency: f64| {
         div()
             .absolute()
             .bottom(px(MARK_BOTTOM))
             .left(gpui_kit::relative(
-                ((frequency / MIN_FREQUENCY).log10() / DECADES) as f32,
+                ((frequency / MIN_FREQ_HZ).log10() / DECADES) as f32,
             ))
             .ml(px(MARK_INSET))
             .text_size(px(LABEL_SIZE))
@@ -120,113 +229,21 @@ pub fn curve(settings: EqualizerSettings) -> impl IntoElement {
             .child(label)
     };
     div()
+        .id("parametric-eq-curve")
         .relative()
         .w_full()
         .h(px(CURVE_HEIGHT))
+        .rounded(px(theme::RADIUS_SM))
+        .bg(theme::hover_tint())
+        .cursor_crosshair()
         .child(
             canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| paint_curve(bounds, &settings, window),
+                move |bounds, _, _| bounds_out.set(bounds),
+                move |bounds, _, window, _| paint_curve(bounds, &settings, &bands, selected, window),
             )
             .size_full(),
         )
         .child(mark("100", 100.0))
         .child(mark("1k", 1000.0))
-        .child(mark("10k", 10000.0))
-}
-
-/// The gain a pointer at `y` asks for on a slider laid out in `bounds`, in half-dB steps.
-pub fn gain_at(bounds: Bounds<Pixels>, y: Pixels) -> f64 {
-    let center = SLIDER_HEIGHT / 2.0;
-    let travel = center - THUMB_HEIGHT;
-    let offset = center - f32::from(y - bounds.origin.y);
-    let gain = ((offset / travel) as f64 * GAIN_LIMIT_DB * 2.0).round() / 2.0;
-    gain.clamp(-GAIN_LIMIT_DB, GAIN_LIMIT_DB)
-}
-
-/// One band: the value above, the track with its fill and thumb, the label below. The track
-/// records its bounds so the panel can follow a drag that leaves it.
-pub fn band_slider(
-    id: impl Into<gpui_kit::ElementId>,
-    label: &'static str,
-    gain_db: f64,
-    disabled: bool,
-    bounds: Rc<Cell<Bounds<Pixels>>>,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let center = SLIDER_HEIGHT / 2.0;
-    let travel = center - THUMB_HEIGHT;
-    let thumb = center - (gain_db / GAIN_LIMIT_DB) as f32 * travel;
-    let mono = |text: String, color: Hsla| {
-        div()
-            .h(px(LABEL_ROW))
-            .text_size(px(LABEL_SIZE))
-            .line_height(px(LABEL_SIZE))
-            .font_family(theme::mono_family())
-            .font_weight(gpui_kit::FontWeight::MEDIUM)
-            .text_color(color)
-            .child(text)
-    };
-    div()
-        .id(id)
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .items_center()
-        .gap(px(BAND_GAP))
-        .when(disabled, |band| band.opacity(DISABLED_OPACITY))
-        .child(mono(format_gain(gain_db), theme::muted()))
-        .child(
-            div()
-                .relative()
-                .w(px(BAND_WIDTH))
-                .h(px(SLIDER_HEIGHT))
-                .cursor_ns_resize()
-                .child(
-                    canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
-                        .size_full()
-                        .absolute()
-                        .inset_0(),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(px(RAIL_LEFT))
-                        .w(px(RAIL))
-                        .rounded_full()
-                        .bg(theme::wash()),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(THUMB_INSET))
-                        .right(px(THUMB_INSET))
-                        .top(px(center))
-                        .h(px(1.0))
-                        .bg(theme::line_strong()),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(RAIL_LEFT))
-                        .w(px(RAIL))
-                        .top(px(thumb.min(center)))
-                        .h(px((thumb - center).abs()))
-                        .bg(theme::ink()),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(THUMB_INSET))
-                        .right(px(THUMB_INSET))
-                        .top(px(thumb - THUMB_HEIGHT / 2.0))
-                        .h(px(THUMB_HEIGHT))
-                        .rounded(px(THUMB_RADIUS))
-                        .bg(theme::ink())
-                        .shadow_md(),
-                ),
-        )
-        .child(mono(label.to_string(), theme::muted()))
+        .child(mark("10k", 10_000.0))
 }

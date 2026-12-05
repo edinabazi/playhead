@@ -70,6 +70,8 @@ pub struct LibraryTrack {
         serialize_with = "super::js_number::opt"
     )]
     pub sample_rate: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bit_depth: Option<u8>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -90,6 +92,24 @@ pub struct LibraryTrack {
         serialize_with = "super::js_number::opt"
     )]
     pub replay_gain_db: Option<f64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "super::js_number::opt"
+    )]
+    pub replay_gain_album_db: Option<f64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "super::js_number::opt"
+    )]
+    pub cue_start: Option<f64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "super::js_number::opt"
+    )]
+    pub cue_end: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub musical_key: Option<String>,
     #[serde(default)]

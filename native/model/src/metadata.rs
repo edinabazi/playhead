@@ -14,7 +14,7 @@ pub fn can_save(path: &str) -> bool {
         .any(|extension| lower.ends_with(extension))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MetadataField {
     Title,
     Artist,

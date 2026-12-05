@@ -18,6 +18,7 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, TimeBase, Timestamp};
 use symphonia_opus::OpusDecoder;
 
+use crate::dsd::{self, DsdDecoder};
 use crate::error::{CoreError, Result};
 
 fn codec_registry() -> &'static CodecRegistry {
@@ -30,33 +31,92 @@ fn codec_registry() -> &'static CodecRegistry {
     })
 }
 
+enum DecodeBackend {
+    Symphonia {
+        format: Box<dyn FormatReader>,
+        decoder: Box<dyn AudioDecoder>,
+        track_id: u32,
+        time_base: Option<TimeBase>,
+        skip_until: Option<Timestamp>,
+    },
+    Dsd(DsdDecoder),
+}
+
 pub struct AudioFile {
-    format: Box<dyn FormatReader>,
-    decoder: Box<dyn AudioDecoder>,
-    track_id: u32,
-    time_base: Option<TimeBase>,
+    backend: DecodeBackend,
     pub sample_rate: u32,
     pub channels: usize,
+    /// Bits per sample reported by the source container/codec (16, 24, 32, or 1 for DSD).
+    pub bits_per_sample: Option<u8>,
+    /// True when the backing file is 1-bit DSD (`.dsf` / `.dff`) decimated to PCM.
+    pub is_dsd: bool,
+    /// Native DSD rate label (e.g. `"DSD64"`) when `is_dsd` is true.
+    pub dsd_rate_label: Option<&'static str>,
     /// Duration in seconds when the container states it.
     pub duration: Option<f64>,
     /// Number of playable frames when the container states it.
     pub num_frames: Option<u64>,
-    /// Frames before this timestamp are dropped after an accurate seek.
-    skip_until: Option<Timestamp>,
-    /// Source position, in frames, of the next frame `next_chunk` returns.
+    /// Source position, in frames (relative to `cue_start_seconds`), of the next frame `next_chunk` returns.
     position_frames: u64,
+    /// Optional CUE sheet track bounds (absolute seconds in the backing file).
+    cue_start_seconds: f64,
+    cue_end_seconds: Option<f64>,
 }
 
 impl AudioFile {
     pub fn open(path: &Path) -> Result<Self> {
-        let file = File::open(path)?;
         let extension = path.extension().and_then(|value| value.to_str());
+        if dsd::is_dsd_extension(extension) {
+            return Self::from_dsd(DsdDecoder::open_file(path)?);
+        }
+        let file = File::open(path)?;
         Self::open_source(Box::new(file), extension)
     }
 
-    /// Opens an in-memory audio buffer (e.g. downloaded SoundCloud audio for analysis).
+    /// Opens an in-memory audio buffer (used by Memory Play and downloaded remote audio).
     pub fn open_bytes(bytes: Vec<u8>, extension: Option<&str>) -> Result<Self> {
+        if dsd::is_dsd_extension(extension)
+            || bytes.starts_with(b"DSD ")
+            || (bytes.len() >= 12 && &bytes[0..4] == b"FRM8" && &bytes[8..12] == b"DSD ")
+        {
+            return Self::from_dsd(DsdDecoder::open_bytes(bytes)?);
+        }
         Self::open_source(Box::new(Cursor::new(bytes)), extension)
+    }
+
+    fn from_dsd(dsd: DsdDecoder) -> Result<Self> {
+        let sample_rate = dsd.info.pcm_sample_rate;
+        let channels = dsd.info.channels;
+        let duration = (dsd.info.duration.is_finite() && dsd.info.duration > 0.0)
+            .then_some(dsd.info.duration);
+        let num_frames = Some(dsd.info.pcm_frames());
+        let label = dsd.info.rate_label();
+        Ok(Self {
+            backend: DecodeBackend::Dsd(dsd),
+            sample_rate,
+            channels,
+            bits_per_sample: Some(1),
+            is_dsd: true,
+            dsd_rate_label: Some(label),
+            duration,
+            num_frames,
+            position_frames: 0,
+            cue_start_seconds: 0.0,
+            cue_end_seconds: None,
+        })
+    }
+
+    /// Restricts playback and seeking to a CUE track slice `[start, end)` within the backing file.
+    pub fn set_cue_bounds(&mut self, start: Option<f64>, end: Option<f64>) {
+        let start = start.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0);
+        let end = end.filter(|v| v.is_finite() && *v > start);
+        self.cue_start_seconds = start;
+        self.cue_end_seconds = end;
+        if let Some(end_s) = end {
+            self.duration = Some((end_s - start).max(0.0));
+        } else if let Some(total) = self.duration {
+            self.duration = Some((total - start).max(0.0));
+        }
     }
 
     /// Opens an HTTP or HTTPS audio stream (seekable via Range or live sequential stream).
@@ -114,132 +174,200 @@ impl AudioFile {
             .or_else(|| num_frames.map(|frames| frames as f64 / sample_rate as f64))
             .filter(|seconds| seconds.is_finite() && *seconds > 0.0);
         let track_id = track.id;
+        let bits_per_sample = params
+            .bits_per_sample
+            .or(params.bits_per_coded_sample)
+            .and_then(|b| u8::try_from(b).ok())
+            .filter(|&b| b > 0);
         Ok(Self {
-            format,
-            decoder,
-            track_id,
-            time_base,
+            backend: DecodeBackend::Symphonia {
+                format,
+                decoder,
+                track_id,
+                time_base,
+                skip_until: None,
+            },
             sample_rate,
             channels,
+            bits_per_sample,
+            is_dsd: false,
+            dsd_rate_label: None,
             duration,
             num_frames,
-            skip_until: None,
             position_frames: 0,
+            cue_start_seconds: 0.0,
+            cue_end_seconds: None,
         })
     }
 
-    /// Seconds of the next frame `next_chunk` will return.
+    /// Seconds of the next frame `next_chunk` will return (relative to `cue_start_seconds`).
     pub fn position_seconds(&self) -> f64 {
         self.position_frames as f64 / self.sample_rate as f64
     }
 
     /// Decodes the next packet into `out` as interleaved samples. Returns the number of frames
-    /// written, or `None` at the end of the stream. Corrupt packets are skipped, like browsers do.
+    /// written, or `None` at the end of the stream (or CUE slice end).
     pub fn next_chunk(&mut self, out: &mut Vec<f32>) -> Result<Option<usize>> {
-        let mut consecutive_errors = 0;
-        loop {
-            let packet = match self.format.next_packet() {
-                Ok(Some(packet)) => packet,
-                Ok(None) => return Ok(None),
-                Err(SymphoniaError::ResetRequired) => {
-                    self.decoder.reset();
-                    continue;
-                }
-                Err(SymphoniaError::IoError(error))
-                    if error.kind() == std::io::ErrorKind::UnexpectedEof =>
-                {
-                    return Ok(None)
-                }
-                Err(error) => return Err(CoreError::Decode(error.to_string())),
-            };
-            if packet.track_id != self.track_id {
-                continue;
+        let remaining_cue_frames = self.cue_end_seconds.map(|end_s| {
+            let max_frames = ((end_s - self.cue_start_seconds).max(0.0) * self.sample_rate as f64)
+                .round() as u64;
+            max_frames.saturating_sub(self.position_frames) as usize
+        });
+        if remaining_cue_frames == Some(0) {
+            return Ok(None);
+        }
+
+        let written = match &mut self.backend {
+            DecodeBackend::Dsd(dsd) => {
+                let Some(frames) = dsd.next_chunk(out)? else {
+                    return Ok(None);
+                };
+                frames
             }
-            let decoded = match self.decoder.decode(&packet) {
-                Ok(decoded) => decoded,
-                Err(SymphoniaError::DecodeError(message)) => {
-                    consecutive_errors += 1;
-                    if consecutive_errors > 64 {
-                        return Err(CoreError::Decode(message.to_string()));
+            DecodeBackend::Symphonia {
+                format,
+                decoder,
+                track_id,
+                time_base,
+                skip_until,
+            } => {
+                let mut consecutive_errors = 0;
+                loop {
+                    let packet = match format.next_packet() {
+                        Ok(Some(packet)) => packet,
+                        Ok(None) => return Ok(None),
+                        Err(SymphoniaError::ResetRequired) => {
+                            decoder.reset();
+                            continue;
+                        }
+                        Err(SymphoniaError::IoError(error))
+                            if error.kind() == std::io::ErrorKind::UnexpectedEof =>
+                        {
+                            return Ok(None)
+                        }
+                        Err(error) => return Err(CoreError::Decode(error.to_string())),
+                    };
+                    if packet.track_id != *track_id {
+                        continue;
                     }
-                    continue;
-                }
-                Err(SymphoniaError::ResetRequired) => {
-                    self.decoder.reset();
-                    continue;
-                }
-                Err(error) => return Err(CoreError::Decode(error.to_string())),
-            };
-            let frames = decoded.frames();
-            if frames == 0 {
-                continue;
-            }
-            let channels = decoded.spec().channels().count();
-            if self.channels == 0 {
-                self.channels = channels;
-            }
-            out.clear();
-            out.resize(frames * channels, 0.0);
-            decoded.copy_to_slice_interleaved(&mut out[..]);
-            if channels != self.channels {
-                remix_in_place(out, channels, self.channels);
-            }
+                    let decoded = match decoder.decode(&packet) {
+                        Ok(decoded) => decoded,
+                        Err(SymphoniaError::DecodeError(message)) => {
+                            consecutive_errors += 1;
+                            if consecutive_errors > 64 {
+                                return Err(CoreError::Decode(message.to_string()));
+                            }
+                            continue;
+                        }
+                        Err(SymphoniaError::ResetRequired) => {
+                            decoder.reset();
+                            continue;
+                        }
+                        Err(error) => return Err(CoreError::Decode(error.to_string())),
+                    };
+                    let frames = decoded.frames();
+                    if frames == 0 {
+                        continue;
+                    }
+                    let channels = decoded.spec().channels().count();
+                    if self.channels == 0 {
+                        self.channels = channels;
+                    }
+                    out.clear();
+                    out.resize(frames * channels, 0.0);
+                    decoded.copy_to_slice_interleaved(&mut out[..]);
+                    if channels != self.channels {
+                        remix_in_place(out, channels, self.channels);
+                    }
 
-            let mut skip = 0usize;
-            if let Some(target) = self.skip_until {
-                let packet_ts = packet.pts;
-                if packet_ts < target {
-                    let difference = target.get() - packet_ts.get();
-                    let frames_to_skip = self.timestamp_delta_to_frames(difference);
-                    skip = frames_to_skip.min(frames);
-                }
-                self.skip_until = None;
-                if skip > 0 {
-                    out.drain(..skip * self.channels);
+                    let mut skip = 0usize;
+                    if let Some(target) = *skip_until {
+                        let packet_ts = packet.pts;
+                        if packet_ts < target {
+                            let difference = target.get() - packet_ts.get();
+                            let frames_to_skip = timestamp_delta_to_frames(
+                                *time_base,
+                                self.sample_rate,
+                                difference,
+                            );
+                            skip = frames_to_skip.min(frames);
+                        }
+                        *skip_until = None;
+                        if skip > 0 {
+                            out.drain(..skip * self.channels);
+                        }
+                    }
+                    let written = frames - skip;
+                    if written == 0 {
+                        continue;
+                    }
+                    break written;
                 }
             }
-            let written = frames - skip;
-            if written == 0 {
-                continue;
+        };
+
+        let final_written = match remaining_cue_frames {
+            Some(cap) if written > cap => {
+                out.truncate(cap * self.channels);
+                cap
             }
-            self.position_frames += written as u64;
-            return Ok(Some(written));
+            _ => written,
+        };
+        if final_written == 0 {
+            return Ok(None);
         }
+        self.position_frames += final_written as u64;
+        Ok(Some(final_written))
     }
 
-    fn timestamp_delta_to_frames(&self, delta: i64) -> usize {
-        if delta <= 0 {
-            return 0;
-        }
-        match self.time_base {
-            Some(time_base) => {
-                let seconds = delta as f64 * time_base.numer.get() as f64 / time_base.denom.get() as f64;
-                (seconds * self.sample_rate as f64).round() as usize
-            }
-            None => delta as usize,
-        }
-    }
-
-    /// Seeks to `seconds` and returns the position the next chunk starts at.
+    /// Seeks to `seconds` (relative to `cue_start_seconds`) and returns the position the next chunk starts at.
     pub fn seek(&mut self, seconds: f64) -> Result<f64> {
-        let seconds = if seconds.is_finite() { seconds.max(0.0) } else { 0.0 };
-        if seconds == 0.0 && self.position_frames == 0 {
+        let rel = if seconds.is_finite() {
+            seconds.max(0.0)
+        } else {
+            0.0
+        };
+        let abs = self.cue_start_seconds + rel;
+        if abs == 0.0 && self.position_frames == 0 {
             return Ok(0.0);
         }
-        let time = Time::try_from_secs_f64(seconds).unwrap_or(Time::ZERO);
-        let seeked = self
-            .format
-            .seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(self.track_id) })
-            .map_err(|error| CoreError::Decode(error.to_string()))?;
-        self.decoder.reset();
-        self.skip_until = Some(seeked.required_ts);
-        let actual = self
-            .time_base
-            .and_then(|time_base| time_base.calc_time(seeked.required_ts))
-            .map(|time| time.as_secs_f64())
-            .unwrap_or(seconds);
-        self.position_frames = (actual * self.sample_rate as f64).round().max(0.0) as u64;
-        Ok(actual)
+        let actual_abs = match &mut self.backend {
+            DecodeBackend::Dsd(dsd) => dsd.seek(abs)?,
+            DecodeBackend::Symphonia {
+                format,
+                decoder,
+                track_id,
+                time_base,
+                skip_until,
+            } => {
+                let time = Time::try_from_secs_f64(abs).unwrap_or(Time::ZERO);
+                let seeked = format
+                    .seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(*track_id) })
+                    .map_err(|error| CoreError::Decode(error.to_string()))?;
+                decoder.reset();
+                *skip_until = Some(seeked.required_ts);
+                time_base
+                    .and_then(|tb| tb.calc_time(seeked.required_ts))
+                    .map(|time| time.as_secs_f64())
+                    .unwrap_or(abs)
+            }
+        };
+        let actual_rel = (actual_abs - self.cue_start_seconds).max(0.0);
+        self.position_frames = (actual_rel * self.sample_rate as f64).round().max(0.0) as u64;
+        Ok(actual_rel)
+    }
+}
+
+fn timestamp_delta_to_frames(time_base: Option<TimeBase>, sample_rate: u32, delta: i64) -> usize {
+    if delta <= 0 {
+        return 0;
+    }
+    match time_base {
+        Some(time_base) => {
+            let seconds = delta as f64 * time_base.numer.get() as f64 / time_base.denom.get() as f64;
+            (seconds * sample_rate as f64).round() as usize
+        }
+        None => delta as usize,
     }
 }
 
@@ -292,6 +420,61 @@ pub fn decode_all(
         }
     }
     Ok(file)
+}
+
+/// Decodes any Symphonia-supported audio file (including OGG Vorbis / Opus) to a 16-bit PCM WAV
+/// file at `dest` so receivers like macOS `AVPlayer` (AirPlay 2) can play formats they don't
+/// natively demux.
+pub fn transcode_to_wav(source: &Path, dest: &Path) -> Result<()> {
+    use std::io::{BufWriter, Seek, SeekFrom, Write};
+
+    let mut audio = AudioFile::open(source)?;
+    let channels = audio.channels.clamp(1, 2) as u16;
+    let sample_rate = audio.sample_rate.max(1);
+    let bits_per_sample: u16 = 16;
+    let block_align = channels * (bits_per_sample / 8);
+    let byte_rate = sample_rate * u32::from(block_align);
+
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = File::create(dest)?;
+    let mut out = BufWriter::with_capacity(64 * 1024, file);
+    // Reserve 44-byte canonical RIFF/WAVE header.
+    out.write_all(&[0u8; 44])?;
+
+    let mut buf = Vec::new();
+    let mut data_bytes: u64 = 0;
+    let src_ch = audio.channels.max(1);
+    while audio.next_chunk(&mut buf)?.is_some() {
+        for frame in buf.chunks_exact(src_ch) {
+            for c in 0..usize::from(channels) {
+                let sample = frame[c.min(src_ch - 1)].clamp(-1.0, 1.0);
+                let pcm = (sample * 32767.0).round() as i16;
+                out.write_all(&pcm.to_le_bytes())?;
+                data_bytes += 2;
+            }
+        }
+    }
+    out.flush()?;
+    let mut file = out.into_inner().map_err(|e| CoreError::Io(e.into_error()))?;
+    let data_len = data_bytes.min(u64::from(u32::MAX - 36)) as u32;
+    let riff_len = data_len.saturating_add(36);
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(b"RIFF")?;
+    file.write_all(&riff_len.to_le_bytes())?;
+    file.write_all(b"WAVEfmt ")?;
+    file.write_all(&16u32.to_le_bytes())?;
+    file.write_all(&1u16.to_le_bytes())?; // PCM
+    file.write_all(&channels.to_le_bytes())?;
+    file.write_all(&sample_rate.to_le_bytes())?;
+    file.write_all(&byte_rate.to_le_bytes())?;
+    file.write_all(&block_align.to_le_bytes())?;
+    file.write_all(&bits_per_sample.to_le_bytes())?;
+    file.write_all(b"data")?;
+    file.write_all(&data_len.to_le_bytes())?;
+    file.flush()?;
+    Ok(())
 }
 
 #[cfg(test)]

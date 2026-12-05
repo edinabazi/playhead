@@ -35,10 +35,14 @@ impl PlaybackStore {
         self._waveform_task = Some(self.analyse(track, wanted, cancel, cx));
     }
 
-    /// Re-applies the gain when Normalize volume or volume boost was switched in Settings.
+    /// Re-applies the gain when Normalize volume, volume boost, or ReplayGain mode changed.
     pub(super) fn normalization_changed(&mut self, cx: &mut Context<Self>) {
         let settings = &self.shell(cx).settings.playback;
-        let current = (settings.normalize_volume, settings.volume_boost_enabled);
+        let current = (
+            settings.normalize_volume,
+            settings.volume_boost_enabled,
+            settings.replay_gain_mode,
+        );
         if current == self.normalization_settings {
             return;
         }
@@ -64,17 +68,28 @@ impl PlaybackStore {
     /// whether the track still has to be measured.
     fn apply_known_gain(&mut self, track: &LibraryTrack, cx: &mut Context<Self>) -> bool {
         let settings = self.shell(cx).settings.sound();
-        self.normalization_settings = (settings.normalize_volume, settings.volume_boost_enabled);
+        self.normalization_settings = (
+            settings.normalize_volume,
+            settings.volume_boost_enabled,
+            settings.replay_gain_mode,
+        );
         if !settings.normalize_volume {
             self.player.set_normalization_gain(1.0, &settings);
             return false;
         }
         let max_gain_db = normalization::max_gain_db(settings.volume_boost_enabled);
-        let known = normalization::replay_gain(track, max_gain_db).or_else(|| {
-            self.loudness
-                .get(&track.id)
-                .map(|db| normalization::gain(*db, max_gain_db))
-        });
+        if !self.loudness.contains_key(&track.id) && !track.is_remote() {
+            let dir = self.library.read(cx).paths().bpm();
+            if let Some(db) = playhead_core::cache::read_loudness(&dir, &track.id, &track.path) {
+                self.loudness.insert(track.id.clone(), db);
+            }
+        }
+        let known = normalization::replay_gain_for_mode(track, settings.replay_gain_mode, max_gain_db)
+            .or_else(|| {
+                self.loudness
+                    .get(&track.id)
+                    .map(|db| normalization::gain(*db, max_gain_db))
+            });
         log::debug!("normalization gain for {}: {known:?}", track.id);
         self.player
             .set_normalization_gain(known.unwrap_or(1.0), &settings);
@@ -110,6 +125,10 @@ impl PlaybackStore {
     fn analysed(&mut self, id: &str, wanted: Wanted, analysed: Analysed, cx: &mut Context<Self>) {
         if let Some(db) = analysed.loudness_db {
             self.loudness.insert(id.to_string(), db);
+            if let Some(track) = self.track.as_ref().filter(|t| t.id == id && !t.is_remote()) {
+                let dir = self.library.read(cx).paths().bpm();
+                let _ = playhead_core::cache::write_loudness(&dir, id, &track.path, db);
+            }
         }
         if self.track.as_ref().is_none_or(|track| track.id != id) {
             return;

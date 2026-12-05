@@ -17,7 +17,7 @@ use super::groups::{self, GroupContext};
 use crate::widgets::pill::SelectionPill;
 use super::SidebarHeader;
 use crate::features::queue::QueuePanel;
-use crate::stores::LibraryStore;
+use crate::stores::{IntegrationsStore, LibraryStore};
 use crate::theme;
 use crate::widgets::disclosure::Disclosure;
 use crate::widgets::motion::now;
@@ -45,6 +45,7 @@ pub enum SidebarEvent {
 
 pub struct Sidebar {
     library: Entity<LibraryStore>,
+    integrations: Entity<IntegrationsStore>,
     collapsed: HashSet<SidebarGroupId>,
     /// Each group's open/close animation (`SidebarDisclosure`).
     disclosures: HashMap<SidebarGroupId, Disclosure>,
@@ -53,7 +54,7 @@ pub struct Sidebar {
     drag_order: Option<Vec<SidebarGroupId>>,
     dragged_group: Option<SidebarGroupId>,
     pill: SelectionPill,
-    _observe: Subscription,
+    _observe: [Subscription; 2],
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -61,12 +62,17 @@ impl EventEmitter<SidebarEvent> for Sidebar {}
 impl Sidebar {
     pub fn new(
         library: Entity<LibraryStore>,
+        integrations: Entity<IntegrationsStore>,
         queue: Entity<QueuePanel>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let observe = cx.observe(&library, |_, _, cx| cx.notify());
+        let observe = [
+            cx.observe(&library, |_, _, cx| cx.notify()),
+            cx.observe(&integrations, |_, _, cx| cx.notify()),
+        ];
         Self {
             library,
+            integrations,
             collapsed: HashSet::new(),
             disclosures: HashMap::new(),
             queue,
@@ -164,17 +170,19 @@ impl Render for Sidebar {
             .drag_order
             .clone()
             .unwrap_or_else(|| self.saved_order(cx));
+        let show_soundcloud = library.read(cx).shell().settings.soundcloud.enabled
+            && self.integrations.read(cx).soundcloud().connected;
         let context = GroupContext {
             sidebar: sidebar.clone(),
             library,
+            integrations: self.integrations.clone(),
             dragged: self.dragged_group,
             disclosures: self.disclosures.clone(),
             pill: self.pill.probe(),
         };
         let groups = order
             .into_iter()
-            // SoundCloud shows only when connected, which lands with the integrations (M6).
-            .filter(|id| *id != SidebarGroupId::Soundcloud)
+            .filter(|id| *id != SidebarGroupId::Soundcloud || show_soundcloud)
             .map(|id| groups::render(id, self.is_collapsed(id), &context, cx))
             .collect::<Vec<_>>();
         let probe = context.pill.container();

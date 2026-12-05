@@ -21,6 +21,7 @@ impl PlayheadApp {
         let Ok(views) = &self.views else { return };
         let library = views.library.clone();
         let analysis = views.analysis.clone();
+        let integrations = views.integrations.clone();
         let app = cx.entity().downgrade();
         let hooks = SettingsHooks {
             preview_transparency: Rc::new({
@@ -88,7 +89,9 @@ impl PlayheadApp {
                     .ok();
             }),
         };
-        let dialog = cx.new(|cx| SettingsDialog::new(library, analysis, hooks, window, cx));
+        let dialog = cx.new(|cx| {
+            SettingsDialog::new(library, analysis, integrations, hooks, window, cx)
+        });
         self.show_dialog(dialog, window, cx);
     }
 

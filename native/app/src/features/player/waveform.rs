@@ -22,6 +22,10 @@ use crate::theme;
 
 /// The playhead's width.
 const CURSOR_WIDTH: f32 = 2.0;
+const BAR_WIDTH: f32 = 2.0;
+const BAR_GAP: f32 = 1.0;
+const BAR_STRIDE: f32 = BAR_WIDTH + BAR_GAP;
+const BAR_RADIUS: f32 = 1.0;
 
 pub const WAVEFORM_HEIGHT: f32 = 60.0;
 
@@ -49,45 +53,56 @@ fn paint_bars(
     front: f32,
     window: &mut Window,
 ) {
-    let width = f32::from(bounds.size.width).floor().max(1.0) as usize;
+    let width = f32::from(bounds.size.width).max(BAR_WIDTH);
     let height = f32::from(bounds.size.height);
     let middle = f32::from(bounds.origin.y) + height / 2.0;
-    let played_until = progress * width as f32;
-    let at = |x: f32| x / width as f32;
-    let columns = waveform.columns_cached(width);
-    for (column, &peak) in columns.iter().enumerate() {
-        let passed = sweep::passed(front, at(column as f32 + 0.5));
+    let bar_count = ((width + BAR_GAP) / BAR_STRIDE).floor().max(1.0) as usize;
+    let played_until = progress * width;
+    let columns = waveform.columns_cached(bar_count);
+    for (index, &peak) in columns.iter().enumerate() {
+        let offset = index as f32 * BAR_STRIDE;
+        let center_x = offset + BAR_WIDTH * 0.5;
+        let passed = sweep::passed(front, (center_x / width).clamp(0.0, 1.0));
         if passed <= 0.0 {
             break;
         }
         let (alpha, share) = sweep::column(passed);
-        let half = (peak * share * height / 2.0).max(0.5);
-        let x = f32::from(bounds.origin.x) + column as f32;
-        let color = if (column as f32) < played_until {
+        let half = (peak * share * (height / 2.0 - 1.0)).max(1.0);
+        let x = f32::from(bounds.origin.x) + offset;
+        let color = if center_x < played_until {
             theme::ink()
         } else {
             theme::line_strong()
         };
-        window.paint_quad(fill(
-            Bounds::new(
-                point(px(x), px(middle - half)),
-                size(px(1.0), px(half * 2.0)),
-            ),
-            color.opacity(alpha),
-        ));
+        window.paint_quad(
+            fill(
+                Bounds::new(
+                    point(px(x), px(middle - half)),
+                    size(px(BAR_WIDTH), px(half * 2.0)),
+                ),
+                color.opacity(alpha),
+            )
+            .corner_radii(px(BAR_RADIUS)),
+        );
     }
-    let cursor = played_until.min(width as f32 - 2.0).max(0.0);
-    let shown = sweep::passed(front, at(cursor + 1.0));
+    let cursor = played_until.min(width - CURSOR_WIDTH).max(0.0);
+    let shown = sweep::passed(
+        front,
+        ((cursor + CURSOR_WIDTH * 0.5) / width).clamp(0.0, 1.0),
+    );
     if shown <= 0.0 {
         return;
     }
-    window.paint_quad(fill(
-        Bounds::new(
-            point(px(f32::from(bounds.origin.x) + cursor), bounds.origin.y),
-            size(px(CURSOR_WIDTH), bounds.size.height),
-        ),
-        theme::ink().opacity(shown),
-    ));
+    window.paint_quad(
+        fill(
+            Bounds::new(
+                point(px(f32::from(bounds.origin.x) + cursor), bounds.origin.y),
+                size(px(CURSOR_WIDTH), bounds.size.height),
+            ),
+            theme::brand().opacity(shown),
+        )
+        .corner_radii(px(BAR_RADIUS)),
+    );
 }
 
 fn fraction(bounds: &Cell<Bounds<Pixels>>, x: Pixels) -> f64 {

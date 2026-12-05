@@ -27,10 +27,27 @@ souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"
 futures = "0.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# The standard About panel and the Dock icon, which GPUI does not expose.
+# The standard About panel, the Dock icon, and native AirPlay 2 (AVKit / AVFoundation).
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSDictionary", "NSData"] }
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSResponder", "NSImage"] }
+objc2-foundation = { version = "0.3", features = [
+    "NSString",
+    "NSDictionary",
+    "NSData",
+    "NSURL",
+    "NSArray",
+    "NSError",
+    "NSNotification",
+    "NSGeometry",
+] }
+objc2-app-kit = { version = "0.3", features = [
+    "NSApplication",
+    "NSResponder",
+    "NSImage",
+    "NSWindow",
+    "NSView",
+    "NSControl",
+    "NSButton",
+] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # The tray Electron shows on Windows, and the window handle to hide the window into it and to

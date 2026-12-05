@@ -20,12 +20,16 @@ use super::levels_motion::LevelsMotion;
 use super::loop_region::DragState;
 use super::markers::MarkerLayer;
 use super::now_playing::{NowPlaying, NowPlayingActions};
+use super::signal_path::{SignalPathEvent, SignalPathPopover};
 use super::sleep_button::SleepButton;
 use super::sound::{SoundEvent, SoundPanel};
 use super::transport::Transport;
 use super::waveform::WaveformStrip;
+use crate::features::tracks::row_menu::{self, RowMenuState};
+use crate::features::tracks::TrackList;
 use crate::stores::{LibraryStore, LyricsStore, PlaybackStore};
 use crate::theme::{self, TextStyle, TypeStyled};
+use crate::widgets::menu::{self, MenuMotion, Placement};
 use crate::widgets::motion::{self, Track};
 use crate::window as frame;
 
@@ -35,6 +39,7 @@ pub struct Player {
     library: Entity<LibraryStore>,
     playback: Entity<PlaybackStore>,
     lyrics: Entity<LyricsStore>,
+    tracks: Entity<TrackList>,
     levels: Entity<LevelsMeter>,
     markers: Entity<MarkerLayer>,
     sound: Option<Entity<SoundPanel>>,
@@ -45,10 +50,13 @@ pub struct Player {
     /// When the Sound panel last closed from a click outside it; the same click on the Sound
     /// button must not open it again.
     sound_closed_at: Option<Instant>,
+    signal_path: Option<Entity<SignalPathPopover>>,
+    signal_path_closed_at: Option<Instant>,
     levels_motion: LevelsMotion,
     /// The Sound button and this section, measured while they prepaint, to hang the panel.
     sound_anchor: Rc<Cell<Bounds<Pixels>>>,
     section: Rc<Cell<Bounds<Pixels>>>,
+    compact: bool,
 }
 
 impl Player {
@@ -56,6 +64,7 @@ impl Player {
         library: Entity<LibraryStore>,
         playback: Entity<PlaybackStore>,
         lyrics: Entity<LyricsStore>,
+        tracks: Entity<TrackList>,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
@@ -68,6 +77,7 @@ impl Player {
             library,
             playback,
             lyrics,
+            tracks,
             levels,
             markers,
             sound: None,
@@ -75,9 +85,19 @@ impl Player {
             sound_closes: 0,
             loop_drag: DragState::default(),
             sound_closed_at: None,
+            signal_path: None,
+            signal_path_closed_at: None,
             levels_motion: LevelsMotion::new(levels_open),
             sound_anchor: Rc::default(),
             section: Rc::default(),
+            compact: false,
+        }
+    }
+
+    pub fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
+        if self.compact != compact {
+            self.compact = compact;
+            cx.notify();
         }
     }
 
@@ -130,6 +150,28 @@ impl Player {
         cx.notify();
     }
 
+    pub fn toggle_signal_path(&mut self, cx: &mut Context<Self>) {
+        if self.signal_path.is_some() {
+            self.signal_path = None;
+        } else {
+            if self
+                .signal_path_closed_at
+                .is_some_and(|at| at.elapsed() < REOPEN_GUARD)
+            {
+                return;
+            }
+            let popover = cx.new(|cx| SignalPathPopover::new(self.playback.clone(), cx));
+            cx.subscribe(&popover, |this, _, SignalPathEvent::Close, cx| {
+                this.signal_path = None;
+                this.signal_path_closed_at = Some(Instant::now());
+                cx.notify();
+            })
+            .detach();
+            self.signal_path = Some(popover);
+        }
+        cx.notify();
+    }
+
     fn now_playing(&self, cx: &mut Context<Self>) -> NowPlaying {
         let library_ref = self.library.read(cx);
         let shell = library_ref.shell();
@@ -149,8 +191,11 @@ impl Player {
             || sound.equalizer.enabled
             || (sound.playback_rate - 1.0).abs() > f64::EPSILON;
         let (library, playback, this) = (self.library.clone(), self.playback.clone(), cx.entity());
-        let lyrics = self.lyrics.clone();
+        let (lyrics, tracks) = (self.lyrics.clone(), self.tracks.clone());
         let favorite_id = id.clone();
+        let menu_track = track.clone();
+        let library_mode =
+            shell.settings.library.mode == playhead_model::settings::LibraryMode::Library;
         NowPlaying {
             favorite: !id.is_empty() && library_ref.is_favorite(&id),
             track,
@@ -180,6 +225,27 @@ impl Player {
                     library.update(cx, |library, cx| {
                         library.update(cx, |shell| toggle_favorite(shell, &id))
                     });
+                }),
+                context_menu: Box::new(move |event, window, cx| {
+                    let Some(track) = menu_track.as_ref() else {
+                        return;
+                    };
+                    let state = RowMenuState {
+                        track_id: track.id.clone(),
+                        in_playlist: None,
+                        in_tag: None,
+                        file_actions: !track.is_remote(),
+                        library_mode,
+                    };
+                    let list = tracks.clone();
+                    menu::open(
+                        "player-track-menu",
+                        Placement::Pointer(event.position),
+                        MenuMotion::None,
+                        move |cx| row_menu::spec(&list, &state, cx),
+                        window,
+                        cx,
+                    );
                 }),
             },
         }
@@ -251,6 +317,7 @@ impl Player {
         let shell = self.library.read(cx).shell();
         let status = playback.status();
         let session = &shell.settings.session;
+        let entity = cx.entity();
         Transport {
             info: playback
                 .track()
@@ -265,6 +332,10 @@ impl Player {
             boost: shell.settings.playback.volume_boost_enabled,
             volume: playback.volume(),
             muted: playback.is_muted(),
+            compact: self.compact,
+            on_info_click: Some(Rc::new(move |_, _, cx| {
+                entity.update(cx, |this, cx| this.toggle_signal_path(cx));
+            })),
             playback: self.playback.clone(),
         }
     }
@@ -329,20 +400,36 @@ impl Render for Player {
             .into_iter()
             .chain(entering)
             .map(|layer| deferred(layer).with_priority(1));
+        let signal_popover = self.signal_path.clone().map(|popover| {
+            let section_h = f32::from(section.size.height);
+            deferred(
+                div()
+                    .absolute()
+                    .top(px(section_h + theme::SPACE_2))
+                    .left_0()
+                    .child(popover),
+            )
+            .with_priority(1)
+        });
         let section = self.section.clone();
+        let gap = if self.compact {
+            theme::SPACE_5
+        } else {
+            PLAYER_GAP
+        };
         frame::drag_region(div())
             .relative()
             .flex()
             .flex_col()
             .flex_none()
             // One rhythm between the title row, the waveform and the transport.
-            .gap(px(PLAYER_GAP))
+            .gap(px(gap))
             .child(
                 canvas(move |bounds, _, _| section.set(bounds), |_, _, _, _| {})
                     .absolute()
                     .size_full(),
             )
-            .when(strip.shown, |section| {
+            .when(strip.shown && !self.compact, |section| {
                 section.child(
                     div()
                         .flex_none()
@@ -357,6 +444,7 @@ impl Render for Player {
             .child(self.waveform(cx))
             .child(self.transport(cx))
             .children(sound)
+            .children(signal_popover)
     }
 }
 

@@ -1,10 +1,11 @@
 //! The player's round buttons. On hover the icon turns ink and a round tint fades in behind it;
-//! a button that is on keeps both. Nothing moves or scales: GPUI cannot scale an element, and
-//! redrawing the icon at a new fractional size every frame looked jagged.
+//! a button that is on turns brand yellow with a soft yellow halo. Nothing moves or scales: GPUI
+//! cannot scale an element, and redrawing the icon at a new fractional size every frame looked
+//! jagged.
 
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, App, Entity, IntoElement, MouseButton, ParentElement, Styled,
-    Window,
+    canvas, div, prelude::*, px, AnyElement, App, Entity, IntoElement, MouseButton, ParentElement,
+    Styled, Window,
 };
 use playhead_model::motion::buttons::{self, icon_button as value, IconMotion};
 use playhead_model::motion::{Gesture, Pressable};
@@ -17,6 +18,7 @@ use crate::theme;
 use crate::window::no_drag;
 
 const DISABLED_OPACITY: f32 = 0.4;
+const ACTIVE_HALO_ALPHA: f32 = 0.10;
 
 pub fn render(
     button: IconButton,
@@ -30,6 +32,10 @@ pub fn render(
     let now = motion::now();
     let reduced = motion::reduced(cx);
     state.update(cx, |press, _| {
+        if disabled {
+            press.hovered = false;
+            press.pressed = false;
+        }
         let gesture = if disabled {
             Gesture::of(active, false, false)
         } else {
@@ -48,10 +54,16 @@ pub fn render(
     let on = at(value::ON).clamp(0.0, 1.0);
     let color = motion::mix(
         motion::mix(muted, theme::ink(), at(value::LIT)),
-        theme::ink(),
+        theme::brand(),
+        on,
+    );
+    let halo_bg = motion::mix(
+        theme::hover_tint(),
+        theme::alpha(theme::brand(), ACTIVE_HALO_ALPHA),
         on,
     );
     let tint = at(value::HALO_OPACITY).clamp(0.0, 1.0).max(on);
+    let sync = state.clone();
     let mut element = no_drag(div().id(button.id))
         .relative()
         .flex_none()
@@ -60,11 +72,32 @@ pub fn render(
         .overflow_hidden()
         .when(disabled, |element| element.opacity(DISABLED_OPACITY))
         .child(
+            // Clear stuck hover/press whenever the pointer is no longer over this button (e.g.
+            // after an occluding menu opens/closes or a brief disabled-while-loading cycle).
+            canvas(
+                move |bounds, window, cx| {
+                    if !bounds.contains(&window.mouse_position()) {
+                        let stuck = sync.read(cx);
+                        if stuck.hovered || stuck.pressed {
+                            sync.update(cx, |press, _| {
+                                press.hovered = false;
+                                press.pressed = false;
+                            });
+                            window.request_animation_frame();
+                        }
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .child(
             div()
                 .absolute()
                 .size_full()
                 .rounded_full()
-                .bg(theme::hover_tint())
+                .bg(halo_bg)
                 .opacity(tint),
         )
         .child(
@@ -110,10 +143,11 @@ fn gestures(
         set(state, |p| p.hovered = false),
     );
     let down = set(state, |p| p.pressed = true);
-    let (up, up_out) = (
-        set(state, |p| p.pressed = false),
-        set(state, |p| p.pressed = false),
-    );
+    let up = set(state, |p| p.pressed = false);
+    let up_out = set(state, |p| {
+        p.pressed = false;
+        p.hovered = false;
+    });
     element
         .on_hover(move |hovered, _, cx| if *hovered { enter(cx) } else { leave(cx) })
         .on_mouse_down(MouseButton::Left, move |_, _, cx| down(cx))

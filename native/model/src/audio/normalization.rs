@@ -2,6 +2,7 @@
 //! `getReplayGainNormalizationGain` in `audio-analysis.ts` and `volume-normalization.ts`).
 
 use crate::records::LibraryTrack;
+use crate::settings::ReplayGainMode;
 
 /// Tracks are brought towards -18 LUFS, the ReplayGain 2 reference.
 pub const TARGET_LOUDNESS_DB: f64 = -18.0;
@@ -30,7 +31,23 @@ pub fn gain(loudness_db: f64, max_gain_db: f64) -> f64 {
 
 /// A tagged ReplayGain stands in for measured loudness, so the file never needs decoding.
 pub fn replay_gain(track: &LibraryTrack, max_gain_db: f64) -> Option<f64> {
-    let replay_gain_db = track.replay_gain_db.filter(|db| db.is_finite())?;
+    replay_gain_for_mode(track, ReplayGainMode::Track, max_gain_db)
+}
+
+/// Selects either the album or track ReplayGain tag according to `mode`, falling back to track
+/// ReplayGain when album tags are absent.
+pub fn replay_gain_for_mode(
+    track: &LibraryTrack,
+    mode: ReplayGainMode,
+    max_gain_db: f64,
+) -> Option<f64> {
+    let replay_gain_db = match mode {
+        ReplayGainMode::Album => track
+            .replay_gain_album_db
+            .filter(|db| db.is_finite())
+            .or_else(|| track.replay_gain_db.filter(|db| db.is_finite()))?,
+        ReplayGainMode::Track => track.replay_gain_db.filter(|db| db.is_finite())?,
+    };
     Some(gain(TARGET_LOUDNESS_DB - replay_gain_db, max_gain_db))
 }
 
@@ -49,5 +66,23 @@ mod tests {
             ..Default::default()
         };
         assert!((replay_gain(&track, 0.0).unwrap_or(0.0) - 10_f64.powf(-6.0 / 20.0)).abs() < 1e-9);
+
+        let album_track = LibraryTrack {
+            replay_gain_db: Some(-8.0),
+            replay_gain_album_db: Some(-4.0),
+            ..Default::default()
+        };
+        assert!(
+            (replay_gain_for_mode(&album_track, ReplayGainMode::Album, 0.0).unwrap()
+                - 10_f64.powf(-4.0 / 20.0))
+            .abs()
+                < 1e-9
+        );
+        assert!(
+            (replay_gain_for_mode(&album_track, ReplayGainMode::Track, 0.0).unwrap()
+                - 10_f64.powf(-8.0 / 20.0))
+            .abs()
+                < 1e-9
+        );
     }
 }

@@ -12,11 +12,17 @@ mod shortcuts;
 
 pub use shortcuts::bind as bind_keys;
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, IntoElement,
-    ParentElement, Render, SharedString, Styled, Subscription, Task, Window,
+    div, prelude::*, px, size, AnyElement, App, Context, ElementId, Entity, ExternalPaths,
+    FocusHandle, IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels, Render,
+    SharedString, Size, Styled, Subscription, Task, Window,
 };
 use playhead_model::paths::DataPaths;
+use playhead_model::runtime::RuntimeState;
+use playhead_model::window_state::WindowState;
 
 use crate::features::library::{detail_header, LibraryBrowser};
 use crate::features::lyrics::LyricsPanel;
@@ -25,11 +31,12 @@ use crate::features::queue::QueuePanel;
 use crate::features::sidebar::Sidebar;
 use crate::features::toasts::Toasts;
 use crate::features::tracks::TrackList;
-use crate::platform::menu::CheckForUpdates;
+use crate::platform::discord::DiscordPresence;
+use crate::platform::menu::{CheckForUpdates, ToggleMiniPlayer};
 use crate::platform::now_playing::NowPlaying;
 use crate::stores::{
-    AnalysisQueue, FolderWatcher, LibraryStore, LyricsStore, PlaybackStore, ScanStore, ToastStore,
-    TrackListStore,
+    AnalysisQueue, FolderWatcher, IntegrationsStore, LibraryStore, LyricsStore, PlaybackStore,
+    ScanStore, ToastStore, TrackListStore,
 };
 use crate::theme::{self, TypeStyled};
 use crate::window as frame;
@@ -37,6 +44,7 @@ use crate::window as frame;
 /// The open library and the views over it. `None` when the database could not be opened.
 struct Views {
     library: Entity<LibraryStore>,
+    integrations: Entity<IntegrationsStore>,
     sidebar: Entity<Sidebar>,
     tracks: Entity<TrackList>,
     browser: Entity<LibraryBrowser>,
@@ -50,6 +58,7 @@ struct Views {
     lyrics_panel: Entity<LyricsPanel>,
     _watcher: Entity<FolderWatcher>,
     _now_playing: Option<Entity<NowPlaying>>,
+    _discord: Entity<DiscordPresence>,
 }
 
 pub struct PlayheadApp {
@@ -62,14 +71,35 @@ pub struct PlayheadApp {
     menus: Option<Entity<crate::widgets::menu::MenuHost>>,
     /// The Appearance pane's transparency while its slider moves.
     transparency_preview: Option<f64>,
+    /// Current sidebar column width (`SIDEBAR_COLUMN..=SIDEBAR_MAX_COLUMN`), persisted in
+    /// `native-runtime.json`.
+    sidebar_width: f32,
+    /// `(start_mouse_x, start_sidebar_width)` while the sidebar's right edge is dragged.
+    sidebar_drag: Option<(f32, f32)>,
     save_frame: Option<Task<()>>,
+    /// Latest window bounds observed, flushed synchronously on quit.
+    latest_frame: Rc<Cell<Option<WindowState>>>,
+    /// Compact Mini-Player mode (hides sidebar & track list, shrinks window to a floating bar).
+    mini_player: bool,
+    mini_anim_gen: u64,
+    full_size_before_mini: Option<Size<Pixels>>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl PlayheadApp {
     pub fn new(paths: DataPaths, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let latest_frame = Rc::new(Cell::new(Some(frame::frame_of(window.window_bounds()))));
+        let sidebar_width = RuntimeState::load(&paths.native_runtime())
+            .sidebar_width
+            .map(|w| w as f32)
+            .unwrap_or(theme::SIDEBAR_COLUMN)
+            .clamp(theme::SIDEBAR_COLUMN, theme::SIDEBAR_MAX_COLUMN);
         cx.observe_window_bounds(window, |this, window, cx| {
+            if this.mini_player {
+                return;
+            }
             let state = frame::frame_of(window.window_bounds());
+            this.latest_frame.set(Some(state));
             this.save_frame = Some(frame::save_later(this.paths.window_state(), state, cx));
         })
         .detach();
@@ -77,20 +107,32 @@ impl PlayheadApp {
         let views = match LibraryStore::open(paths.clone()) {
             Ok(store) => {
                 let library = cx.new(|_| store);
-                let track_store = cx.new(|cx| TrackListStore::new(library.clone(), cx));
+                let integrations = cx.new(|cx| IntegrationsStore::new(library.clone(), cx));
+                let track_store =
+                    cx.new(|cx| TrackListStore::new(library.clone(), integrations.clone(), cx));
                 let analysis =
                     cx.new(|cx| AnalysisQueue::new(library.clone(), track_store.clone(), cx));
                 let tracks = cx.new(|cx| TrackList::new(track_store, cx));
                 let browser = cx.new(|cx| LibraryBrowser::new(library.clone(), cx));
-                let playback = cx.new(|cx| PlaybackStore::new(library.clone(), cx));
+                let playback =
+                    cx.new(|cx| PlaybackStore::new(library.clone(), integrations.clone(), cx));
+                integrations.update(cx, |int, cx| int.attach_playback(playback.clone(), cx));
                 let queue = cx.new(|cx| QueuePanel::new(library.clone(), playback.clone(), cx));
-                let sidebar = cx.new(|cx| Sidebar::new(library.clone(), queue, cx));
+                let sidebar =
+                    cx.new(|cx| Sidebar::new(library.clone(), integrations.clone(), queue, cx));
                 let lyrics = cx.new(|cx| LyricsStore::new(library.clone(), playback.clone(), cx));
                 let lyrics_panel =
                     cx.new(|cx| LyricsPanel::new(lyrics.clone(), playback.clone(), cx));
                 subscriptions.push(cx.observe(&lyrics, |_, _, cx| cx.notify()));
-                let player =
-                    cx.new(|cx| Player::new(library.clone(), playback.clone(), lyrics.clone(), cx));
+                let player = cx.new(|cx| {
+                    Player::new(
+                        library.clone(),
+                        playback.clone(),
+                        lyrics.clone(),
+                        tracks.clone(),
+                        cx,
+                    )
+                });
                 subscriptions.push(cx.subscribe(&playback, Self::on_playback));
                 subscriptions.push(cx.observe(&playback, |this, playback, cx| {
                     let Ok(views) = &this.views else { return };
@@ -103,6 +145,7 @@ impl PlayheadApp {
                 let toasts = cx.new(|_| ToastStore::default());
                 let toast_view = cx.new(|cx| Toasts::new(toasts.clone(), cx));
                 subscriptions.push(cx.subscribe(&library, Self::on_library));
+                subscriptions.push(cx.subscribe(&integrations, Self::on_integrations));
                 subscriptions.push(cx.subscribe_in(&sidebar, window, Self::on_sidebar));
                 subscriptions.push(cx.subscribe_in(&tracks, window, Self::on_tracks));
                 // Reduce motion and the theme follow the saved settings; the theme also follows
@@ -137,7 +180,15 @@ impl PlayheadApp {
                 let library_on_quit = library.clone();
                 let playback_on_quit = playback.clone();
                 let analysis_on_quit = analysis.clone();
+                let discord = DiscordPresence::start(library.clone(), playback.clone(), cx);
+                let discord_on_quit = discord.clone();
+                let frame_on_quit = latest_frame.clone();
+                let frame_path_on_quit = paths.window_state();
                 subscriptions.push(cx.on_app_quit(move |_, cx| {
+                    if let Some(state) = frame_on_quit.get() {
+                        let _ = state.write(&frame_path_on_quit);
+                    }
+                    discord_on_quit.read(cx).disconnect(cx);
                     scan_on_quit.read(cx).cancel();
                     playback_on_quit.update(cx, |playback, cx| {
                         playback.remember_position(cx);
@@ -150,6 +201,7 @@ impl PlayheadApp {
                 let now_playing = NowPlaying::start(playback.clone(), window, cx);
                 Ok(Views {
                     library,
+                    integrations,
                     sidebar,
                     tracks,
                     browser,
@@ -163,6 +215,7 @@ impl PlayheadApp {
                     lyrics_panel,
                     _watcher: watcher,
                     _now_playing: now_playing,
+                    _discord: discord,
                 })
             }
             Err(error) => Err(format!("Could not open the library: {error}").into()),
@@ -180,8 +233,51 @@ impl PlayheadApp {
             dialogs: Vec::new(),
             menus: crate::widgets::menu::host(cx),
             transparency_preview: None,
+            sidebar_width,
+            sidebar_drag: None,
             save_frame: None,
+            latest_frame,
+            mini_player: false,
+            mini_anim_gen: 0,
+            full_size_before_mini: None,
             _subscriptions: subscriptions,
+        }
+    }
+
+    pub(super) fn toggle_mini_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let animate = !crate::widgets::motion::reduced(cx);
+        self.mini_anim_gen = self.mini_anim_gen.wrapping_add(1);
+        if self.mini_player {
+            self.mini_player = false;
+            if let Ok(views) = &self.views {
+                views.player.update(cx, |p, cx| p.set_compact(false, cx));
+            }
+            if let Some(prev) = self.full_size_before_mini.take() {
+                frame::resize_animated(window, prev, animate);
+            }
+        } else {
+            self.full_size_before_mini = Some(window.viewport_size());
+            self.mini_player = true;
+            if let Ok(views) = &self.views {
+                views.player.update(cx, |p, cx| p.set_compact(true, cx));
+            }
+            frame::resize_animated(window, size(px(480.0), px(274.0)), animate);
+        }
+        cx.notify();
+    }
+
+    fn save_sidebar_width(&self) {
+        let width = f64::from(self.sidebar_width);
+        let path = self.paths.native_runtime();
+        if let Err(error) = RuntimeState::update(&path, |rt| rt.sidebar_width = Some(width)) {
+            log::warn!("could not save sidebar width: {error}");
+        }
+    }
+
+    fn finish_sidebar_drag(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar_drag.take().is_some() {
+            self.save_sidebar_width();
+            cx.notify();
         }
     }
 
@@ -290,6 +386,8 @@ impl PlayheadApp {
 impl Render for PlayheadApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let transparency = self.app_transparency(cx);
+        let sidebar_width = self.sidebar_width;
+        let dragging_sidebar = self.sidebar_drag.is_some();
         let root = frame::drag_root(div().id("app-shell").track_focus(&self.focus));
         self.on_shortcuts(root, cx)
             .relative()
@@ -299,63 +397,204 @@ impl Render for PlayheadApp {
             .text_color(theme::ink())
             .text_style(theme::TextStyle::Body)
             .bg(theme::window_ground(transparency))
-            // The sidebar floats in its own card, inset from the window's edges; the page sits
-            // on the window itself.
-            .child(
-                frame::drag_region(div())
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .w(px(theme::SIDEBAR_COLUMN - theme::SIDEBAR_INSET))
-                    .m(px(theme::SIDEBAR_INSET))
-                    .mr_0()
-                    .pt(px(if cfg!(target_os = "macos") {
-                        theme::TITLEBAR_INSET - theme::SIDEBAR_INSET
-                    } else {
-                        theme::SPACE_3
-                    }))
-                    .px(px(theme::SPACE_4))
-                    .rounded(px(theme::RADIUS_MD))
-                    .border_1()
-                    .border_color(theme::hairline())
-                    // A tint over the page, so it stays one step off it at any transparency.
-                    .bg(theme::hover_tint())
-                    .child(self.sidebar_content()),
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                let Some((start_x, start_width)) = this.sidebar_drag else {
+                    return;
+                };
+                if event.pressed_button != Some(MouseButton::Left) {
+                    this.finish_sidebar_drag(cx);
+                    return;
+                }
+                let next = (start_width + (f32::from(event.position.x) - start_x))
+                    .round()
+                    .clamp(theme::SIDEBAR_COLUMN, theme::SIDEBAR_MAX_COLUMN);
+                if (next - this.sidebar_width).abs() >= 0.5 {
+                    this.sidebar_width = next;
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.finish_sidebar_drag(cx)),
             )
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .pt(px(theme::SIDEBAR_INSET))
-                    .child(self.main_content(cx))
-                    // The page's top inset moves the window, as a title bar would.
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.finish_sidebar_drag(cx)),
+            )
+            .when(self.mini_player, |root| {
+                let player = match &self.views {
+                    Ok(views) => views.player.clone().into_any_element(),
+                    Err(_) => div().into_any_element(),
+                };
+                let tracks = vec![
+                    crate::widgets::motion::Track::movement(theme::curves::settle()),
+                    crate::widgets::motion::Track::fade(theme::curves::quick()),
+                ];
+                let body = crate::widgets::motion::together(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .px(px(theme::SPACE_6))
+                        .pb(px(theme::SPACE_6))
+                        .child(player),
+                    ElementId::NamedInteger("mini-player-in".into(), self.mini_anim_gen),
+                    tracks,
+                    cx,
+                    |el, index, p| match index {
+                        0 => el.top(px(8.0 * (1.0 - p))),
+                        _ => el.opacity(p.clamp(0.0, 1.0)),
+                    },
+                );
+                let top_inset = if cfg!(target_os = "macos") {
+                    theme::TITLEBAR_INSET
+                } else {
+                    36.0
+                };
+                root.flex_col()
+                    .child(
+                        frame::drag_region(div())
+                            .flex_none()
+                            .h(px(top_inset))
+                            .flex()
+                            .items_start()
+                            .justify_end()
+                            .pt(px(if cfg!(target_os = "macos") {
+                                (theme::TRAFFIC_LIGHT_Y - 7.0).max(8.0)
+                            } else {
+                                theme::SPACE_2
+                            }))
+                            .px(px(theme::SPACE_5))
+                            .child(
+                                frame::no_drag(div()).child(
+                                    crate::widgets::IconButton::new(
+                                        "exit-mini-player",
+                                        crate::widgets::Icon::Minimize2,
+                                    )
+                                    .size(28.0)
+                                    .icon_size(15.0)
+                                    .tooltip("Exit Mini Player (⇧⌘M)")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_mini_player(window, cx)
+                                    })),
+                                ),
+                            ),
+                    )
+                    .child(body)
+            })
+            .when(!self.mini_player, |root| {
+                root
+                    // The sidebar floats in its own card, inset from the window's edges; the page sits
+                    // on the window itself.
+                    .child(
+                        frame::drag_region(div())
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .w(px(sidebar_width - theme::SIDEBAR_INSET))
+                            .m(px(theme::SIDEBAR_INSET))
+                            .mr_0()
+                            .pt(px(if cfg!(target_os = "macos") {
+                                theme::TITLEBAR_INSET - theme::SIDEBAR_INSET
+                            } else {
+                                theme::SPACE_3
+                            }))
+                            .px(px(theme::SPACE_4))
+                            .rounded(px(theme::RADIUS_MD))
+                            .border_1()
+                            .border_color(theme::hairline())
+                            // A tint over the page, so it stays one step off it at any transparency.
+                            .bg(theme::hover_tint())
+                            .child(self.sidebar_content()),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .pt(px(theme::SIDEBAR_INSET))
+                            .child(self.main_content(cx))
+                            // The page's top inset moves the window, as a title bar would.
+                            .child(
+                                frame::drag_region(div())
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(theme::SPACE_8)),
+                            ),
+                    )
+                    // The strip above the sidebar card moves the window too.
                     .child(
                         frame::drag_region(div())
                             .absolute()
                             .top_0()
                             .left_0()
-                            .right_0()
-                            .h(px(theme::SPACE_8)),
-                    ),
-            )
-            // The strip above the sidebar card moves the window too.
-            .child(
-                frame::drag_region(div())
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .w(px(theme::SIDEBAR_COLUMN))
-                    .h(px(theme::SIDEBAR_INSET)),
-            )
+                            .w(px(sidebar_width))
+                            .h(px(theme::SIDEBAR_INSET)),
+                    )
+                    // Draggable right edge of the sidebar card (`SIDEBAR_COLUMN..=SIDEBAR_MAX_COLUMN`).
+                    .child(
+                        frame::no_drag(div())
+                            .id("sidebar-resize")
+                            .group("sidebar-resize")
+                            .absolute()
+                            .top(px(theme::SIDEBAR_INSET))
+                            .bottom(px(theme::SIDEBAR_INSET))
+                            .left(px(sidebar_width - 4.0))
+                            .w(px(8.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_col_resize()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, event: &gpui_kit::MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    if event.click_count == 2 {
+                                        this.sidebar_drag = None;
+                                        this.sidebar_width = theme::SIDEBAR_COLUMN;
+                                        this.save_sidebar_width();
+                                        cx.notify();
+                                        return;
+                                    }
+                                    this.sidebar_drag =
+                                        Some((f32::from(event.position.x), this.sidebar_width));
+                                    cx.notify();
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .w(px(2.0))
+                                    .h(px(40.0))
+                                    .rounded_full()
+                                    .bg(if dragging_sidebar {
+                                        theme::brand()
+                                    } else {
+                                        theme::alpha(theme::ink(), 0.0)
+                                    })
+                                    .when(!dragging_sidebar, |bar| {
+                                        bar.group_hover("sidebar-resize", |style| {
+                                            style.bg(theme::line_strong())
+                                        })
+                                    }),
+                            ),
+                    )
+            })
             // Folders dropped anywhere on the window are added, as on Electron's sidebar and list.
+            .border_2()
+            .border_color(theme::alpha(theme::brand(), 0.0))
+            .drag_over::<ExternalPaths>(|style, _, _, _| style.border_color(theme::brand()))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.add_folder_paths(paths.paths().to_vec(), cx)
             }))
             .on_action(cx.listener(|this, _: &CheckForUpdates, _, cx| {
-                this.not_yet("Checking for updates", cx)
+                this.check_for_updates(cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleMiniPlayer, window, cx| {
+                this.toggle_mini_player(window, cx)
             }))
             .children(self.overlays())
     }

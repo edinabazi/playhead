@@ -1,0 +1,272 @@
+//! Quiet "click-to-inspect" Signal Path popover opened by clicking the format caption on the
+//! player's transport row. Shows the live chain from source file to hardware output without
+//! adding extra chrome to the player.
+
+use gpui_kit::{
+    div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement,
+    ParentElement, Render, Styled, Window,
+};
+use playhead_core::playback::SignalQuality;
+use playhead_model::format;
+
+use crate::stores::PlaybackStore;
+use crate::theme::{self, TextStyle, TypeStyled};
+use crate::widgets::surface;
+
+const WIDTH: f32 = 310.0;
+
+pub enum SignalPathEvent {
+    Close,
+}
+
+pub struct SignalPathPopover {
+    playback: Entity<PlaybackStore>,
+}
+
+impl EventEmitter<SignalPathEvent> for SignalPathPopover {}
+
+impl SignalPathPopover {
+    pub fn new(playback: Entity<PlaybackStore>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        Self { playback }
+    }
+
+    fn stage(label: &'static str, detail: String, highlight: bool) -> AnyElement {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(theme::SPACE_4))
+            .child(
+                div()
+                    .mt(px(5.0))
+                    .size(px(6.0))
+                    .flex_none()
+                    .rounded(px(theme::RADIUS_FULL))
+                    .bg(if highlight {
+                        theme::brand()
+                    } else {
+                        theme::muted()
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_style(TextStyle::Footnote)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme::ink())
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_style(TextStyle::Caption)
+                            .text_color(theme::muted())
+                            .child(detail),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for SignalPathPopover {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let playback = self.playback.read(cx);
+        let path = playback.signal_path();
+        let track = playback.track();
+        let norm_active = playback.normalization_active();
+        let casting_label = playback.active_cast_label();
+
+        let quality = if casting_label.is_some() {
+            SignalQuality::Enhanced
+        } else {
+            path.quality(norm_active)
+        };
+        let (badge_label, badge_dot) = match quality {
+            SignalQuality::BitPerfect => ("Bit-Perfect", theme::brand()),
+            SignalQuality::Lossless => ("Lossless", theme::ink()),
+            SignalQuality::Enhanced => ("Enhanced", theme::muted()),
+        };
+
+        let mut stages: Vec<AnyElement> = Vec::new();
+
+        // 1. Source
+        let source_detail = if let Some(track) = track {
+            let fmt = track
+                .audio_format
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Audio");
+            if path.is_dsd {
+                let dsd = path.dsd_rate_label.as_deref().unwrap_or("DSD");
+                format!(
+                    "{dsd} → {} PCM",
+                    format::sample_rate(f64::from(path.source_sample_rate))
+                )
+            } else {
+                let mut parts = vec![fmt.to_string()];
+                if let Some(bits) = path.source_bit_depth.or(track.bit_depth) {
+                    parts.push(format!("{bits}-bit"));
+                }
+                let sr = if path.source_sample_rate > 0 {
+                    Some(f64::from(path.source_sample_rate))
+                } else {
+                    track.sample_rate
+                };
+                if let Some(sr) = sr.filter(|&r| r > 0.0) {
+                    parts.push(format::sample_rate(sr));
+                }
+                parts.join(" · ")
+            }
+        } else {
+            "No track loaded".into()
+        };
+        stages.push(Self::stage("Source", source_detail, quality == SignalQuality::BitPerfect));
+
+        // 2. Memory buffer (only when active)
+        if path.memory_buffered {
+            stages.push(Self::stage(
+                "Memory Play",
+                "Buffered in RAM (zero disk I/O)".into(),
+                true,
+            ));
+        }
+
+        // 3. Resampler
+        if casting_label.is_none() && path.source_sample_rate > 0 && path.output_sample_rate > 0 {
+            let resampler_detail = if path.resampler_active
+                || path.source_sample_rate != path.output_sample_rate
+            {
+                format!(
+                    "{} → {} ({} sinc)",
+                    format::sample_rate(f64::from(path.source_sample_rate)),
+                    format::sample_rate(f64::from(path.output_sample_rate)),
+                    path.resampler_quality.label()
+                )
+            } else {
+                "Bit-exact bypass (native rate)".into()
+            };
+            stages.push(Self::stage(
+                "Resampler",
+                resampler_detail,
+                !path.resampler_active && path.source_sample_rate == path.output_sample_rate,
+            ));
+        }
+
+        // 4. DSP
+        let mut dsp_parts = Vec::new();
+        if path.eq_bands_active > 0 {
+            dsp_parts.push(format!(
+                "Parametric EQ ({} {})",
+                path.eq_bands_active,
+                if path.eq_bands_active == 1 { "band" } else { "bands" }
+            ));
+        }
+        if path.crossfeed_active {
+            dsp_parts.push("BS2B Crossfeed".into());
+        }
+        if norm_active {
+            dsp_parts.push("Loudness normalisation".into());
+        }
+        if path.rate_changed {
+            dsp_parts.push("Playback speed".into());
+        }
+        if path.volume_attenuated && casting_label.is_none() {
+            dsp_parts.push("Digital volume attenuation".into());
+        }
+        let dsp_detail = if dsp_parts.is_empty() {
+            "Bypassed (unity gain)".into()
+        } else {
+            dsp_parts.join(" · ")
+        };
+        stages.push(Self::stage("DSP", dsp_detail, dsp_parts.is_empty()));
+
+        // 5. Output
+        let output_detail = if let Some(cast) = casting_label {
+            format!("Casting to {cast}")
+        } else {
+            let dev = if path.output_device.is_empty() {
+                "System Default"
+            } else {
+                &path.output_device
+            };
+            let mut tags = Vec::new();
+            if path.output_sample_rate > 0 {
+                tags.push(format::sample_rate(f64::from(path.output_sample_rate)));
+            }
+            if let Some(transport) = path.output_transport.label() {
+                tags.push(format!("{transport} (Shared)"));
+            } else if path.exclusive_mode {
+                tags.push("Exclusive".into());
+            } else if playhead_core::coreaudio_hal::is_supported() {
+                tags.push("Shared OS Mixer".into());
+            }
+            if path.integer_mode {
+                tags.push("Integer".into());
+            }
+            if tags.is_empty() {
+                dev.to_string()
+            } else {
+                format!("{dev} · {}", tags.join(" · "))
+            }
+        };
+        stages.push(Self::stage(
+            "Output",
+            output_detail,
+            path.exclusive_mode || quality == SignalQuality::BitPerfect,
+        ));
+
+        surface::panel(div().id("signal-path-popover").occlude().w(px(WIDTH)))
+            .p(px(theme::SPACE_6))
+            .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(SignalPathEvent::Close)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .pb(px(theme::SPACE_4))
+                    .mb(px(theme::SPACE_4))
+                    .border_b_1()
+                    .border_color(theme::hairline())
+                    .child(
+                        div()
+                            .text_style(TextStyle::BodyMedium)
+                            .text_color(theme::ink())
+                            .child("Signal Path"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(theme::SPACE_2))
+                            .rounded(px(theme::RADIUS_FULL))
+                            .bg(theme::wash_tint())
+                            .px(px(theme::SPACE_3))
+                            .py(px(theme::SPACE_1))
+                            .child(
+                                div()
+                                    .size(px(6.0))
+                                    .rounded(px(theme::RADIUS_FULL))
+                                    .bg(badge_dot),
+                            )
+                            .child(
+                                div()
+                                    .text_style(TextStyle::Caption)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme::ink())
+                                    .child(badge_label),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme::SPACE_4))
+                    .children(stages),
+            )
+    }
+}

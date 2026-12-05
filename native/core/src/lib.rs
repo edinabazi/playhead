@@ -2,17 +2,24 @@
 
 pub mod analysis;
 pub mod artwork;
+pub mod broker;
 pub mod cache;
 pub mod cast;
+pub mod coreaudio_hal;
+pub mod cue;
 pub mod decode;
+pub mod discord;
+pub mod dsd;
 pub mod dsp;
 pub mod error;
 pub mod http_client;
+pub mod lastfm;
 pub mod library;
 pub mod playback;
 pub mod playback_copy;
 pub mod resample;
 pub mod scan;
+pub mod soundcloud;
 pub mod stream;
 pub mod tags;
 pub mod watch;
