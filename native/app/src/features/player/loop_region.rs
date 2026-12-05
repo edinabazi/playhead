@@ -47,6 +47,7 @@ fn edge(id: &'static str, kind: LoopDrag, drag: &DragState) -> impl IntoElement 
 
 pub fn overlay(
     section: PlaybackLoop,
+    bars: Option<String>,
     duration: f64,
     drag: &DragState,
     playback: &Entity<PlaybackStore>,
@@ -54,8 +55,9 @@ pub fn overlay(
     let left = (section.start / duration).clamp(0.0, 1.0) as f32;
     let width = ((section.end - section.start) / duration).clamp(0.0, 1.0) as f32;
     let playback = playback.clone();
+    let length = bars.map(|bars| format!(" · {bars}")).unwrap_or_default();
     let title = format!(
-        "Looping {}–{} · Click to clear",
+        "Looping {}–{}{length} · Click to clear",
         format::duration(section.start),
         format::duration(section.end)
     );

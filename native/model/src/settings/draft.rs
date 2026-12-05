@@ -298,7 +298,14 @@ pub fn shortcuts(playback: &PlaybackSettings, modifier: &str) -> Vec<ShortcutRow
         ),
         row(
             "Clear hot cue",
-            &[if cfg!(target_os = "macos") { "⌥" } else { "Alt" }, "1–8"],
+            &[
+                if cfg!(target_os = "macos") {
+                    "⌥"
+                } else {
+                    "Alt"
+                },
+                "1–8",
+            ],
             Some("Removes hot cue 1–8 from the current track".into()),
         ),
         row(
@@ -306,6 +313,29 @@ pub fn shortcuts(playback: &PlaybackSettings, modifier: &str) -> Vec<ShortcutRow
             &["Shift Drag"],
             Some("Across the waveform".into()),
         ),
+        row(
+            "Jump 8 bars",
+            &["[", "]"],
+            Some("Back or forward, from the track's BPM. A loop moves with it".into()),
+        ),
+        row(
+            "Jump 16 bars",
+            &[
+                if cfg!(target_os = "macos") {
+                    "⌥"
+                } else {
+                    "Alt"
+                },
+                "[ ]",
+            ],
+            None,
+        ),
+        row(
+            "Loop 4 bars",
+            &["O"],
+            Some("From the playhead. Press again to stop looping".into()),
+        ),
+        row("Halve or double the loop", &["-", "="], None),
         ShortcutRow {
             action: "Volume up",
             keys: vec![with_modifier("↑")],
@@ -353,6 +383,10 @@ pub fn shortcut_sections(
                 "Hot cue jump / set",
                 "Clear hot cue",
                 "Loop a section",
+                "Loop 4 bars",
+                "Halve or double the loop",
+                "Jump 8 bars",
+                "Jump 16 bars",
                 "Open settings",
             ],
         ),

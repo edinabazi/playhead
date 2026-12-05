@@ -30,6 +30,7 @@ mod controls;
 mod device_profile;
 mod events;
 mod network;
+mod phrases;
 mod queue_edits;
 
 pub use queue_edits::QueuePosition;

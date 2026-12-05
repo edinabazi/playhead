@@ -3,6 +3,8 @@
 
 use gpui_kit::{actions, App, Context, KeyBinding, Window};
 
+use playhead_model::phrase::{JUMP_BARS, LONG_JUMP_BARS};
+
 use super::PlayheadApp;
 use crate::primary_key;
 
@@ -41,6 +43,13 @@ actions!(
         ClearHotCue6,
         ClearHotCue7,
         ClearHotCue8,
+        JumpBarsBack,
+        JumpBarsForward,
+        JumpBarsBackLong,
+        JumpBarsForwardLong,
+        ToggleBarLoop,
+        HalveLoop,
+        DoubleLoop,
         RevealPlaying,
         ToggleQueue,
         OpenSearch,
@@ -86,6 +95,13 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("alt-6", ClearHotCue6, when),
         KeyBinding::new("alt-7", ClearHotCue7, when),
         KeyBinding::new("alt-8", ClearHotCue8, when),
+        KeyBinding::new("[", JumpBarsBack, when),
+        KeyBinding::new("]", JumpBarsForward, when),
+        KeyBinding::new("alt-[", JumpBarsBackLong, when),
+        KeyBinding::new("alt-]", JumpBarsForwardLong, when),
+        KeyBinding::new("o", ToggleBarLoop, when),
+        KeyBinding::new("-", HalveLoop, when),
+        KeyBinding::new("=", DoubleLoop, when),
         KeyBinding::new(primary_key!("j"), RevealPlaying, when),
         KeyBinding::new(primary_key!("l"), ToggleQueue, when),
         KeyBinding::new(primary_key!("k"), OpenSearch, Some(CONTEXT)),
@@ -138,9 +154,9 @@ impl PlayheadApp {
             .read(cx)
             .track()
             .map(|track| track.id.clone());
-        views
-            .tracks
-            .update(cx, |tracks, cx| tracks.move_selection(delta, playing.as_deref(), cx));
+        views.tracks.update(cx, |tracks, cx| {
+            tracks.move_selection(delta, playing.as_deref(), cx)
+        });
     }
 
     fn play_selected(&mut self, cx: &mut Context<Self>) {
@@ -199,6 +215,19 @@ impl PlayheadApp {
         }
     }
 
+    fn with_playback(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(
+            &mut crate::stores::PlaybackStore,
+            &mut Context<crate::stores::PlaybackStore>,
+        ),
+    ) {
+        if let Ok(views) = &self.views {
+            views.playback.update(cx, change);
+        }
+    }
+
     /// Hooks every action up on the root element.
     pub(super) fn on_shortcuts(
         &self,
@@ -253,6 +282,27 @@ impl PlayheadApp {
             .on_action(cx.listener(|this, _: &ClearHotCue6, _, cx| this.clear_hot_cue(6, cx)))
             .on_action(cx.listener(|this, _: &ClearHotCue7, _, cx| this.clear_hot_cue(7, cx)))
             .on_action(cx.listener(|this, _: &ClearHotCue8, _, cx| this.clear_hot_cue(8, cx)))
+            .on_action(cx.listener(|this, _: &JumpBarsBack, _, cx| {
+                this.with_playback(cx, |playback, cx| playback.jump_bars(-JUMP_BARS, cx))
+            }))
+            .on_action(cx.listener(|this, _: &JumpBarsForward, _, cx| {
+                this.with_playback(cx, |playback, cx| playback.jump_bars(JUMP_BARS, cx))
+            }))
+            .on_action(cx.listener(|this, _: &JumpBarsBackLong, _, cx| {
+                this.with_playback(cx, |playback, cx| playback.jump_bars(-LONG_JUMP_BARS, cx))
+            }))
+            .on_action(cx.listener(|this, _: &JumpBarsForwardLong, _, cx| {
+                this.with_playback(cx, |playback, cx| playback.jump_bars(LONG_JUMP_BARS, cx))
+            }))
+            .on_action(cx.listener(|this, _: &ToggleBarLoop, _, cx| {
+                this.with_playback(cx, |playback, cx| playback.toggle_bar_loop(cx))
+            }))
+            .on_action(cx.listener(|this, _: &HalveLoop, _, cx| {
+                this.with_playback(cx, |playback, cx| playback.resize_loop(0.5, cx))
+            }))
+            .on_action(cx.listener(|this, _: &DoubleLoop, _, cx| {
+                this.with_playback(cx, |playback, cx| playback.resize_loop(2.0, cx))
+            }))
             .on_action(cx.listener(|this, _: &RevealPlaying, _, cx| this.reveal_playing(cx)))
             .on_action(cx.listener(|this, _: &ToggleQueue, _, cx| {
                 if let Ok(views) = &this.views {

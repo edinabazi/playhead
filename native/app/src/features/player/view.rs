@@ -211,6 +211,7 @@ impl Player {
             track_id: track.as_ref().map(|track| track.id.clone()),
             has_track: track.is_some(),
             section: playback.section(),
+            section_bars: playback.section_bars(),
             drag: self.loop_drag.clone(),
             playback: self.playback.clone(),
         };

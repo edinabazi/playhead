@@ -40,6 +40,8 @@ pub struct WaveformStrip {
     pub track_id: Option<String>,
     pub has_track: bool,
     pub section: Option<PlaybackLoop>,
+    /// The loop's length in bars ("4 bars"), when the track has a BPM.
+    pub section_bars: Option<String>,
     pub drag: DragState,
     pub playback: Entity<PlaybackStore>,
 }
@@ -161,11 +163,10 @@ impl RenderOnce for WaveformStrip {
                 .size_full(),
             )
             .children(placeholders)
-            .children(
-                section.map(|section| {
-                    loop_region::overlay(section, duration, &self.drag, &self.playback)
-                }),
-            )
+            .children(section.map(|section| {
+                let bars = self.section_bars.clone();
+                loop_region::overlay(section, bars, duration, &self.drag, &self.playback)
+            }))
             .child(self.markers)
             .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                 let at = fraction(&down_bounds, event.position.x);
