@@ -9,7 +9,7 @@
 
 use cpal::SampleFormat;
 
-use super::{AudioFile, Engine, Output, Result, CHANNELS};
+use super::{AudioFile, AudiophileConfig, Engine, Output, Result, CHANNELS};
 use crate::coreaudio_hal::{self, HalStatus};
 use crate::dsd::{dop_word_to_f32, f32_to_dop_word, DOP_MARKER_FIRST, DOP_MARKER_SECOND};
 
@@ -161,14 +161,28 @@ impl Engine {
         Ok(output)
     }
 
+    /// Some devices take exclusive access and then refuse to open a stream on it (the MacBook's
+    /// own speakers answer `!obj`). Playing shared beats not playing, so a refused exclusive open
+    /// is tried again without it; the signal path then shows the output as shared.
     fn build_output(&self, dop: bool) -> Result<Output> {
+        match self.build_output_with(dop, self.audiophile) {
+            Err(error) if self.audiophile.exclusive_mode => {
+                eprintln!("Exclusive output refused, playing shared: {error}");
+                let shared = AudiophileConfig { exclusive_mode: false, ..self.audiophile };
+                self.build_output_with(dop, shared)
+            }
+            built => built,
+        }
+    }
+
+    fn build_output_with(&self, dop: bool, audiophile: AudiophileConfig) -> Result<Output> {
         let source_rate = self.track.as_ref().map(|track| track.file.sample_rate);
         Output::build(
             &self.shared,
             &self.host,
             self.preferred_output_device.as_deref(),
             source_rate,
-            self.audiophile,
+            audiophile,
             dop,
         )
     }
