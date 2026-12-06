@@ -50,7 +50,12 @@ pub fn acquire(data_dir: &Path) -> Option<SingleInstanceGuard> {
 /// Extracts any `playhead://` deep-link URL passed on the command line (Windows/Linux).
 #[cfg(not(target_os = "macos"))]
 pub fn argv_deep_link() -> Option<String> {
-    std::env::args().skip(1).find(|arg| arg.starts_with("playhead://"))
+    // `args` panics on an argument that isn't valid Unicode, such as a file path a shortcut
+    // passes along; those can't be links anyway.
+    std::env::args_os()
+        .skip(1)
+        .filter_map(|arg| arg.into_string().ok())
+        .find(|arg| arg.starts_with("playhead://"))
 }
 
 #[cfg(not(target_os = "macos"))]

@@ -41,16 +41,18 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
             .also("background quit close"),
         );
     }
-    running.push(
-        switch(
-            "mini-player-on-top",
-            "Mini player on top",
-            "Keeps the mini player above other windows",
-            general.mini_player_on_top,
-            toggle(cx, |s, on| s.general.mini_player_on_top = on),
-        )
-        .also("float always"),
-    );
+    if crate::window::native::can_float() {
+        running.push(
+            switch(
+                "mini-player-on-top",
+                "Mini player on top",
+                "Keeps the mini player above other windows",
+                general.mini_player_on_top,
+                toggle(cx, |s, on| s.general.mini_player_on_top = on),
+            )
+            .also("float always"),
+        );
+    }
     let updater = this.updater.clone();
     let update_status = updater.read(cx).status().clone();
     let (status_desc, action_btn) = match update_status {
@@ -174,16 +176,18 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
     ]
 }
 
-/// macOS keeps this one (System Settings › Login Items), so the switch shows its last answer
-/// rather than a stored setting. A development build isn't an installed app, so it has none.
+/// The system keeps this one (`login_item`), so the switch shows its last answer rather than a
+/// stored setting. A development build isn't an installed app, so it has none.
 fn open_at_login(status: LoginItem, cx: &mut Context<SettingsDialog>) -> Option<Item> {
     if status == LoginItem::Unavailable {
         return None;
     }
     let description = if status == LoginItem::NeedsApproval {
         "Allow Playhead in System Settings › Login Items"
-    } else {
+    } else if cfg!(target_os = "macos") {
         "Starts with your Mac, in the background"
+    } else {
+        "Starts when you sign in"
     };
     let entity = cx.entity();
     Some(

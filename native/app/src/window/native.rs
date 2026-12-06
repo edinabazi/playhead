@@ -36,6 +36,7 @@ pub fn set_resizable(window: &gpui_kit::Window, resizable: bool) {
 }
 
 /// Keeps the window above other apps' windows (the mini player, when Settings › General says).
+/// Does nothing on Linux, which shows no switch for it (`can_float`).
 pub fn set_floating(window: &gpui_kit::Window, floating: bool) {
     #[cfg(target_os = "macos")]
     {
@@ -49,8 +50,40 @@ pub fn set_floating(window: &gpui_kit::Window, floating: bool) {
             ns.setLevel(level);
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        };
+        if let Some(hwnd) = crate::platform::win32::handle(window) {
+            let after = if floating {
+                HWND_TOPMOST
+            } else {
+                HWND_NOTOPMOST
+            };
+            // SAFETY: the handle belongs to a window GPUI keeps open while `window` lives.
+            unsafe {
+                let _ = SetWindowPos(
+                    HWND(hwnd),
+                    Some(after),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+    // Neither X11 nor Wayland gives GPUI a way to keep a window on top, so Linux has no switch.
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = (window, floating);
+}
+
+/// Whether `set_floating` does anything here.
+pub const fn can_float() -> bool {
+    cfg!(any(target_os = "macos", target_os = "windows"))
 }
 
 /// Hides or shows the close, minimize and zoom buttons.

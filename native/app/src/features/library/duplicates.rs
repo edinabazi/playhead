@@ -212,11 +212,13 @@ impl DuplicatesDialog {
                 .update(cx, |playback, cx| playback.forget(&gone, cx));
         }
         let message = match (&failed, gone.len()) {
-            (Some((name, error)), _) => format!("Couldn't move “{name}” to the Trash: {error}"),
-            (None, 1) if use_trash => {
-                format!("Moved “{}” to the Trash", file_name(&tracks[0].path))
+            (Some((name, error)), _) => {
+                format!("Couldn't move “{name}” to the {}: {error}", trash::NAME)
             }
-            (None, n) if use_trash => format!("Moved {n} copies to the Trash"),
+            (None, 1) if use_trash => {
+                format!("Moved “{}” to the {}", file_name(&tracks[0].path), trash::NAME)
+            }
+            (None, n) if use_trash => format!("Moved {n} copies to the {}", trash::NAME),
             (None, 1) => "Removed the copy from the library".to_string(),
             (None, n) => format!("Removed {n} copies from the library"),
         };
@@ -251,7 +253,7 @@ impl DuplicatesDialog {
             .and_then(|verdict| Some((lossless::badge(*verdict)?, lossless::sentence(*verdict)?)));
         let playback = self.playback.clone();
         let (discard_icon, discard_tip) = if trash::supported() {
-            (Icon::Trash, "Move to Trash".to_string())
+            (Icon::Trash, format!("Move to {}", trash::NAME))
         } else {
             (
                 Icon::X,
@@ -442,7 +444,11 @@ impl Render for DuplicatesDialog {
             this.update(cx, |_, cx| cx.emit(DismissEvent)).ok();
         });
         let copies: usize = self.groups.iter().map(|group| group.len() - 1).sum();
-        let summary = format::duplicates_summary(self.groups.len(), copies, trash::supported());
+        let summary = format::duplicates_summary(
+            self.groups.len(),
+            copies,
+            trash::supported().then_some(trash::NAME),
+        );
         let max_height = f32::from(window.viewport_size().height) * 0.8 - CHROME_HEIGHT;
         let groups = self.groups.clone();
         let cards: Vec<_> = groups

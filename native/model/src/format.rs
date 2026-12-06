@@ -26,7 +26,8 @@ pub fn count(count: u64, singular: &str, plural: &str) -> String {
 }
 
 /// The Duplicate tracks dialog's description.
-pub fn duplicates_summary(groups: usize, copies: usize, can_trash: bool) -> String {
+/// `trash` names the place discarded copies go (the Trash, the Recycle Bin), where there is one.
+pub fn duplicates_summary(groups: usize, copies: usize, trash: Option<&str>) -> String {
     if groups == 0 {
         return "No duplicates found. Tracks match when artist, title and length agree.".into();
     }
@@ -35,10 +36,11 @@ pub fn duplicates_summary(groups: usize, copies: usize, can_trash: bool) -> Stri
         if groups == 1 { "track has" } else { "tracks have" },
         if copies == 1 { "file" } else { "files" },
     );
-    if can_trash {
-        format!("{found} The best copy is listed first. A copy you move to the Trash leaves the library too.")
-    } else {
-        format!("{found} The best copy is listed first.")
+    match trash {
+        Some(trash) => format!(
+            "{found} The best copy is listed first. A copy you move to the {trash} leaves the library too."
+        ),
+        None => format!("{found} The best copy is listed first."),
     }
 }
 
@@ -57,11 +59,11 @@ mod tests {
     #[test]
     fn describes_duplicates() {
         assert_eq!(
-            duplicates_summary(1, 2, false),
+            duplicates_summary(1, 2, None),
             "1 track has copies (2 extra files). The best copy is listed first."
         );
-        assert!(duplicates_summary(2, 2, true).ends_with("leaves the library too."));
-        assert!(duplicates_summary(0, 0, true).starts_with("No duplicates"));
+        assert!(duplicates_summary(2, 2, Some("Trash")).ends_with("leaves the library too."));
+        assert!(duplicates_summary(0, 0, Some("Trash")).starts_with("No duplicates"));
     }
 }
 

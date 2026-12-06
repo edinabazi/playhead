@@ -69,4 +69,9 @@ raw-window-handle = "0.6"
 tray-icon = { version = "0.21", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
 raw-window-handle = "0.6"
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

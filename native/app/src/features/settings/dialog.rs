@@ -163,7 +163,7 @@ impl SettingsDialog {
     }
 
     /// Turns opening at login on or off (`Some`), or only asks (`None`), off the main thread,
-    /// then redraws with macOS's answer.
+    /// then redraws with the system's answer.
     pub(super) fn ask_login_item(change: Option<bool>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let status = cx
@@ -171,7 +171,7 @@ impl SettingsDialog {
                 .spawn(async move {
                     if let Some(on) = change {
                         if !login_item::set(on) {
-                            log::warn!("macOS refused to change Playhead's login item");
+                            log::warn!("the system refused to change whether Playhead opens at login");
                         }
                     }
                     login_item::status()

@@ -112,7 +112,7 @@ fn desktop_entry(exec: &Path) -> String {
 /// Quotes a path for `Exec=` (Desktop Entry spec, "The Exec key"): inside double quotes, `"`,
 /// `` ` ``, `$` and `\` take a backslash, and then every backslash is doubled again because the
 /// value is itself an escaped string. `%` is doubled so it isn't read as a field code.
-fn quote_exec(path: &str) -> String {
+pub(crate) fn quote_exec(path: &str) -> String {
     let mut quoted = String::with_capacity(path.len() + 2);
     quoted.push('"');
     for ch in path.chars() {
