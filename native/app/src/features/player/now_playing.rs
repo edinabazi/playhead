@@ -15,7 +15,7 @@ use super::swap::{self, Shown};
 use super::track_info;
 use crate::theme;
 use crate::widgets::heart::FavoriteHeart;
-use crate::widgets::tooltip::Side;
+use crate::widgets::tooltip::{self, Side};
 use crate::widgets::{Icon, IconButton};
 use crate::window::no_drag;
 
@@ -27,6 +27,8 @@ type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type ContextMenuHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 
 pub struct NowPlayingActions {
+    /// Clicking the cover brings the playing track into view in the list.
+    pub reveal: Handler,
     pub sound: Handler,
     pub levels: Handler,
     pub lyrics: Handler,
@@ -60,6 +62,7 @@ impl RenderOnce for NowPlaying {
         };
         let frame = swap::frame(shown, window, cx);
         let NowPlayingActions {
+            reveal,
             sound,
             levels,
             lyrics,
@@ -87,7 +90,13 @@ impl RenderOnce for NowPlaying {
                     .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                         context_menu(event, window, cx);
                     })
-                    .child(track_info::cover(&frame))
+                    .child(cover_button(
+                        track_info::cover(&frame),
+                        has_track,
+                        reveal,
+                        window,
+                        cx,
+                    ))
                     .child(track_info::title(&frame)),
             )
             .child(
@@ -150,6 +159,32 @@ impl RenderOnce for NowPlaying {
                     ),
             )
     }
+}
+
+/// The cover is a button, as in `Player.tsx`: it jumps to the playing track in the list.
+fn cover_button(
+    cover: impl IntoElement,
+    has_track: bool,
+    reveal: Handler,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let button = div().id("player-cover").flex_none().child(cover);
+    if !has_track {
+        return button;
+    }
+    let button = button.cursor_pointer().on_click(move |event, window, cx| {
+        cx.stop_propagation();
+        reveal(event, window, cx);
+    });
+    tooltip::tooltip(
+        button,
+        "Jump to currently playing song",
+        (Side::Bottom, 8.0),
+        false,
+        window,
+        cx,
+    )
 }
 
 /// The player's 36 px round buttons: muted, primary when on.

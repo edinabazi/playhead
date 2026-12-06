@@ -27,7 +27,7 @@ use super::sound::SoundDock;
 use super::transport::Transport;
 use super::waveform::WaveformStrip;
 use crate::features::tracks::row_menu::{self, RowMenuState};
-use crate::features::tracks::TrackList;
+use crate::features::tracks::{RowAction, TrackList};
 use crate::stores::{LibraryStore, LyricsStore, PlaybackStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::menu::{self, MenuMotion, Placement};
@@ -127,6 +127,7 @@ impl Player {
         let (library, playback, this) = (self.library.clone(), self.playback.clone(), cx.entity());
         let (lyrics, tracks) = (self.lyrics.clone(), self.tracks.clone());
         let favorite_id = id.clone();
+        let (reveal_id, reveal_list) = (id.clone(), self.tracks.clone());
         let menu_track = track.clone();
         let library_mode =
             shell.settings.library.mode == playhead_model::settings::LibraryMode::Library;
@@ -146,6 +147,13 @@ impl Player {
             },
             lyrics_open: self.lyrics.read(cx).is_open(),
             actions: NowPlayingActions {
+                reveal: Box::new(move |_, _, cx| {
+                    if reveal_id.is_empty() {
+                        return;
+                    }
+                    let id = reveal_id.clone();
+                    reveal_list.update(cx, |list, cx| list.run(RowAction::ShowInList(id), cx));
+                }),
                 sound: Box::new(move |_, _, cx| {
                     this.update(cx, |player, cx| player.toggle_sound(cx))
                 }),
