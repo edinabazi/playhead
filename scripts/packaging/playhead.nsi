@@ -45,6 +45,7 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "English"
 
 Var ForceRun
+Var Updated
 Var LnkPath
 
 ; The AppUserModelID Electron 0.4 used (`app.setAppUserModelId`) and the app sets for its process
@@ -112,6 +113,10 @@ Function .onInit
   ${GetOptions} $0 "--force-run" $1
   IfErrors +2 0
     StrCpy $ForceRun "1"
+  StrCpy $Updated "0"
+  ${GetOptions} $0 "--updated" $1
+  IfErrors +2 0
+    StrCpy $Updated "1"
 
   ; Reuse an existing 0.4.x install directory if recorded in the uninstall key.
   ReadRegStr $2 HKCU "${UNINST_KEY}" "InstallLocation"
@@ -121,6 +126,24 @@ FunctionEnd
 
 Section "Install"
   SetOutPath "$INSTDIR"
+
+  ; Launched by the app's updater (`--updated`), which quits right after starting this: give it
+  ; up to 10 s to finish writing the library before forcing it.
+  ${If} $Updated == "1"
+    StrCpy $2 0
+    ${Do}
+      nsExec::Exec 'cmd /c tasklist /NH /FI "IMAGENAME eq Playhead.exe" | find /I "Playhead.exe"'
+      Pop $1
+      ${If} $1 != "0"
+        ${Break}
+      ${EndIf}
+      IntOp $2 $2 + 1
+      ${If} $2 >= 50
+        ${Break}
+      ${EndIf}
+      Sleep 200
+    ${Loop}
+  ${EndIf}
 
   ; Stop any running Playhead instance before replacing files.
   nsExec::ExecToLog 'taskkill /F /IM Playhead.exe /T'

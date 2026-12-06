@@ -747,8 +747,26 @@ fn install_linux_appimage(new_appimage: &Path) -> Result<()> {
     fs::copy(new_appimage, &tmp)?;
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))?;
     fs::rename(&tmp, &target)?;
-    Command::new(&target)
-        .env("APPIMAGE_SILENT_INSTALL", "true")
+    // The new copy starts only once this process has exited. Started right away, it would find
+    // this one still holding the single-instance lock, hand its launch over to it and exit, and
+    // this one would then quit too, leaving nothing running. Waiting also keeps two processes
+    // from sharing the library while this one writes its last changes.
+    let script = r#"
+pid="$1"
+target="$2"
+i=0
+while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 150 ]; do
+  sleep 0.2
+  i=$((i + 1))
+done
+APPIMAGE_SILENT_INSTALL=true exec "$target"
+"#;
+    Command::new("/bin/sh")
+        .arg("-c")
+        .arg(script)
+        .arg("playhead-updater")
+        .arg(std::process::id().to_string())
+        .arg(&target)
         .spawn()?;
     Ok(())
 }
