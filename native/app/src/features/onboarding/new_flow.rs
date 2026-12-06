@@ -5,23 +5,64 @@
 use gpui_kit::{div, prelude::*, px, AnyElement, Context, ExternalPaths, IntoElement, ParentElement, SharedString, Styled, Window};
 
 use super::motion::{rise, Clock};
-use super::{layout, mark, nav, AddFolder, Onboarding};
+use super::{layout, mark, AddFolder, Onboarding};
 use crate::theme::{self, TextStyle, TypeStyled};
-use crate::widgets::button::{Button, ButtonVariant};
+use crate::widgets::button::{Button, ButtonSize, ButtonVariant};
 use crate::widgets::icon::{icon, Icon};
 use crate::window::no_drag;
 use crate::widgets::Switch;
 
+/// Three reasons to stay, side by side under the headline.
+const POINTS: [(Icon, &str, &str); 3] = [
+    (Icon::Volume2, "Bit-perfect sound", "Nothing added, nothing lost"),
+    (Icon::AudioWaveform, "Waveforms you can scrub", "With cues and loops"),
+    (Icon::Heart, "Yours to keep", "No subscription, no account"),
+];
+
+fn point(clock: Clock, index: usize, (glyph, title, line): (Icon, &'static str, &'static str)) -> impl IntoElement {
+    rise(
+        clock,
+        0.24 + index as f32 * 0.06,
+        div()
+            .w(px(POINT_W))
+            .flex()
+            .flex_col()
+            .items_center()
+            .text_center()
+            .child(icon(glyph, 22.0, theme::ink()))
+            .child(div().mt(px(theme::SPACE_5)).text_style(TextStyle::BodyMedium).child(title))
+            .child(div().mt(px(theme::SPACE_1)).text_style(TextStyle::Footnote).text_color(theme::muted()).child(line)),
+    )
+}
+
+const POINT_W: f32 = 200.0;
+
 pub fn welcome(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> AnyElement {
     let clock = this.clock(cx);
     layout::page()
-        .child(layout::frame(layout::hero(
-            clock,
-            "Playhead",
-            "The music you own deserves a better player",
-            "Bit-perfect sound · Waveforms you can scrub · No subscription".into(),
-        )))
-        .child(nav::bar(this, cx))
+        .child(layout::frame(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(layout::hero(clock, "Playhead", "The music you own deserves a better player", None))
+                .child(
+                    div()
+                        .mt(px(theme::SPACE_9 + theme::SPACE_9))
+                        .flex()
+                        .gap(px(theme::SPACE_8))
+                        .children(POINTS.into_iter().enumerate().map(|(index, p)| point(clock, index, p))),
+                )
+                .child(rise(
+                    clock,
+                    0.45,
+                    div().mt(px(theme::SPACE_9 + theme::SPACE_9)).child(
+                        Button::new("onboarding-start", "Get started")
+                            .size(ButtonSize::Large)
+                            .on_click(cx.listener(|this, _, _, cx| this.next(cx))),
+                    ),
+                )),
+        ))
         .into_any_element()
 }
 
@@ -144,13 +185,6 @@ pub fn folders(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
     let tracks: usize = folders.iter().map(|(_, _, n)| n).sum();
     let has_folders = !folders.is_empty();
     let watch = this.settings(cx).library.watch_folders;
-    let line = if !has_folders && !reading {
-        "Point Playhead at your music and it does the rest".to_string()
-    } else if reading {
-        format!("{} so far, still reading", count(tracks, "track", "tracks"))
-    } else {
-        format!("{} ready to play", count(tracks, "track", "tracks"))
-    };
     let body = div()
         .w_full()
         .child(rise(clock, 0.12, drop_area(clock, reading, tracks, this.hooks.add_folder.clone(), has_folders)).w_full())
@@ -161,7 +195,7 @@ pub fn folders(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
                     0.18,
                     div()
                         .mt(px(theme::SPACE_8))
-                        .child(layout::label("Added"))
+                        .child(layout::label(if reading { "Reading" } else { "Added" }))
                         .children(folders.into_iter().map(|(name, path, n)| folder_line(name, path, n))),
                 ),
             )
@@ -170,8 +204,8 @@ pub fn folders(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
             clock,
             0.24,
             div().mt(px(theme::SPACE_8)).child(layout::row(
-                "Watch for new files",
-                "New music shows up by itself",
+                "Keep up with new files",
+                "Music you add to these folders shows up on its own",
                 Switch::new("onboarding-watch").checked(watch).on_change(cx.listener(|this, on: &bool, _, cx| {
                     let on = *on;
                     this.set(cx, |settings| settings.library.watch_folders = on);
@@ -181,10 +215,10 @@ pub fn folders(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
     layout::page()
         .child(layout::screen(
             clock,
-            layout::header(clock, Icon::FolderOpen, "Where's your music?", Some(line.into())),
+            "Add your music",
+            "Choose the folders it lives in. Playhead reads them in the background while you finish setting up.",
             layout::COLUMN,
             body,
         ))
-        .child(nav::bar(this, cx))
         .into_any_element()
 }

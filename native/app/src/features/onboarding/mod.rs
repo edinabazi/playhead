@@ -1,19 +1,16 @@
-//! First-run onboarding over the whole window: four steps for a new listener (hello, how you
-//! listen, your music, fine-tune) or for a library carried over from 0.x (what 1.0 is, how you
-//! listen with a guess, what's new for you, ready). Every choice is saved as it is made, so
-//! quitting part-way keeps what was picked.
+//! First-run onboarding over the whole window. A new listener goes welcome, add music, how you
+//! listen, pick a look; a library carried over from 0.x goes welcome, what's new, pick a look.
+//! Every choice is saved as it is made, so quitting part-way keeps what was picked.
 
 mod facts;
+mod footer;
 mod layout;
 mod listeners;
+mod look;
 mod mark;
 mod motion;
-mod nav;
 mod new_flow;
-mod rows;
-mod strip;
 mod themes;
-mod tune;
 mod upgrade_flow;
 mod upgrade_welcome;
 
@@ -33,11 +30,12 @@ use playhead_model::source;
 use crate::stores::{IntegrationsStore, LibraryStore, PlaybackStore, ScanStore};
 use crate::theme::{self, TypeStyled};
 use crate::widgets::motion as app_motion;
-use motion::{ease_in_out, Clock};
+use motion::Clock;
 use crate::window as frame;
 
-const NEW_STEPS: [&str; 4] = ["Hello", "How you listen", "Your music", "Fine-tune"];
-const UPGRADE_STEPS: [&str; 4] = ["Playhead 1.0", "How you listen", "What's new", "Ready"];
+/// How many steps each flow has, the welcome included.
+const NEW_STEPS: usize = 4;
+const UPGRADE_STEPS: usize = 3;
 
 pub struct OnboardingStores {
     pub library: Entity<LibraryStore>,
@@ -67,10 +65,9 @@ pub struct Onboarding {
     flow: Flow,
     step: usize,
     picked: Vec<Listener>,
-    /// The upgrade flow's guess, tagged on its cards.
+    /// The upgrade flow's guess at how they listen, read from their library. It only orders
+    /// what's new: an upgrade keeps the settings it came with.
     guessed: Vec<Listener>,
-    /// Whether the person changed the picks, so a late guess doesn't overwrite them.
-    touched: bool,
     /// Settings as they were when onboarding opened, under the listener types' defaults.
     base: AppSettings,
     stores: OnboardingStores,
@@ -80,8 +77,6 @@ pub struct Onboarding {
     /// When onboarding opened and when the current step did, on the app's motion clock.
     opened_at: f64,
     entered_at: f64,
-    /// Where the strip's playhead set off from when the step changed.
-    head_from: f32,
     _guess: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -126,19 +121,16 @@ impl Onboarding {
                 };
                 let _ = this.update(cx, |this, cx| {
                     this.guessed = guess(facts);
-                    if !this.touched {
-                        this.picked = this.guessed.clone();
-                    }
                     cx.notify();
                 });
             })
         });
-        Self {
+        let (step, picked) = preview();
+        let this = Self {
             flow,
-            step: 0,
-            picked: Vec::new(),
+            step,
+            picked,
             guessed: Vec::new(),
-            touched: false,
             base,
             stores,
             hooks,
@@ -146,16 +138,20 @@ impl Onboarding {
             committed: false,
             opened_at: app_motion::now(),
             entered_at: app_motion::now(),
-            head_from: 0.0,
             _guess: guess_task,
             _subscriptions: subscriptions,
+        };
+        if !this.picked.is_empty() {
+            let (base, picked) = (this.base.clone(), this.picked.clone());
+            this.set(cx, |settings| reapply(&base, &picked, settings));
         }
+        this
     }
 
-    fn steps(&self) -> &'static [&'static str] {
+    fn steps(&self) -> usize {
         match self.flow {
-            Flow::NewListener => &NEW_STEPS,
-            Flow::Upgrade => &UPGRADE_STEPS,
+            Flow::NewListener => NEW_STEPS,
+            Flow::Upgrade => UPGRADE_STEPS,
         }
     }
 
@@ -174,13 +170,16 @@ impl Onboarding {
         });
     }
 
+    /// Picks or unpicks a listener type and sets the app up for the new picks at once, over the
+    /// settings onboarding opened with, so unpicking undoes what the pick set.
     fn toggle(&mut self, listener: Listener, cx: &mut Context<Self>) {
-        self.touched = true;
         if let Some(at) = self.picked.iter().position(|picked| *picked == listener) {
             self.picked.remove(at);
         } else {
             self.picked.push(listener);
         }
+        let (base, picked) = (self.base.clone(), self.picked.clone());
+        self.set(cx, |settings| reapply(&base, &picked, settings));
         cx.notify();
     }
 
@@ -193,25 +192,14 @@ impl Onboarding {
         }
     }
 
-    /// The strip's playhead, gliding from where it was to the current step.
-    fn head(&self, clock: Clock) -> f32 {
-        let p = ease_in_out(clock.at(0.0, 0.8));
-        self.head_from + (self.step as f32 - self.head_from) * p
-    }
-
     fn go(&mut self, step: usize, cx: &mut Context<Self>) {
-        self.head_from = self.head(self.clock(cx));
         self.entered_at = app_motion::now();
         self.step = step;
         cx.notify();
     }
 
     fn next(&mut self, cx: &mut Context<Self>) {
-        if self.step == 1 {
-            let (base, picked) = (self.base.clone(), self.picked.clone());
-            self.set(cx, |settings| reapply(&base, &picked, settings));
-        }
-        if self.step + 1 >= self.steps().len() {
+        if self.step + 1 >= self.steps() {
             cx.emit(OnboardingEvent::Done);
         } else {
             self.go(self.step + 1, cx);
@@ -229,19 +217,33 @@ impl Onboarding {
     fn screen(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match (self.flow, self.step) {
             (Flow::NewListener, 0) => new_flow::welcome(self, window, cx),
-            (Flow::NewListener, 1) | (Flow::Upgrade, 1) => listeners::screen(self, cx),
-            (Flow::NewListener, 2) => new_flow::folders(self, cx),
-            (Flow::NewListener, _) => tune::screen(self, window, cx),
+            (Flow::NewListener, 1) => new_flow::folders(self, cx),
+            (Flow::NewListener, 2) => listeners::screen(self, cx),
             (Flow::Upgrade, 0) => upgrade_welcome::welcome(self, window, cx),
-            (Flow::Upgrade, 2) => upgrade_flow::whats_new(self, cx),
-            (Flow::Upgrade, _) => upgrade_flow::ready(self, window, cx),
+            (Flow::Upgrade, 1) => upgrade_flow::whats_new(self, cx),
+            _ => look::screen(self, cx),
         }
     }
 }
 
+/// Debug builds only: `PLAYHEAD_ONBOARDING_STEP=2` opens on that step and
+/// `PLAYHEAD_ONBOARDING_PICK=dj,audiophile` starts with those picked, so each screen can be
+/// checked without clicking through the ones before it.
+fn preview() -> (usize, Vec<Listener>) {
+    if !cfg!(debug_assertions) {
+        return (0, Vec::new());
+    }
+    let step = std::env::var("PLAYHEAD_ONBOARDING_STEP").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let picked = std::env::var("PLAYHEAD_ONBOARDING_PICK")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|id| Listener::ALL.into_iter().find(|l| l.id() == id.trim()))
+        .collect();
+    (step, picked)
+}
+
 impl Render for Onboarding {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = f32::from(window.viewport_size().width);
         let skippable = self.flow == Flow::Upgrade;
         let clock = self.clock(cx);
         if !clock.reduced {
@@ -276,6 +278,6 @@ impl Render for Onboarding {
             }))
             .child(frame::drag_region(div()).absolute().top_0().left_0().right_0().h(px(48.0)))
             .child(self.screen(window, cx))
-            .child(strip::strip(clock, self.head(clock), self.step, self.steps(), width))
+            .child(footer::footer(self, cx))
     }
 }

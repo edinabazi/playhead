@@ -12,9 +12,10 @@ pub const ONBOARDING_VERSION: &str = "1.0";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flow {
-    /// Nothing to play yet: welcome, listener types, folders, then the choices they lead to.
+    /// Nothing to play yet: welcome, add music, how you listen, pick a look.
     NewListener,
-    /// A library carried over from 0.x: what changed, listener types guessed from it, what's new.
+    /// A library carried over from 0.x: what changed, what's new (ordered by a guess at how they
+    /// listen, without touching their settings), pick a look.
     Upgrade,
 }
 

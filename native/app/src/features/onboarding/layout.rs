@@ -1,25 +1,26 @@
 //! What every onboarding step is built from, in the app's own language. Every step is one
-//! column centred in the window: a header stacked in the middle (an icon tile, the title, a line
-//! under it), its body under that at the step's width, and the whole of it in the middle of the
-//! space above the buttons, scrolling only when it doesn't fit.
+//! column centred in the window: a title with a line under it, the step's body under that at the
+//! step's width, and the whole of it in the middle of the space above the foot, scrolling only
+//! when it doesn't fit.
 
 use gpui_kit::{div, prelude::*, px, AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled};
 
 use super::motion::{rise, Clock};
-use super::{nav, strip};
+use super::footer;
 use crate::features::settings::rows;
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::app_icon::app_icon;
-use crate::widgets::icon::{icon, Icon};
 use crate::widgets::tracked::{tracked, Line};
 
-/// The left and right edge of everything, the strip's included.
-pub const SIDE: f32 = strip::SIDE;
+/// The left and right edge of the scrolling area.
+pub const SIDE: f32 = 48.0;
 pub const TOP: f32 = 56.0;
 /// A step's body width: a single column of choices.
-pub const COLUMN: f32 = 640.0;
-/// A step's body width when it's two columns of settings side by side.
-pub const WIDE: f32 = 880.0;
+pub const COLUMN: f32 = 560.0;
+/// A step's body width when it's columns side by side.
+pub const WIDE: f32 = 800.0;
+/// How far a line under a title runs before it wraps.
+const LINE: f32 = 460.0;
 
 /// One step's whole area. Absolute children sit against their parent in GPUI, so the step's
 /// parts need a parent that fills the window.
@@ -35,7 +36,7 @@ pub fn frame(body: impl IntoElement) -> Div {
         .left(px(SIDE))
         .right(px(SIDE))
         .top(px(TOP))
-        .bottom(px(strip::HEIGHT + nav::HEIGHT + theme::SPACE_9 + theme::SPACE_6))
+        .bottom(px(footer::INSET + footer::HEIGHT + theme::SPACE_8))
         .child(
             div().id("onboarding-body").size_full().overflow_y_scroll().child(
                 div()
@@ -51,13 +52,8 @@ pub fn frame(body: impl IntoElement) -> Div {
         )
 }
 
-/// A step: its header, then its body under it, `width` wide, all centred.
-pub fn screen(clock: Clock, header: Div, width: f32, body: impl IntoElement) -> Div {
-    screen_spaced(clock, header, width, theme::SPACE_9 + theme::SPACE_4, body)
-}
-
-/// A step whose body sits `gap` under its header, for a step with more to fit than most.
-pub fn screen_spaced(clock: Clock, header: Div, width: f32, gap: f32, body: impl IntoElement) -> Div {
+/// A step: its title and line, then its body under it, `width` wide, all centred.
+pub fn screen(clock: Clock, heading: &str, line: &str, width: f32, body: impl IntoElement) -> Div {
     frame(
         div()
             .w_full()
@@ -65,22 +61,13 @@ pub fn screen_spaced(clock: Clock, header: Div, width: f32, gap: f32, body: impl
             .flex()
             .flex_col()
             .items_center()
-            .child(header)
-            .child(rise(clock, 0.1, div().w_full().mt(px(gap)).child(body)).w_full()),
+            .child(header(clock, heading, line))
+            .child(rise(clock, 0.1, div().w_full().mt(px(theme::SPACE_9 + theme::SPACE_3)).child(body)).w_full()),
     )
 }
 
-/// A step's header, stacked in the middle: a tile with the step's icon, its title, and a line.
-pub fn header(clock: Clock, glyph: Icon, heading: &str, line: Option<SharedString>) -> Div {
-    stacked(clock, Some(glyph), heading, line)
-}
-
-/// The header without its tile, for a step that needs the room.
-pub fn header_bare(clock: Clock, heading: &str, line: Option<SharedString>) -> Div {
-    stacked(clock, None, heading, line)
-}
-
-fn stacked(clock: Clock, glyph: Option<Icon>, heading: &str, line: Option<SharedString>) -> Div {
+/// A step's title with its line under it, centred.
+fn header(clock: Clock, heading: &str, line: &str) -> Div {
     rise(
         clock,
         0.0,
@@ -89,34 +76,29 @@ fn stacked(clock: Clock, glyph: Option<Icon>, heading: &str, line: Option<Shared
             .flex()
             .flex_col()
             .items_center()
-            .children(glyph.map(|glyph| {
-                div()
-                    .flex_none()
-                    .mb(px(theme::SPACE_7))
-                    .size(px(theme::ART_PLAYER))
-                    .rounded(px(theme::RADIUS_MD + 2.0))
-                    .bg(theme::wash())
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(glyph, 24.0, theme::ink()))
-            }))
             .child(div().w_full().child(title(heading, 30.0, 36.0, theme::ink())))
-            .children(line.map(|line| {
-                div().mt(px(theme::SPACE_2)).text_style(TextStyle::Callout).text_color(theme::muted()).child(line)
-            })),
+            .child(
+                div()
+                    .mt(px(theme::SPACE_3))
+                    .max_w(px(LINE))
+                    .text_center()
+                    .text_size(px(TextStyle::Callout.size()))
+                    .line_height(px(23.0))
+                    .text_color(theme::muted())
+                    .child(SharedString::from(line.to_string())),
+            ),
     )
 }
 
-/// The welcomes' header, bigger: the app's icon, a display title, its line, and a meta line
-/// like the player's format line, all centred.
-pub fn hero(clock: Clock, heading: &str, line: &str, meta: SharedString) -> Div {
+/// The welcomes' header, bigger: the app's icon, a display title, and its line, all centred,
+/// with an optional quiet line under them like the player's format line.
+pub fn hero(clock: Clock, heading: &str, line: &str, meta: Option<SharedString>) -> Div {
     div()
         .w_full()
         .flex()
         .flex_col()
         .items_center()
-        .child(rise(clock, 0.0, app_icon(80.0)))
+        .child(rise(clock, 0.0, app_icon(72.0)))
         .child(rise(clock, 0.08, div().w_full().mt(px(theme::SPACE_9)).child(title(heading, 44.0, 50.0, theme::ink()))))
         .child(rise(
             clock,
@@ -128,7 +110,9 @@ pub fn hero(clock: Clock, heading: &str, line: &str, meta: SharedString) -> Div 
                 .text_color(theme::muted())
                 .child(SharedString::from(line.to_string())),
         ))
-        .child(rise(clock, 0.18, div().mt(px(theme::SPACE_6)).text_style(TextStyle::Footnote).text_color(theme::muted()).child(meta)))
+        .children(meta.map(|meta| {
+            rise(clock, 0.18, div().mt(px(theme::SPACE_6)).text_style(TextStyle::Footnote).text_color(theme::muted()).child(meta))
+        }))
 }
 
 /// A centred title at `size`, tracked tighter the bigger it is, since GPUI draws text without any.
@@ -164,10 +148,6 @@ pub fn label_centred(text: &'static str) -> Div {
     label(text).justify_center()
 }
 
-/// A group of settings rows under its label.
-pub fn group(heading: &'static str, rows: Vec<AnyElement>) -> Div {
-    div().flex().flex_col().child(label(heading)).children(rows)
-}
 
 /// One settings row: what it is, a line about it, and its control.
 pub fn row(title: &str, line: &str, control: impl IntoElement) -> AnyElement {

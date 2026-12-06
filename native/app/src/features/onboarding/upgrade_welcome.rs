@@ -8,7 +8,8 @@ use gpui_kit::{
 
 use super::facts::{self, CameWith};
 use super::motion::{ease_out, rise, Clock};
-use super::{layout, nav, Onboarding};
+use super::{layout, Onboarding};
+use crate::widgets::button::{Button, ButtonSize};
 use crate::theme::{self, TextStyle, TypeStyled};
 
 const TABLE_W: f32 = 420.0;
@@ -130,9 +131,17 @@ pub fn welcome(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> A
                 .flex()
                 .flex_col()
                 .items_center()
-                .child(layout::hero(clock, "Playhead 1.0", "Same library, whole new player", came_line(&came)))
-                .child(div().mt(px(theme::SPACE_9 + theme::SPACE_9)).child(table(clock))),
+                .child(layout::hero(clock, "Playhead 1.0", "Same library, whole new player", Some(came_line(&came))))
+                .child(div().mt(px(theme::SPACE_9 + theme::SPACE_9)).child(table(clock)))
+                .child(rise(
+                    clock,
+                    0.6,
+                    div().mt(px(theme::SPACE_9 + theme::SPACE_9)).child(
+                        Button::new("onboarding-start", "See what's new")
+                            .size(ButtonSize::Large)
+                            .on_click(cx.listener(|this, _, _, cx| this.next(cx))),
+                    ),
+                )),
         ))
-        .child(nav::bar(this, cx))
         .into_any_element()
 }

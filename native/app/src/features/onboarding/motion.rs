@@ -1,6 +1,6 @@
 //! The onboarding's clock. Every screen animates as a function of the seconds since its step
-//! opened, so changing step replays that step's entrance, and the strip's playhead glides from
-//! wherever it was. Under Reduce motion everything is drawn settled and nothing keeps moving.
+//! opened, so changing step replays that step's entrance. Under Reduce motion everything is drawn
+//! settled and nothing keeps moving.
 
 use gpui_kit::{div, px, Div, IntoElement, ParentElement, Styled};
 
@@ -36,13 +36,6 @@ pub fn ease_out(p: f32) -> f32 {
     1.0 - (1.0 - p).powi(3)
 }
 
-pub fn ease_in_out(p: f32) -> f32 {
-    if p < 0.5 {
-        4.0 * p * p * p
-    } else {
-        1.0 - (-2.0 * p + 2.0).powi(3) / 2.0
-    }
-}
 
 /// Fades in while rising 16px, starting `delay` into the step.
 pub fn rise(clock: Clock, delay: f32, child: impl IntoElement) -> Div {

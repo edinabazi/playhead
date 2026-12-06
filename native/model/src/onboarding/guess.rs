@@ -1,5 +1,5 @@
 //! A first guess at how someone listens, from the library they brought from 0.x, so the upgrade
-//! flow can say why it picked what it picked.
+//! flow can show what's new for them first.
 
 use super::Listener;
 

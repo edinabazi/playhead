@@ -14,18 +14,20 @@ use crate::widgets::icon::{icon_stroke, Icon};
 use crate::window::no_drag;
 
 const NAMES: [&str; 3] = ["Auto", "Light", "Dark"];
-const PREVIEW_W: f32 = 144.0;
-const PREVIEW_H: f32 = 92.0;
-const RADIUS: f32 = 10.0;
+/// The previews are drawn at 144 by 92 and scaled up by this to fill a step of their own.
+const SCALE: f32 = 1.45;
+const PREVIEW_W: f32 = 144.0 * SCALE;
+const PREVIEW_H: f32 = 92.0 * SCALE;
+const RADIUS: f32 = 12.0;
 
 /// A short rounded line standing in for a word.
 fn word(width: f32, color: gpui_kit::Hsla) -> Div {
-    div().flex_none().w(px(width)).h(px(3.0)).rounded_full().bg(color)
+    div().flex_none().w(px(width * SCALE)).h(px(3.0 * SCALE)).rounded_full().bg(color)
 }
 
 /// A square standing in for artwork.
 fn art(size: f32, palette: &Palette) -> Div {
-    div().flex_none().size(px(size)).rounded(px(2.0)).bg(palette.wash)
+    div().flex_none().size(px(size * SCALE)).rounded(px(2.0 * SCALE)).bg(palette.wash)
 }
 
 /// The whole tiny window in `palette`, without its outer fill so the corners stay round.
@@ -34,22 +36,22 @@ fn window(palette: &'static Palette) -> Div {
         div()
             .flex()
             .items_center()
-            .gap(px(4.0))
+            .gap(px(4.0 * SCALE))
             .child(art(8.0, palette))
             .child(word(width, palette.muted))
     };
     div()
         .size_full()
-        .p(px(5.0))
+        .p(px(5.0 * SCALE))
         .flex()
-        .gap(px(5.0))
+        .gap(px(5.0 * SCALE))
         .child(
             div()
-                .w(px(28.0))
-                .pt(px(5.0))
+                .w(px(28.0 * SCALE))
+                .pt(px(5.0 * SCALE))
                 .flex()
                 .flex_col()
-                .gap(px(5.0))
+                .gap(px(5.0 * SCALE))
                 .child(word(20.0, palette.ink))
                 .child(word(16.0, palette.line_strong))
                 .child(word(18.0, palette.line_strong))
@@ -58,29 +60,29 @@ fn window(palette: &'static Palette) -> Div {
         .child(
             div()
                 .flex_1()
-                .rounded(px(5.0))
+                .rounded(px(5.0 * SCALE))
                 .bg(palette.ground)
-                .p(px(6.0))
+                .p(px(6.0 * SCALE))
                 .flex()
                 .flex_col()
-                .gap(px(5.0))
+                .gap(px(5.0 * SCALE))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(5.0))
+                        .gap(px(5.0 * SCALE))
                         .child(art(14.0, palette))
-                        .child(div().flex().flex_col().gap(px(3.0)).child(word(34.0, palette.ink)).child(word(22.0, palette.muted))),
+                        .child(div().flex().flex_col().gap(px(3.0 * SCALE)).child(word(34.0, palette.ink)).child(word(22.0, palette.muted))),
                 )
                 .child(
                     div()
                         .relative()
-                        .h(px(6.0))
+                        .h(px(6.0 * SCALE))
                         .flex()
                         .items_center()
-                        .child(div().w(relative(0.4)).h(px(2.0)).bg(palette.ink))
-                        .child(div().flex_1().h(px(2.0)).bg(palette.line_strong))
-                        .child(div().absolute().left(relative(0.4)).top_0().w(px(2.0)).h(px(6.0)).rounded_full().bg(palette.brand)),
+                        .child(div().w(relative(0.4)).h(px(2.0 * SCALE)).bg(palette.ink))
+                        .child(div().flex_1().h(px(2.0 * SCALE)).bg(palette.line_strong))
+                        .child(div().absolute().left(relative(0.4)).top_0().w(px(2.0 * SCALE)).h(px(6.0 * SCALE)).rounded_full().bg(palette.brand)),
                 )
                 .child(track(36.0))
                 .child(track(28.0))
@@ -141,7 +143,7 @@ pub fn picker(
     selected: usize,
     pick: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
 ) -> Div {
-    div().flex().gap(px(theme::SPACE_5)).children(NAMES.iter().enumerate().map(|(index, name)| {
+    div().flex().gap(px(theme::SPACE_8)).children(NAMES.iter().enumerate().map(|(index, name)| {
         let on = index == selected;
         let pick = pick.clone();
         let card = no_drag(div())
@@ -168,17 +170,3 @@ pub fn picker(
     }))
 }
 
-/// The theme section, centred: its label and the cards.
-pub fn section(
-    clock: Clock,
-    delay: f32,
-    selected: usize,
-    pick: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .child(rise(clock, delay, super::layout::label_centred("Theme")))
-        .child(div().mt(px(theme::SPACE_3)).child(picker(clock, delay + 0.05, selected, pick)))
-}
