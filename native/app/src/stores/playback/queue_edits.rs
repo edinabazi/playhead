@@ -30,7 +30,17 @@ impl PlaybackStore {
     }
 
     pub fn toggle_queue_panel(&mut self, cx: &mut Context<Self>) {
-        self.edit_queue(cx, |queue, _| queue.panel_open = !queue.panel_open);
+        let mut next_open = false;
+        self.edit_queue(cx, |queue, _| {
+            queue.panel_open = !queue.panel_open;
+            next_open = queue.panel_open;
+        });
+        crate::telemetry::track(
+            &self.library,
+            "queue_panel_toggled",
+            crate::telemetry::props([("open", serde_json::Value::Bool(next_open))]),
+            cx,
+        );
     }
 
     /// Double-clicking a queue row plays it without rebuilding the queue.

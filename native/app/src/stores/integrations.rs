@@ -10,9 +10,12 @@ use playhead_core::artwork;
 use playhead_core::http_client::{self, HttpRequest};
 use playhead_core::lastfm::{self, LastFmStatus, LastFmTrackPayload};
 use playhead_core::soundcloud::{
-    self, ResolvedStream, SoundCloudCollection, SoundCloudStatus, SoundCloudTrackRecord,
-    SoundCloudTranscoding,
+    self, ResolvedStream, SoundCloudCollection, SoundCloudComment, SoundCloudStatus,
+    SoundCloudTrackRecord, SoundCloudTranscoding,
 };
+
+#[path = "integrations_sc.rs"]
+mod sc;
 use playhead_model::actions::Tone;
 use playhead_model::ids;
 use playhead_model::paths::DataPaths;
@@ -25,6 +28,11 @@ pub enum IntegrationsEvent {
     Toast { text: String, tone: Tone },
     /// SoundCloud tracks for a collection finished loading or updated (e.g. artwork cached).
     SoundCloudTracksUpdated(String),
+    /// A SoundCloud related-tracks station is ready to play.
+    PlaySoundCloudStation {
+        start_id: String,
+        track_ids: Vec<String>,
+    },
 }
 
 struct ScrobbleTracker {
@@ -64,10 +72,18 @@ pub struct IntegrationsStore {
     soundcloud_artwork_inflight: HashSet<String>,
     _sc_tracks_task: Option<Task<()>>,
 
+    soundcloud_liked_ids: HashSet<String>,
+    _sc_likes_task: Option<Task<()>>,
+    soundcloud_comments: HashMap<String, Vec<SoundCloudComment>>,
+    soundcloud_comments_inflight: HashSet<String>,
+    soundcloud_avatar_cache: HashMap<String, std::path::PathBuf>,
+    soundcloud_avatar_inflight: HashSet<String>,
+
     scrobble: Option<ScrobbleTracker>,
     prev_favorites: HashSet<String>,
     last_sc_enabled: bool,
     last_sc_visible: Vec<String>,
+    last_sc_like_sync: bool,
 
     _subscriptions: Vec<Subscription>,
     _deep_link_task: Option<Task<()>>,
@@ -77,7 +93,7 @@ impl EventEmitter<IntegrationsEvent> for IntegrationsStore {}
 
 impl IntegrationsStore {
     pub fn new(library: Entity<LibraryStore>, cx: &mut Context<Self>) -> Self {
-        let (paths, prev_favorites, sc_enabled, sc_visible) = {
+        let (paths, prev_favorites, sc_enabled, sc_visible, sc_like_sync) = {
             let lib = library.read(cx);
             let shell = lib.shell();
             (
@@ -85,6 +101,7 @@ impl IntegrationsStore {
                 shell.favorite_track_ids.iter().cloned().collect(),
                 shell.settings.soundcloud.enabled,
                 shell.settings.soundcloud.visible_collections.clone(),
+                shell.settings.soundcloud.like_sync_enabled,
             )
         };
         let lastfm = lastfm::load_status(&paths.lastfm_state(), &paths.lastfm_queue());
@@ -112,10 +129,17 @@ impl IntegrationsStore {
             soundcloud_track_index: HashMap::new(),
             soundcloud_artwork_inflight: HashSet::new(),
             _sc_tracks_task: None,
+            soundcloud_liked_ids: HashSet::new(),
+            _sc_likes_task: None,
+            soundcloud_comments: HashMap::new(),
+            soundcloud_comments_inflight: HashSet::new(),
+            soundcloud_avatar_cache: HashMap::new(),
+            soundcloud_avatar_inflight: HashSet::new(),
             scrobble: None,
             prev_favorites,
             last_sc_enabled: sc_enabled,
             last_sc_visible: sc_visible,
+            last_sc_like_sync: sc_like_sync,
             _subscriptions: vec![lib_sub],
             _deep_link_task: None,
         };
@@ -127,6 +151,9 @@ impl IntegrationsStore {
         // Populate SoundCloud sidebar collections on startup if connected & enabled.
         if this.soundcloud.connected && sc_enabled {
             this.refresh_soundcloud_collections(cx);
+        }
+        if this.soundcloud.connected && sc_like_sync {
+            this.refresh_soundcloud_likes(cx);
         }
         this.listen_for_deep_links(cx);
         this
@@ -265,7 +292,14 @@ impl IntegrationsStore {
                 match result {
                     Ok(status) => {
                         let user = status.username.clone().unwrap_or_default();
+                        let queued = status.queued_actions;
                         this.lastfm = status;
+                        crate::telemetry::track(
+                            &this.library,
+                            "integration_connected",
+                            crate::telemetry::props([("provider", serde_json::Value::from("lastfm"))]),
+                            cx,
+                        );
                         cx.emit(IntegrationsEvent::Toast {
                             text: if user.is_empty() {
                                 "Connected to Last.fm.".into()
@@ -274,6 +308,9 @@ impl IntegrationsStore {
                             },
                             tone: Tone::Success,
                         });
+                        if queued > 0 {
+                            this.flush_lastfm_queue(cx);
+                        }
                     }
                     Err(error) => {
                         this.lastfm = lastfm::load_status(
@@ -301,6 +338,12 @@ impl IntegrationsStore {
         self.lastfm = lastfm::disconnect(&self.paths.lastfm_state(), &self.paths.lastfm_queue());
         self.lastfm_busy = false;
         self.scrobble = None;
+        crate::telemetry::track(
+            &self.library,
+            "integration_disconnected",
+            crate::telemetry::props([("provider", serde_json::Value::from("lastfm"))]),
+            cx,
+        );
         cx.emit(IntegrationsEvent::Toast {
             text: "Disconnected Last.fm.".into(),
             tone: Tone::Info,
@@ -384,6 +427,15 @@ impl IntegrationsStore {
                     Ok(status) => {
                         let user = status.username.clone().unwrap_or_default();
                         this.soundcloud = status;
+                        crate::telemetry::track(
+                            &this.library,
+                            "integration_connected",
+                            crate::telemetry::props([(
+                                "provider",
+                                serde_json::Value::from("soundcloud"),
+                            )]),
+                            cx,
+                        );
                         this.soundcloud_collections.clear();
                         this.soundcloud_collections_loaded = false;
                         this.soundcloud_tracks.clear();
@@ -397,6 +449,16 @@ impl IntegrationsStore {
                         });
                         if this.library.read(cx).shell().settings.soundcloud.enabled {
                             this.refresh_soundcloud_collections(cx);
+                        }
+                        if this
+                            .library
+                            .read(cx)
+                            .shell()
+                            .settings
+                            .soundcloud
+                            .like_sync_enabled
+                        {
+                            this.refresh_soundcloud_likes(cx);
                         }
                     }
                     Err(error) => {
@@ -427,6 +489,15 @@ impl IntegrationsStore {
         self.soundcloud_tracks.clear();
         self.soundcloud_track_index.clear();
         self.soundcloud_loading_collection = None;
+        self.soundcloud_liked_ids.clear();
+        self.soundcloud_comments.clear();
+        self.soundcloud_comments_inflight.clear();
+        crate::telemetry::track(
+            &self.library,
+            "integration_disconnected",
+            crate::telemetry::props([("provider", serde_json::Value::from("soundcloud"))]),
+            cx,
+        );
         cx.emit(IntegrationsEvent::Toast {
             text: "Disconnected SoundCloud.".into(),
             tone: Tone::Info,
@@ -482,7 +553,10 @@ impl IntegrationsStore {
         force: bool,
         cx: &mut Context<Self>,
     ) {
-        if !self.soundcloud.connected {
+        if !self.soundcloud.connected
+            || collection_id == playhead_model::soundcloud::SEARCH_COLLECTION_ID
+            || collection_id == playhead_model::soundcloud::STATION_COLLECTION_ID
+        {
             return;
         }
         if !force
@@ -661,12 +735,13 @@ impl IntegrationsStore {
     // -------------------------------------------------------------------------
 
     fn on_library_changed(&mut self, cx: &mut Context<Self>) {
-        let (sc_enabled, sc_visible, current_favs) = {
+        let (sc_enabled, sc_visible, sc_like_sync, current_favs) = {
             let lib = self.library.read(cx);
             let shell = lib.shell();
             (
                 shell.settings.soundcloud.enabled,
                 shell.settings.soundcloud.visible_collections.clone(),
+                shell.settings.soundcloud.like_sync_enabled,
                 shell
                     .favorite_track_ids
                     .iter()
@@ -683,24 +758,32 @@ impl IntegrationsStore {
                 self.refresh_soundcloud_collections(cx);
             }
         }
+        if sc_like_sync != self.last_sc_like_sync {
+            self.last_sc_like_sync = sc_like_sync;
+            self.refresh_soundcloud_likes(cx);
+        }
 
-        // Sync loved/unloved tracks to Last.fm when connected.
+        // Sync loved/unloved tracks to Last.fm when connected, and track favorite telemetry.
         if current_favs != self.prev_favorites {
-            if self.lastfm.connected {
-                let added: Vec<String> = current_favs
-                    .difference(&self.prev_favorites)
-                    .cloned()
-                    .collect();
-                let removed: Vec<String> = self
-                    .prev_favorites
-                    .difference(&current_favs)
-                    .cloned()
-                    .collect();
-                for id in added {
-                    self.send_lastfm_love(&id, true, cx);
+            let added: Vec<String> = current_favs
+                .difference(&self.prev_favorites)
+                .cloned()
+                .collect();
+            let removed: Vec<String> = self
+                .prev_favorites
+                .difference(&current_favs)
+                .cloned()
+                .collect();
+            for id in &added {
+                crate::telemetry::track(&self.library, "track_favorited", Default::default(), cx);
+                if self.lastfm.connected {
+                    self.send_lastfm_love(id, true, cx);
                 }
-                for id in removed {
-                    self.send_lastfm_love(&id, false, cx);
+            }
+            for id in &removed {
+                crate::telemetry::track(&self.library, "track_unfavorited", Default::default(), cx);
+                if self.lastfm.connected {
+                    self.send_lastfm_love(id, false, cx);
                 }
             }
             self.prev_favorites = current_favs;
@@ -741,6 +824,12 @@ impl IntegrationsStore {
     fn on_playback_changed(&mut self, cx: &mut Context<Self>) {
         if !self.lastfm.connected {
             self.scrobble = None;
+        crate::telemetry::track(
+            &self.library,
+            "integration_disconnected",
+            crate::telemetry::props([("provider", serde_json::Value::from("lastfm"))]),
+            cx,
+        );
             return;
         }
         let Some(playback_entity) = self.playback.clone() else {
@@ -757,6 +846,12 @@ impl IntegrationsStore {
         };
         let Some(track) = track else {
             self.scrobble = None;
+        crate::telemetry::track(
+            &self.library,
+            "integration_disconnected",
+            crate::telemetry::props([("provider", serde_json::Value::from("lastfm"))]),
+            cx,
+        );
             return;
         };
         let scrobbling_enabled = self
@@ -775,6 +870,12 @@ impl IntegrationsStore {
         if switched {
             let Some(payload) = track_to_lastfm_payload(&track) else {
                 self.scrobble = None;
+        crate::telemetry::track(
+            &self.library,
+            "integration_disconnected",
+            crate::telemetry::props([("provider", serde_json::Value::from("lastfm"))]),
+            cx,
+        );
                 return;
             };
             self.scrobble = Some(ScrobbleTracker {

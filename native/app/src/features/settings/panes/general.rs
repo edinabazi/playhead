@@ -58,7 +58,25 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
                 "Share anonymous usage",
                 "App opens and feature use. Nothing from your library",
                 settings.telemetry.enabled,
-                toggle(cx, |s, on| s.telemetry.enabled = on),
+                {
+                    let entity = cx.entity();
+                    let was_enabled = settings.telemetry.enabled;
+                    let library = this.library.clone();
+                    move |on: &bool, _: &mut Window, cx: &mut App| {
+                        let on = *on;
+                        entity.update(cx, |this, cx| {
+                            this.set(cx, |settings| settings.telemetry.enabled = on)
+                        });
+                        if on && !was_enabled {
+                            crate::telemetry::track(
+                                &library,
+                                "telemetry_enabled",
+                                Default::default(),
+                                cx,
+                            );
+                        }
+                    }
+                },
             )
             .also("telemetry analytics")],
         ),

@@ -13,7 +13,7 @@ use playhead_model::settings::LibraryMode;
 
 use super::result_row;
 use crate::features::dialogs::Accept;
-use crate::stores::LibraryStore;
+use crate::stores::{IntegrationsStore, LibraryStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::modal::{self, CloseHandler, Frame};
@@ -34,18 +34,25 @@ pub enum SearchPick {
         track: Box<LibraryTrack>,
         scoped: bool,
     },
+    /// A track picked from remote SoundCloud search, along with all returned results for the queue.
+    SoundCloudTrack {
+        track: Box<LibraryTrack>,
+        results: Vec<LibraryTrack>,
+    },
     Artist(String),
     Album(String),
 }
 
 pub struct SearchDialog {
     library: Entity<LibraryStore>,
+    integrations: Entity<IntegrationsStore>,
     input: Entity<InputState>,
     focus: FocusHandle,
     modes: Vec<SearchMode>,
     mode: SearchMode,
     scope_title: Option<String>,
     results: Vec<SearchResult>,
+    loading: bool,
     active: usize,
     scroll: ScrollHandle,
     on_pick: Accept<SearchPick>,
@@ -66,30 +73,38 @@ impl SearchDialog {
     /// `scope_title` names the open source when Tab can search just it.
     pub fn new(
         library: Entity<LibraryStore>,
+        integrations: Entity<IntegrationsStore>,
         scope_title: Option<String>,
         on_pick: Accept<SearchPick>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search tracks"));
-        let events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
-            InputEvent::PressEnter { .. } => this.pick(this.active, window, cx),
-            InputEvent::Change => this.refresh(cx),
-            _ => {}
+        let events = cx.subscribe_in(&input, window, |this, _, event, _window, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.refresh(cx);
+            }
         });
         input.update(cx, |input, cx| input.focus(window, cx));
         let mut modes = vec![SearchMode::All];
         if scope_title.is_some() {
             modes.push(SearchMode::Scope);
         }
+        let sc_available = library.read(cx).shell().settings.soundcloud.enabled
+            && integrations.read(cx).soundcloud().connected;
+        if sc_available {
+            modes.push(SearchMode::Soundcloud);
+        }
         let mut dialog = Self {
             library,
+            integrations,
             input,
             focus: cx.focus_handle(),
             modes,
             mode: SearchMode::All,
             scope_title,
             results: Vec::new(),
+            loading: false,
             active: 0,
             scroll: ScrollHandle::new(),
             on_pick,
@@ -102,6 +117,46 @@ impl SearchDialog {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().to_string();
+        if self.mode == SearchMode::Soundcloud {
+            let trimmed = text.trim().to_string();
+            if trimmed.is_empty() {
+                self.pending = None;
+                self.loading = false;
+                self.results.clear();
+                self.active = 0;
+                cx.notify();
+                return;
+            }
+            self.loading = true;
+            cx.notify();
+            let integrations = self.integrations.clone();
+            self.pending = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(220))
+                    .await;
+                let task = integrations
+                    .read_with(cx, |int, cx| int.search_soundcloud_tracks(trimmed, cx));
+                let found = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.loading = false;
+                    this.results = match found {
+                        Ok(tracks) => tracks
+                            .into_iter()
+                            .map(|track| SearchResult::Track(Box::new(track)))
+                            .collect(),
+                        Err(error) => {
+                            log::warn!("SoundCloud search failed: {error}");
+                            Vec::new()
+                        }
+                    };
+                    this.active = 0;
+                    this.scroll.scroll_to_item(0);
+                    cx.notify();
+                });
+            }));
+            return;
+        }
+        self.loading = false;
         let library = self.library.read(cx);
         let request = SearchRequest::new(library.shell(), self.mode, &text);
         let db = library.search_db().clone();
@@ -126,10 +181,12 @@ impl SearchDialog {
         self.mode = search::cycle(&self.modes, self.mode, step);
         let placeholder = match (&self.mode, &self.scope_title) {
             (SearchMode::Scope, Some(title)) => format!("Search in {title}"),
+            (SearchMode::Soundcloud, _) => "Search SoundCloud".into(),
             _ => "Search tracks".into(),
         };
         self.input.update(cx, |input, cx| {
-            input.set_placeholder(placeholder, window, cx)
+            input.set_placeholder(placeholder, window, cx);
+            input.focus(window, cx);
         });
         self.refresh(cx);
     }
@@ -149,6 +206,20 @@ impl SearchDialog {
             return;
         };
         let pick = match result {
+            SearchResult::Track(track) if self.mode == SearchMode::Soundcloud => {
+                let results = self
+                    .results
+                    .iter()
+                    .filter_map(|r| match r {
+                        SearchResult::Track(t) => Some((**t).clone()),
+                        _ => None,
+                    })
+                    .collect();
+                SearchPick::SoundCloudTrack {
+                    track: track.clone(),
+                    results,
+                }
+            }
             SearchResult::Track(track) => SearchPick::Track {
                 track: track.clone(),
                 scoped: self.mode == SearchMode::Scope,
@@ -164,6 +235,7 @@ impl SearchDialog {
         let shift = event.keystroke.modifiers.shift;
         match event.keystroke.key.as_str() {
             "escape" => cx.emit(DismissEvent),
+            "enter" => self.pick(self.active, window, cx),
             "tab" if self.modes.len() > 1 => {
                 self.cycle_mode(if shift { -1 } else { 1 }, window, cx)
             }
@@ -199,6 +271,7 @@ impl SearchDialog {
         }
         let label = match (&self.mode, &self.scope_title) {
             (SearchMode::Scope, Some(title)) => title.clone(),
+            (SearchMode::Soundcloud, _) => "SoundCloud".into(),
             _ => "All tracks".into(),
         };
         let scoped = self.mode != SearchMode::All;
@@ -227,6 +300,15 @@ impl SearchDialog {
 
     fn results(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.results.is_empty() {
+            let empty_text = if self.loading {
+                "Searching SoundCloud…"
+            } else if self.mode == SearchMode::Soundcloud
+                && self.input.read(cx).value().trim().is_empty()
+            {
+                "Type to search SoundCloud"
+            } else {
+                "No tracks found"
+            };
             return div()
                 .h(px(EMPTY_HEIGHT))
                 .flex()
@@ -234,7 +316,7 @@ impl SearchDialog {
                 .justify_center()
                 .text_style(TextStyle::Footnote)
                 .text_color(theme::muted())
-                .child("No tracks found")
+                .child(empty_text)
                 .into_any_element();
         }
         let library = self.library.read(cx).shell();
@@ -261,6 +343,7 @@ impl SearchDialog {
             .map(|(index, (result, folder))| {
                 div()
                     .id(("search-result", index))
+                    .cursor_pointer()
                     .flex()
                     .items_center()
                     .gap(px(theme::ART_TEXT_GAP))

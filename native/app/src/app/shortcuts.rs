@@ -175,10 +175,8 @@ impl PlayheadApp {
             .tracks
             .update(cx, |tracks, cx| tracks.ids_and_selection(cx));
         if let Some(id) = selected {
-            views.library.update(cx, |library, cx| {
-                library.update(cx, |shell| {
-                    playhead_model::actions::toggle_favorite(shell, &id)
-                })
+            views.tracks.update(cx, |tracks, cx| {
+                tracks.run(crate::features::tracks::RowAction::ToggleFavorite(id), cx)
             });
         }
     }

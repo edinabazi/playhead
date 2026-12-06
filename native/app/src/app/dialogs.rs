@@ -121,9 +121,24 @@ impl PlayheadApp {
         let ids: Vec<String> = tracks.into_iter().map(|(id, _)| id).collect();
         let library = views.library.clone();
         let accept = Rc::new(move |name: String, _: &mut Window, cx: &mut App| {
+            let count = ids.len();
             library.update(cx, |library, cx| {
                 library.update(cx, |shell| create_collection(shell, kind, &name, &ids))
             });
+            match kind {
+                CollectionKind::Playlist => crate::telemetry::track(
+                    &library,
+                    "playlist_created",
+                    crate::telemetry::props([
+                        ("from_track", serde_json::Value::Bool(count > 0)),
+                        ("track_count", serde_json::Value::from(count)),
+                    ]),
+                    cx,
+                ),
+                CollectionKind::Tag => {
+                    crate::telemetry::track(&library, "tag_created", Default::default(), cx)
+                }
+            }
         });
         let dialog =
             cx.new(|cx| NameDialog::new(title, description, "Create", "", accept, window, cx));
@@ -206,6 +221,108 @@ impl PlayheadApp {
         let accept = Rc::new(move |_: (), _: &mut Window, cx: &mut App| delete(cx));
         let title = format!("Delete {name}?");
         let dialog = cx.new(|cx| ConfirmDialog::new(title, description, label, accept, window, cx));
+        self.show_dialog(dialog, window, cx);
+    }
+
+    pub(super) fn create_soundcloud_playlist_dialog(
+        &mut self,
+        track_ids: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        let description = match track_ids.len() {
+            0 => "Name the new private playlist on SoundCloud.".to_string(),
+            1 => "Name the new private SoundCloud playlist. 1 track will be added.".to_string(),
+            n => format!("Name the new private SoundCloud playlist. {n} tracks will be added."),
+        };
+        let integrations = views.integrations.clone();
+        let accept = Rc::new(move |name: String, _: &mut Window, cx: &mut App| {
+            let ids = track_ids.clone();
+            integrations.update(cx, |store, cx| {
+                store.create_soundcloud_playlist(name, ids, cx)
+            });
+        });
+        let dialog = cx.new(|cx| {
+            NameDialog::new(
+                "Create SoundCloud Playlist",
+                description,
+                "Create",
+                "",
+                accept,
+                window,
+                cx,
+            )
+        });
+        self.show_dialog(dialog, window, cx);
+    }
+
+    pub(super) fn rename_soundcloud_playlist_dialog(
+        &mut self,
+        collection_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        let Some(current) = views
+            .integrations
+            .read(cx)
+            .soundcloud_collection_title(collection_id)
+            .map(str::to_string)
+        else {
+            return;
+        };
+        let (integrations, cid) = (views.integrations.clone(), collection_id.to_string());
+        let accept = Rc::new(move |name: String, _: &mut Window, cx: &mut App| {
+            integrations.update(cx, |store, cx| {
+                store.rename_soundcloud_playlist(cid.clone(), name, cx)
+            });
+        });
+        let dialog = cx.new(|cx| {
+            NameDialog::new(
+                "Rename SoundCloud Playlist",
+                "Update the playlist name on SoundCloud.",
+                "Rename",
+                &current,
+                accept,
+                window,
+                cx,
+            )
+        });
+        self.show_dialog(dialog, window, cx);
+    }
+
+    pub(super) fn delete_soundcloud_playlist_dialog(
+        &mut self,
+        collection_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        let Some(name) = views
+            .integrations
+            .read(cx)
+            .soundcloud_collection_title(collection_id)
+            .map(str::to_string)
+        else {
+            return;
+        };
+        let (integrations, cid) = (views.integrations.clone(), collection_id.to_string());
+        let accept = Rc::new(move |_: (), _: &mut Window, cx: &mut App| {
+            integrations.update(cx, |store, cx| {
+                store.delete_soundcloud_playlist(cid.clone(), cx)
+            });
+        });
+        let dialog = cx.new(|cx| {
+            ConfirmDialog::new(
+                format!("Delete {name}?"),
+                "This permanently deletes the playlist from your SoundCloud account.",
+                "Delete Playlist",
+                accept,
+                window,
+                cx,
+            )
+        });
         self.show_dialog(dialog, window, cx);
     }
 

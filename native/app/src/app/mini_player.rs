@@ -39,6 +39,14 @@ impl PlayheadApp {
             native::set_floating(window, self.mini_player_on_top(cx));
             frame::resize_animated(window, size(px(WIDTH), px(HEIGHT)), animate);
         }
+        if let Ok(views) = &self.views {
+            crate::telemetry::track(
+                &views.library,
+                "mini_player_toggled",
+                crate::telemetry::props([("open", serde_json::Value::Bool(self.mini_player))]),
+                cx,
+            );
+        }
         cx.notify();
     }
 

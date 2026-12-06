@@ -470,6 +470,10 @@ impl TrackListStore {
     pub fn library(&self) -> &Entity<LibraryStore> {
         &self.library
     }
+
+    pub fn integrations(&self) -> &Entity<IntegrationsStore> {
+        &self.integrations
+    }
 }
 
 fn sort_in_memory(tracks: &mut [LibraryTrack], sort: &TrackListSort) {

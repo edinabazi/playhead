@@ -63,6 +63,14 @@ impl PlayheadApp {
                 Ok(Some((latest, url)))
                     if !latest.is_empty() && is_newer_version(&latest, &current) =>
                 {
+                    if let Ok(views) = &this.views {
+                        crate::telemetry::track(
+                            &views.library,
+                            "update_checked",
+                            crate::telemetry::props([("available", serde_json::Value::Bool(true))]),
+                            cx,
+                        );
+                    }
                     this.toast(
                         format!("Playhead v{latest} is available — opening release page."),
                         Tone::Success,
@@ -70,11 +78,24 @@ impl PlayheadApp {
                     );
                     cx.open_url(&url);
                 }
-                Ok(_) => this.toast(
-                    format!("You're up to date (Playhead v{current})."),
-                    Tone::Success,
-                    cx,
-                ),
+                Ok(_) => {
+                    if let Ok(views) = &this.views {
+                        crate::telemetry::track(
+                            &views.library,
+                            "update_checked",
+                            crate::telemetry::props([(
+                                "available",
+                                serde_json::Value::Bool(false),
+                            )]),
+                            cx,
+                        );
+                    }
+                    this.toast(
+                        format!("You're up to date (Playhead v{current})."),
+                        Tone::Success,
+                        cx,
+                    );
+                }
                 Err(err) => this.toast(
                     format!("Could not check for updates: {err}"),
                     Tone::Error,
@@ -165,6 +186,12 @@ impl PlayheadApp {
         let Ok(views) = &self.views else { return };
         match event {
             ScanEvent::FolderAdded { name, tracks } => {
+                crate::telemetry::track(
+                    &views.library,
+                    "folder_added",
+                    crate::telemetry::props([("track_count", serde_json::Value::from(*tracks))]),
+                    cx,
+                );
                 let kind = ToastKind::Folder {
                     name: name.clone(),
                     tracks: *tracks,
@@ -208,7 +235,17 @@ impl PlayheadApp {
                 Err(error) => Err(error.to_string()),
             };
             let _ = this.update(cx, |this, cx| match written {
-                Ok(()) => this.toast("Library backup exported.", Tone::Success, cx),
+                Ok(()) => {
+                    if let Ok(views) = &this.views {
+                        crate::telemetry::track(
+                            &views.library,
+                            "backup_exported",
+                            Default::default(),
+                            cx,
+                        );
+                    }
+                    this.toast("Library backup exported.", Tone::Success, cx);
+                }
                 Err(error) => this.toast(
                     format!("Could not export the backup: {error}"),
                     Tone::Error,
@@ -271,7 +308,10 @@ impl PlayheadApp {
             playback.forget(&current, cx);
         });
         match library.update(cx, |library, cx| library.import_backup(backup, cx)) {
-            Ok(()) => self.toast("Library backup imported.", Tone::Success, cx),
+            Ok(()) => {
+                crate::telemetry::track(&library, "backup_imported", Default::default(), cx);
+                self.toast("Library backup imported.", Tone::Success, cx);
+            }
             Err(error) => self.toast(
                 format!("Could not import the backup: {error}"),
                 Tone::Error,
@@ -282,6 +322,12 @@ impl PlayheadApp {
 
     pub(super) fn open_duplicates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(views) = &self.views else { return };
+        crate::telemetry::track(
+            &views.library,
+            "health_tool_opened",
+            crate::telemetry::props([("tool", serde_json::Value::from("duplicates"))]),
+            cx,
+        );
         let (library, playback) = (views.library.clone(), views.playback.clone());
         let dialog = cx.new(|cx| DuplicatesDialog::new(&library, playback, window, cx));
         self.recount_health_after(&dialog, cx);
@@ -290,6 +336,12 @@ impl PlayheadApp {
 
     pub(super) fn open_lossless_check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(views) = &self.views else { return };
+        crate::telemetry::track(
+            &views.library,
+            "health_tool_opened",
+            crate::telemetry::props([("tool", serde_json::Value::from("lossless_check"))]),
+            cx,
+        );
         let (library, playback) = (views.library.clone(), views.playback.clone());
         let dialog = cx.new(|cx| LosslessCheckDialog::new(&library, playback, window, cx));
         self.recount_health_after(&dialog, cx);
@@ -307,12 +359,24 @@ impl PlayheadApp {
         let Ok(Some(track)) = library.read(cx).store().track(id) else {
             return;
         };
+        crate::telemetry::track(
+            &library,
+            "health_tool_opened",
+            crate::telemetry::props([("tool", serde_json::Value::from("spectrogram"))]),
+            cx,
+        );
         let dialog = cx.new(|cx| SpectrogramDialog::new(&library, track, window, cx));
         self.show_dialog(dialog, window, cx);
     }
 
     pub(super) fn open_missing_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(views) = &self.views else { return };
+        crate::telemetry::track(
+            &views.library,
+            "health_tool_opened",
+            crate::telemetry::props([("tool", serde_json::Value::from("missing_files"))]),
+            cx,
+        );
         let (library, playback) = (views.library.clone(), views.playback.clone());
         let dialog = cx.new(|cx| MissingFilesDialog::new(library, playback, window, cx));
         self.recount_health_after(&dialog, cx);

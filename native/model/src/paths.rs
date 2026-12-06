@@ -93,6 +93,11 @@ impl DataPaths {
     pub fn soundcloud_state(&self) -> PathBuf {
         self.root.join("soundcloud.json")
     }
+
+    /// Anonymous PostHog telemetry state (matches Electron's `telemetry.json`).
+    pub fn telemetry_state(&self) -> PathBuf {
+        self.root.join("telemetry.json")
+    }
 }
 
 #[cfg(test)]

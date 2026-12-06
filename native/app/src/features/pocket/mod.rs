@@ -116,7 +116,21 @@ impl PocketPlayer {
     }
 
     fn header(&self, track: Option<&LibraryTrack>, cx: &mut Context<Self>) -> impl IntoElement {
-        let loved = track.is_some_and(|track| self.library.read(cx).is_favorite(&track.id));
+        let integrations = self.playback.read(cx).integrations().clone();
+        let sc_sync = self
+            .library
+            .read(cx)
+            .shell()
+            .settings
+            .soundcloud
+            .like_sync_enabled
+            && integrations.read(cx).soundcloud().connected;
+        let loved = track.is_some_and(|track| {
+            self.library.read(cx).is_favorite(&track.id)
+                || (sc_sync
+                    && track.is_soundcloud()
+                    && integrations.read(cx).is_soundcloud_liked(&track.id))
+        });
         let (title, subtitle) = match track {
             Some(track) => {
                 let artist = track.display_artist().to_string();
@@ -136,7 +150,11 @@ impl PocketPlayer {
             Some(track) => Artwork::sized(track, ART, theme::RADIUS_SM, 24.0),
             None => Artwork::empty(ART, theme::RADIUS_SM, 24.0),
         };
-        let (library, id) = (self.library.clone(), track.map(|track| track.id.clone()));
+        let (library, id, sc_track) = (
+            self.library.clone(),
+            track.map(|track| track.id.clone()),
+            track.cloned(),
+        );
         div()
             .flex()
             .items_center()
@@ -174,9 +192,31 @@ impl PocketPlayer {
                         .disabled(id.is_none())
                         .on_click(move |_, _, cx| {
                             if let Some(id) = id.clone() {
-                                library.update(cx, |library, cx| {
-                                    library.update(cx, |shell| toggle_favorite(shell, &id))
-                                });
+                                let sync_sc = sc_track.as_ref().is_some_and(|t| t.is_soundcloud())
+                                    && integrations.read(cx).soundcloud().connected
+                                    && library
+                                        .read(cx)
+                                        .shell()
+                                        .settings
+                                        .soundcloud
+                                        .like_sync_enabled;
+                                if let Some(track) = sc_track.clone().filter(|_| sync_sc) {
+                                    let was_liked = library.read(cx).is_favorite(&id)
+                                        || integrations.read(cx).is_soundcloud_liked(&id);
+                                    let next_liked = !was_liked;
+                                    integrations.update(cx, |int, cx| {
+                                        int.sync_soundcloud_like(track, next_liked, cx);
+                                    });
+                                    if !next_liked && library.read(cx).is_favorite(&id) {
+                                        library.update(cx, |library, cx| {
+                                            library.update(cx, |shell| toggle_favorite(shell, &id))
+                                        });
+                                    }
+                                } else {
+                                    library.update(cx, |library, cx| {
+                                        library.update(cx, |shell| toggle_favorite(shell, &id))
+                                    });
+                                }
                             }
                         }),
                 ),

@@ -53,6 +53,12 @@ impl PlaybackStore {
     /// Selects a local hardware output device (`None` = system default), persists the choice, and
     /// applies the saved sound profile for the device that ends up playing.
     pub fn select_output_device(&mut self, device: Option<String>, cx: &mut Context<Self>) {
+        crate::telemetry::track(
+            &self.library,
+            "output_device_changed",
+            crate::telemetry::props([("custom_device", serde_json::Value::Bool(device.is_some()))]),
+            cx,
+        );
         self.output_device = device.clone();
         self.runtime.output_device = device.clone();
         self.player.set_output_device(device.clone());
@@ -138,6 +144,12 @@ impl PlaybackStore {
         }
         self.player.pause();
         self.cast_airplay = true;
+        crate::telemetry::track(
+            &self.library,
+            "cast_started",
+            crate::telemetry::props([("kind", serde_json::Value::from("airplay"))]),
+            cx,
+        );
         self.cast_playing = was_playing;
         self.error = None;
 
@@ -267,6 +279,12 @@ impl PlaybackStore {
         if selected.is_some() {
             // Pause local output when switching to a network receiver.
             self.player.pause();
+            crate::telemetry::track(
+                &self.library,
+                "cast_started",
+                crate::telemetry::props([("kind", serde_json::Value::from("dlna"))]),
+                cx,
+            );
         }
 
         if let Some(track) = current_track {

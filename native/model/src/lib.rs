@@ -42,6 +42,7 @@ pub mod settings;
 pub mod shell;
 pub mod sidebar;
 pub mod sleep;
+pub mod soundcloud;
 pub mod source;
 pub mod store;
 pub mod track_list;

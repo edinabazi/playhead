@@ -72,9 +72,36 @@ impl PlayheadApp {
                 return self.playlist_toast(text, Tone::Error, cx);
             }
         };
+        let format_label = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("unknown")
+            .to_lowercase();
+        let mut imported_playlists = 0usize;
+        let mut imported_tracks = 0usize;
+        let mut unmatched_tracks = 0usize;
         views.library.update(cx, |library, cx| {
-            library.update(cx, |shell| import_playlists(shell, &parsed, &tracks).0)
+            library.update(cx, |shell| {
+                let (change, summary) = import_playlists(shell, &parsed, &tracks);
+                imported_playlists = summary.playlists;
+                imported_tracks = summary.tracks;
+                unmatched_tracks = summary.unmatched;
+                change
+            })
         });
+        if imported_playlists > 0 {
+            crate::telemetry::track(
+                &views.library,
+                "playlist_imported",
+                crate::telemetry::props([
+                    ("format", serde_json::Value::String(format_label)),
+                    ("playlists", serde_json::Value::from(imported_playlists)),
+                    ("tracks", serde_json::Value::from(imported_tracks)),
+                    ("unmatched_tracks", serde_json::Value::from(unmatched_tracks)),
+                ]),
+                cx,
+            );
+        }
     }
 
     pub(super) fn export_playlist(
@@ -137,6 +164,18 @@ impl PlayheadApp {
                     };
                     let text =
                         format!("{} exported as {}.{skipped}", playlist.name, format.label());
+                    if let Ok(views) = &this.views {
+                        crate::telemetry::track(
+                            &views.library,
+                            "playlist_exported",
+                            crate::telemetry::props([
+                                ("format", serde_json::Value::String(format.label().to_lowercase())),
+                                ("tracks", serde_json::Value::from(built.exported)),
+                                ("skipped_tracks", serde_json::Value::from(built.skipped)),
+                            ]),
+                            cx,
+                        );
+                    }
                     this.playlist_toast(text, Tone::Success, cx);
                 }
                 Err(error) => {

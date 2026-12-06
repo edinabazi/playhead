@@ -22,7 +22,7 @@ use super::empty;
 use super::header::{HeaderAction, TrackListHeader};
 use super::layout::ColumnLayout;
 use super::row::TrackRow;
-use crate::stores::{LibraryStore, TrackListStore};
+use crate::stores::{IntegrationsStore, LibraryStore, TrackListStore};
 use crate::theme;
 use crate::widgets::motion;
 use crate::widgets::now_playing::{bars_time, BarsTicker};
@@ -45,6 +45,11 @@ pub enum RowAction {
     Metadata(Vec<String>),
     Spectrogram(String),
     ShowInList(String),
+    SoundCloudRelated(String),
+    AddToSoundCloudPlaylist(Vec<String>, String),
+    CreateSoundCloudPlaylist(Vec<String>),
+    RemoveFromSoundCloudPlaylist(Vec<String>, String),
+    OpenExternal(String),
 }
 
 /// What the list hands to the app: playback, the queue and the metadata editor.
@@ -66,11 +71,14 @@ pub enum TrackListEvent {
         ids: Vec<String>,
         playlist_id: String,
     },
+    /// Open the dialog to create a new SoundCloud playlist containing `ids`.
+    CreateSoundCloudPlaylist(Vec<String>),
 }
 
 pub struct TrackList {
     store: Entity<TrackListStore>,
     pub(super) library: Entity<LibraryStore>,
+    pub(super) integrations: Entity<IntegrationsStore>,
     scroll: UniformListScrollHandle,
     active_track_id: Option<String>,
     playing: bool,
@@ -81,7 +89,7 @@ pub struct TrackList {
     /// The row dragged tracks would land next to, while a playlist is reordered.
     pub(super) drop_target: Option<(String, DropEdge)>,
     bars: BarsTicker,
-    _observe: [Subscription; 2],
+    _observe: [Subscription; 3],
 }
 
 impl EventEmitter<TrackListEvent> for TrackList {}
@@ -89,13 +97,16 @@ impl EventEmitter<TrackListEvent> for TrackList {}
 impl TrackList {
     pub fn new(store: Entity<TrackListStore>, cx: &mut Context<Self>) -> Self {
         let library = store.read(cx).library().clone();
+        let integrations = store.read(cx).integrations().clone();
         let observe = [
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.observe(&library, |_, _, cx| cx.notify()),
+            cx.observe(&integrations, |_, _, cx| cx.notify()),
         ];
         Self {
             store,
             library,
+            integrations,
             scroll: UniformListScrollHandle::new(),
             active_track_id: None,
             playing: false,
@@ -221,8 +232,46 @@ impl TrackList {
             RowAction::Spectrogram(id) => cx.emit(TrackListEvent::Spectrogram(id)),
             RowAction::ShowInList(id) => cx.emit(TrackListEvent::ShowInList(id)),
             RowAction::ToggleFavorite(id) => {
-                edit(cx, Box::new(move |shell| toggle_favorite(shell, &id)))
+                let sc_track = self.integrations.read(cx).soundcloud_track(&id).cloned();
+                let sync_sc = sc_track.is_some()
+                    && self.integrations.read(cx).soundcloud().connected
+                    && self.library.read(cx).shell().settings.soundcloud.like_sync_enabled;
+                if let Some(track) = sc_track.filter(|_| sync_sc) {
+                    let was_liked = self.library.read(cx).is_favorite(&id)
+                        || self.integrations.read(cx).is_soundcloud_liked(&id);
+                    let next_liked = !was_liked;
+                    self.integrations.update(cx, |int, cx| {
+                        int.sync_soundcloud_like(track, next_liked, cx);
+                    });
+                    // Keep local favorites aligned when unliking a track that was also locally loved.
+                    if !next_liked && self.library.read(cx).is_favorite(&id) {
+                        edit(cx, Box::new(move |shell| toggle_favorite(shell, &id)));
+                    }
+                } else {
+                    edit(cx, Box::new(move |shell| toggle_favorite(shell, &id)));
+                }
             }
+            RowAction::SoundCloudRelated(id) => {
+                if let Some(track) = self.integrations.read(cx).soundcloud_track(&id).cloned() {
+                    self.integrations.update(cx, |int, cx| {
+                        int.start_soundcloud_station(track, false, cx);
+                    });
+                }
+            }
+            RowAction::AddToSoundCloudPlaylist(ids, cid) => {
+                self.integrations.update(cx, |int, cx| {
+                    int.add_tracks_to_soundcloud_playlist(ids, cid, cx);
+                });
+            }
+            RowAction::CreateSoundCloudPlaylist(ids) => {
+                cx.emit(TrackListEvent::CreateSoundCloudPlaylist(ids));
+            }
+            RowAction::RemoveFromSoundCloudPlaylist(ids, cid) => {
+                self.integrations.update(cx, |int, cx| {
+                    int.remove_tracks_from_soundcloud_playlist(cid, ids, cx);
+                });
+            }
+            RowAction::OpenExternal(url) => cx.open_url(&url),
             RowAction::AddToPlaylist(ids, id) => edit(
                 cx,
                 Box::new(move |shell| {
@@ -290,6 +339,17 @@ impl TrackList {
         if matches!(action, HeaderAction::CycleHarmonicMatch) {
             self.store
                 .update(cx, |store, cx| store.cycle_harmonic_mode(cx));
+            let mode = match self.store.read(cx).harmonic_mode() {
+                HarmonicMatchMode::Off => "off",
+                HarmonicMatchMode::Highlight => "highlight",
+                HarmonicMatchMode::Filter => "filter",
+            };
+            crate::telemetry::track(
+                &self.library,
+                "harmonic_match_cycled",
+                crate::telemetry::props([("mode", serde_json::Value::from(mode))]),
+                cx,
+            );
             self.scroll.scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
             return;
         }
@@ -422,7 +482,10 @@ impl Render for TrackList {
                     let list = cx.entity();
                     let store = this.store.read(cx);
                     let library = this.library.read(cx);
+                    let integrations = this.integrations.read(cx);
                     let shell = library.shell();
+                    let sc_like_sync = shell.settings.soundcloud.like_sync_enabled
+                        && integrations.soundcloud().connected;
                     let selection_arc = store.selected_arc();
                     range
                         .filter_map(|index| {
@@ -437,6 +500,11 @@ impl Render for TrackList {
                             let mut menu = base_menu.clone();
                             menu.track_id = track.id.clone();
                             menu.file_actions = !track.is_remote();
+                            menu.is_soundcloud = track.is_soundcloud();
+                            let favorite = library.is_favorite(&track.id)
+                                || (sc_like_sync
+                                    && track.is_soundcloud()
+                                    && integrations.is_soundcloud_liked(&track.id));
                             let drop_edge = this
                                 .drop_target
                                 .as_ref()
@@ -463,7 +531,7 @@ impl Render for TrackList {
                                 playing: this.playing,
                                 bars_time,
                                 selected,
-                                favorite: library.is_favorite(&track.id),
+                                favorite,
                                 harmonic_mode,
                                 harmonic_match,
                                 bpm_matched,

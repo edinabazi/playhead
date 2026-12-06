@@ -125,6 +125,12 @@ impl LyricsStore {
             .lyrics
         {
             self.open = true;
+            crate::telemetry::track(
+                &self.library,
+                "lyrics_toggled",
+                crate::telemetry::props([("open", serde_json::Value::Bool(true))]),
+                cx,
+            );
             self.reload_track(cx);
         }
     }

@@ -103,6 +103,11 @@ pub struct PlaybackStore {
     /// Async SoundCloud stream resolution generation and in-flight task.
     sc_resolve_gen: u64,
     _sc_resolve_task: Option<Task<()>>,
+    _sc_waveform_task: Option<Task<()>>,
+    _sc_bpm_task: Option<Task<()>>,
+    /// Pre-resolved stream for the upcoming SoundCloud track (instant / gapless transition).
+    sc_preloaded: Option<(String, ResolvedStream)>,
+    _sc_preload_task: Option<Task<()>>,
     /// The loaded track and whether it has been added to Recently Played yet.
     play_recorded: Option<(String, bool)>,
     _integrations_sub: Subscription,
@@ -196,6 +201,10 @@ impl PlaybackStore {
             _airplay_transcode_task: None,
             sc_resolve_gen: 0,
             _sc_resolve_task: None,
+            _sc_waveform_task: None,
+            _sc_bpm_task: None,
+            sc_preloaded: None,
+            _sc_preload_task: None,
             play_recorded: None,
             _integrations_sub: integrations_observer,
         };
@@ -291,6 +300,14 @@ impl PlaybackStore {
 
     pub fn set_section(&mut self, section: Option<PlaybackLoop>, cx: &mut Context<Self>) {
         if self.section != section {
+            if self.section.is_none() && section.is_some() {
+                crate::telemetry::track(
+                    &self.library,
+                    "playback_loop_set",
+                    Default::default(),
+                    cx,
+                );
+            }
             self.section = section;
             self.sync_gapless_next(cx);
             cx.notify();
@@ -309,6 +326,17 @@ impl PlaybackStore {
     }
 
     pub fn set_sleep_timer(&mut self, timer: Option<SleepTimer>, cx: &mut Context<Self>) {
+        let kind = match timer {
+            Some(SleepTimer::EndOfTrack) => "end_of_track",
+            Some(SleepTimer::Until(_)) => "minutes",
+            None => "off",
+        };
+        crate::telemetry::track(
+            &self.library,
+            "sleep_timer_set",
+            crate::telemetry::props([("kind", serde_json::Value::from(kind))]),
+            cx,
+        );
         self.sleep = timer;
         self.sync_gapless_next(cx);
         if self.sleep.is_some() {
@@ -417,6 +445,35 @@ impl PlaybackStore {
         }
         self.sc_resolve_gen = self.sc_resolve_gen.wrapping_add(1);
         self._sc_resolve_task = None;
+        self._sc_waveform_task = None;
+        self._sc_bpm_task = None;
+
+        let source_kind = if track.is_soundcloud() {
+            "soundcloud"
+        } else if track.is_remote() {
+            "network"
+        } else {
+            "local"
+        };
+        crate::telemetry::track(
+            &self.library,
+            "track_loaded",
+            crate::telemetry::props([
+                ("autoplay", serde_json::Value::Bool(autoplay)),
+                ("has_duration", serde_json::Value::Bool(track.duration > 0.0)),
+                ("source", serde_json::Value::from(source_kind)),
+                (
+                    "audio_format",
+                    serde_json::Value::String(
+                        track
+                            .audio_format
+                            .clone()
+                            .unwrap_or_else(|| "unknown".into()),
+                    ),
+                ),
+            ]),
+            cx,
+        );
 
         if track.is_soundcloud() {
             self.player.unload();
@@ -431,11 +488,36 @@ impl PlaybackStore {
             });
             self.integrations.update(cx, |integrations, cx| {
                 integrations.prefetch_soundcloud_artwork(&track, None, cx);
+                integrations.ensure_soundcloud_comments(&track, cx);
             });
-            let resolve_task = self
+            // Fetch SoundCloud waveform peaks in parallel with stream resolution.
+            let wf_task = self
                 .integrations
                 .read(cx)
-                .resolve_soundcloud_stream(&track, cx);
+                .fetch_soundcloud_waveform(&track, cx);
+            let wf_id = id.clone();
+            self._sc_waveform_task = Some(cx.spawn(async move |this, cx| {
+                if let Some(wf) = wf_task.await {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.track.as_ref().is_some_and(|t| t.id == wf_id) {
+                            this.waveform = Some(Arc::new(wf));
+                            cx.notify();
+                        }
+                    });
+                }
+            }));
+            let preloaded = self
+                .sc_preloaded
+                .take()
+                .filter(|(pid, _)| pid == &id)
+                .map(|(_, stream)| stream);
+            let resolve_task = match preloaded {
+                Some(stream) => Task::ready(Ok(stream)),
+                None => self
+                    .integrations
+                    .read(cx)
+                    .resolve_soundcloud_stream(&track, cx),
+            };
             self.track = Some(track.clone());
             self.player.clear_next();
             self._sc_resolve_task = Some(cx.spawn(async move |this, cx| {
@@ -446,6 +528,7 @@ impl PlaybackStore {
                     }
                     match result {
                         Ok(resolved) => {
+                            let resolved_for_bpm = resolved.clone();
                             let mut playable = track.clone();
                             let headers = match resolved {
                                 ResolvedStream::Url { url, headers } => {
@@ -454,7 +537,9 @@ impl PlaybackStore {
                                 }
                                 ResolvedStream::LocalFile(path) => {
                                     playable.path = path.to_string_lossy().into_owned();
-                                    this.load_waveform(&playable, cx);
+                                    if this.waveform.is_none() {
+                                        this.load_waveform(&playable, cx);
+                                    }
                                     Vec::new()
                                 }
                             };
@@ -468,6 +553,38 @@ impl PlaybackStore {
                                 this.player
                                     .load_with_headers(&playable, headers, start, autoplay);
                             }
+                            // Detect BPM in the background when the track doesn't have one yet.
+                            if track.bpm.is_none() {
+                                let cancel = Arc::new(AtomicBool::new(false));
+                                let duration = track.duration;
+                                let bpm_id = track.id.clone();
+                                let bpm_task = cx.background_executor().spawn(async move {
+                                    playhead_core::soundcloud::analyze_stream_bpm(
+                                        &resolved_for_bpm,
+                                        duration,
+                                        &cancel,
+                                    )
+                                });
+                                this._sc_bpm_task = Some(cx.spawn(async move |this, cx| {
+                                    if let Some(bpm) = bpm_task.await {
+                                        let _ = this.update(cx, |this, cx| {
+                                            if let Some(active) = this
+                                                .track
+                                                .as_mut()
+                                                .filter(|t| t.id == bpm_id && t.bpm.is_none())
+                                            {
+                                                active.bpm = Some(bpm);
+                                                active.bpm_source = Some("analysis".into());
+                                            }
+                                            this.integrations.update(cx, |int, cx| {
+                                                int.set_soundcloud_track_bpm(&bpm_id, bpm, cx);
+                                            });
+                                            cx.notify();
+                                        });
+                                    }
+                                }));
+                            }
+                            this.sync_gapless_next(cx);
                             this.wake_poll(cx);
                             cx.notify();
                         }
@@ -541,11 +658,50 @@ impl PlaybackStore {
         if let Some(next_id) = next_id {
             if let Some(next_track) = self.lookup_track(&next_id, cx) {
                 if !next_track.is_soundcloud() {
+                    self._sc_preload_task = None;
                     self.player.prepare_next(&next_track);
                     return;
                 }
+                // Pre-resolve the upcoming SoundCloud stream for instant / gapless transitions.
+                if let Some((pid, ResolvedStream::LocalFile(path))) = &self.sc_preloaded {
+                    if pid == &next_id {
+                        let mut playable = next_track.clone();
+                        playable.path = path.to_string_lossy().into_owned();
+                        self.player.prepare_next(&playable);
+                        return;
+                    }
+                }
+                if self
+                    .sc_preloaded
+                    .as_ref()
+                    .is_some_and(|(pid, _)| pid == &next_id)
+                {
+                    self.player.clear_next();
+                    return;
+                }
+                self.player.clear_next();
+                let resolve_task = self
+                    .integrations
+                    .read(cx)
+                    .resolve_soundcloud_stream(&next_track, cx);
+                let preload_id = next_id.clone();
+                let preload_track = next_track.clone();
+                self._sc_preload_task = Some(cx.spawn(async move |this, cx| {
+                    if let Ok(stream) = resolve_task.await {
+                        let _ = this.update(cx, |this, _| {
+                            if let ResolvedStream::LocalFile(ref path) = stream {
+                                let mut playable = preload_track.clone();
+                                playable.path = path.to_string_lossy().into_owned();
+                                this.player.prepare_next(&playable);
+                            }
+                            this.sc_preloaded = Some((preload_id, stream));
+                        });
+                    }
+                }));
+                return;
             }
         }
+        self._sc_preload_task = None;
         self.player.clear_next();
     }
 

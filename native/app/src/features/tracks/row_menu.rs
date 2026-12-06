@@ -14,8 +14,10 @@ use crate::widgets::Icon;
 pub struct RowMenuState {
     pub track_id: String,
     pub in_playlist: Option<String>,
+    pub in_soundcloud_playlist: Option<String>,
     pub in_tag: Option<String>,
     pub file_actions: bool,
+    pub is_soundcloud: bool,
     pub library_mode: bool,
     /// Opened from the player: it's about the playing track alone, so there's no queueing it
     /// again, and it offers to show the track in the list instead.
@@ -117,6 +119,64 @@ pub fn spec(list: &Entity<TrackList>, state: &RowMenuState, cx: &App) -> MenuSpe
         let action = RowAction::RemoveFromTag(ids.clone(), tag.clone());
         menu = menu.item(item(list, Icon::X, "Remove from Tag", action));
     }
+    if state.is_soundcloud {
+        let integrations = list.read(cx).integrations.read(cx);
+        let connected = integrations.soundcloud().connected;
+        let sc_playlists = integrations.soundcloud_playlists();
+        let permalink = integrations
+            .soundcloud_track(&state.track_id)
+            .and_then(|t| t.soundcloud.as_ref())
+            .and_then(|s| s.permalink_url.clone());
+        if connected {
+            menu = menu.separator();
+            if ids.len() <= 1 {
+                menu = menu.item(item(
+                    list,
+                    Icon::RadioTower,
+                    "Play Related Tracks",
+                    RowAction::SoundCloudRelated(state.track_id.clone()),
+                ));
+            }
+            let (sc_list, sc_ids) = (list.clone(), ids.clone());
+            menu = menu.item(
+                MenuItem::new(Icon::ListPlus, "Add to SoundCloud Playlist").submenu(move |_| {
+                    MenuSpec::new(220.0)
+                        .items(sc_playlists.iter().map(|col| {
+                            item(
+                                &sc_list,
+                                Icon::ListMusic,
+                                &col.title,
+                                RowAction::AddToSoundCloudPlaylist(sc_ids.clone(), col.id.clone()),
+                            )
+                        }))
+                        .item(item(
+                            &sc_list,
+                            Icon::Plus,
+                            "Create SoundCloud Playlist",
+                            RowAction::CreateSoundCloudPlaylist(sc_ids.clone()),
+                        ))
+                }),
+            );
+            if let Some(cid) = &state.in_soundcloud_playlist {
+                menu = menu.item(item(
+                    list,
+                    Icon::X,
+                    "Remove from SoundCloud Playlist",
+                    RowAction::RemoveFromSoundCloudPlaylist(ids.clone(), cid.clone()),
+                ));
+            }
+        }
+        if ids.len() <= 1 {
+            if let Some(url) = permalink {
+                menu = menu.item(item(
+                    list,
+                    Icon::Globe,
+                    "Open on SoundCloud",
+                    RowAction::OpenExternal(url),
+                ));
+            }
+        }
+    }
     if ids.len() <= 1 && state.file_actions {
         let id = state.track_id.clone();
         menu = menu.separator();
@@ -184,11 +244,17 @@ impl TrackList {
                 .filter(|source| source.kind == kind)
                 .and_then(|source| source.id.clone())
         };
+        let in_soundcloud_playlist = selected
+            .filter(|source| source.kind == SourceType::Soundcloud)
+            .and_then(|source| source.id.clone())
+            .filter(|id| id.starts_with("playlist:"));
         RowMenuState {
             track_id: String::new(),
             in_playlist: in_kind(SourceType::Playlist),
+            in_soundcloud_playlist,
             in_tag: in_kind(SourceType::Tag),
             file_actions: true,
+            is_soundcloud: false,
             library_mode: shell.settings.library.mode == LibraryMode::Library,
             in_player: false,
         }

@@ -25,6 +25,7 @@ pub mod soundcloud;
 pub mod spectrogram;
 pub mod stream;
 pub mod tags;
+pub mod telemetry;
 pub mod watch;
 
 pub use error::{CoreError, Result};

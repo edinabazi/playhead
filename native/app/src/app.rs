@@ -327,6 +327,9 @@ impl PlayheadApp {
             let _ = this.update(cx, |this, cx| this.rescan_on_launch(cx));
         })
         .detach();
+        if let Ok(views) = &views {
+            crate::telemetry::track_launch(views.library.clone(), views.integrations.clone(), cx);
+        }
         Self {
             paths,
             focus,

@@ -5,6 +5,7 @@ use gpui_kit::{
     Styled,
 };
 use playhead_model::settings::AppSettings;
+use playhead_model::soundcloud::COLLECTION_OPTIONS;
 
 use super::toggle;
 use crate::features::settings::dialog::SettingsDialog;
@@ -230,7 +231,96 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
         settings.soundcloud.enabled,
         toggle(cx, |s, on| s.soundcloud.enabled = on),
     ));
+    soundcloud_items.push(
+        switch(
+            "soundcloud-like-sync",
+            "Sync likes with SoundCloud",
+            "Hearts on SoundCloud tracks like or unlike them on SoundCloud",
+            settings.soundcloud.like_sync_enabled,
+            toggle(cx, |s, on| s.soundcloud.like_sync_enabled = on),
+        )
+        .also("soundcloud heart favourite favorite"),
+    );
+    soundcloud_items.push(
+        switch(
+            "soundcloud-station",
+            "Auto-play related tracks",
+            "Keep playing similar SoundCloud tracks when the queue ends",
+            settings.soundcloud.station_enabled,
+            toggle(cx, |s, on| s.soundcloud.station_enabled = on),
+        )
+        .also("soundcloud radio station related"),
+    );
+    soundcloud_items.push(
+        switch(
+            "soundcloud-comments",
+            "Show comments on waveform",
+            "Display timed SoundCloud comments along the waveform",
+            settings.soundcloud.comments_enabled,
+            toggle(cx, |s, on| s.soundcloud.comments_enabled = on),
+        )
+        .also("soundcloud waveform comments"),
+    );
+    if settings.soundcloud.comments_enabled {
+        soundcloud_items.push(
+            switch(
+                "soundcloud-comment-popups",
+                "Pop up comments during playback",
+                "Show each comment briefly as the playhead passes it",
+                settings.soundcloud.comment_popups_enabled,
+                toggle(cx, |s, on| s.soundcloud.comment_popups_enabled = on),
+            )
+            .also("soundcloud waveform comments popup"),
+        );
+    }
     sections.push(section("SoundCloud", soundcloud_items));
+    if settings.soundcloud.enabled {
+        let mut collection_items = Vec::with_capacity(COLLECTION_OPTIONS.len());
+        for opt in COLLECTION_OPTIONS {
+            let checked = settings
+                .soundcloud
+                .visible_collections
+                .iter()
+                .any(|id| id == opt.id);
+            let opt_id = opt.id;
+            let entity = cx.entity();
+            let sw_id = match opt.id {
+                "playlists" => "sc-col-playlists",
+                "liked-tracks" => "sc-col-liked-tracks",
+                "liked-playlists" => "sc-col-liked-playlists",
+                "uploads" => "sc-col-uploads",
+                "reposted-tracks" => "sc-col-reposted-tracks",
+                "reposted-playlists" => "sc-col-reposted-playlists",
+                "feed" => "sc-col-feed",
+                _ => "sc-col-other",
+            };
+            collection_items.push(
+                switch(
+                    sw_id,
+                    opt.label,
+                    opt.description,
+                    checked,
+                    move |on: &bool, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+                        let on = *on;
+                        entity.update(cx, |this, cx| {
+                            this.set(cx, |s| {
+                                let list = &mut s.soundcloud.visible_collections;
+                                if on {
+                                    if !list.iter().any(|v| v == opt_id) {
+                                        list.push(opt_id.to_string());
+                                    }
+                                } else {
+                                    list.retain(|v| v != opt_id);
+                                }
+                            })
+                        });
+                    },
+                )
+                .also("soundcloud collections sidebar"),
+            );
+        }
+        sections.push(section("SoundCloud Collections", collection_items));
+    }
     if playhead_core::discord::is_configured() {
         sections.push(section(
             "Discord",

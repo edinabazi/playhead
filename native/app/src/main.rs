@@ -6,6 +6,7 @@ mod features;
 mod logging;
 mod platform;
 mod stores;
+mod telemetry;
 mod theme;
 mod widgets;
 mod window;

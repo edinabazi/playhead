@@ -117,3 +117,26 @@ pub fn tag_menu(item: SidebarItem, id: &str, context: &GroupContext) -> AnyEleme
             ))
     })
 }
+
+pub fn soundcloud_playlist_menu(
+    item: SidebarItem,
+    id: &str,
+    context: &GroupContext,
+) -> AnyElement {
+    let (sidebar, id) = (context.sidebar.clone(), id.to_string());
+    with_menu(item, format!("sc-playlist-menu-{id}"), move |_| {
+        MenuSpec::new(248.0)
+            .item(emit(
+                &sidebar,
+                Icon::Pencil,
+                "Rename Playlist",
+                SidebarEvent::RenameSoundCloudPlaylist(id.clone()),
+            ))
+            .item(emit(
+                &sidebar,
+                Icon::Trash,
+                "Delete Playlist",
+                SidebarEvent::DeleteSoundCloudPlaylist(id.clone()),
+            ))
+    })
+}

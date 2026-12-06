@@ -54,10 +54,22 @@ impl PlayheadApp {
         cx: &mut Context<Self>,
     ) {
         let Ok(views) = &self.views else { return };
-        if let IntegrationsEvent::Toast { text, tone } = event {
-            views
-                .toasts
-                .update(cx, |toasts, cx| toasts.message(text.clone(), *tone, cx));
+        match event {
+            IntegrationsEvent::Toast { text, tone } => {
+                views
+                    .toasts
+                    .update(cx, |toasts, cx| toasts.message(text.clone(), *tone, cx));
+            }
+            IntegrationsEvent::PlaySoundCloudStation {
+                start_id,
+                track_ids,
+            } => {
+                let ids = track_ids.clone();
+                views
+                    .playback
+                    .update(cx, |playback, cx| playback.play_from_list(start_id, ids, cx));
+            }
+            IntegrationsEvent::SoundCloudTracksUpdated(_) => {}
         }
     }
 
@@ -105,6 +117,15 @@ impl PlayheadApp {
             }
             SidebarEvent::DeleteTag(id) => {
                 self.delete_collection_dialog(CollectionKind::Tag, id, window, cx)
+            }
+            SidebarEvent::CreateSoundCloudPlaylist => {
+                self.create_soundcloud_playlist_dialog(Vec::new(), window, cx)
+            }
+            SidebarEvent::RenameSoundCloudPlaylist(id) => {
+                self.rename_soundcloud_playlist_dialog(id, window, cx)
+            }
+            SidebarEvent::DeleteSoundCloudPlaylist(id) => {
+                self.delete_soundcloud_playlist_dialog(id, window, cx)
             }
             SidebarEvent::DeleteSmartPlaylist(id) => {
                 self.delete_smart_playlist_dialog(id, window, cx)
@@ -172,6 +193,9 @@ impl PlayheadApp {
             TrackListEvent::ShowInList(id) => self.show_in_list(id, cx),
             TrackListEvent::RemoveFromPlaylist { ids, playlist_id } => {
                 self.remove_tracks_dialog(ids.clone(), playlist_id.clone(), window, cx)
+            }
+            TrackListEvent::CreateSoundCloudPlaylist(ids) => {
+                self.create_soundcloud_playlist_dialog(ids.clone(), window, cx)
             }
         }
     }

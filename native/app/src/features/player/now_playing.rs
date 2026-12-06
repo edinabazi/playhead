@@ -2,14 +2,15 @@
 //! sleep timer and heart buttons. Levels and Lyrics show only while Settings offers them.
 
 use gpui_kit::{
-    div, prelude::*, px, App, ClickEvent, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    RenderOnce, Styled, Window,
+    div, prelude::*, px, App, ClickEvent, Entity, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, RenderOnce, Styled, Window,
 };
 use playhead_model::motion::buttons::IconMotion;
 use playhead_model::records::LibraryTrack;
 use playhead_model::settings::PlayerTools;
 
 use super::cast_button::CastButton;
+use super::comment_composer::CommentComposer;
 use super::sleep_button::SleepButton;
 use super::swap::{self, Shown};
 use super::track_info;
@@ -49,6 +50,7 @@ pub struct NowPlaying {
     pub tools: PlayerTools,
     /// Where the sound goes: this Mac's outputs, AirPlay and DLNA speakers.
     pub cast: CastButton,
+    pub comment_composer: Entity<CommentComposer>,
     pub sleep: SleepButton,
     pub actions: NowPlayingActions,
 }
@@ -151,6 +153,7 @@ impl RenderOnce for NowPlaying {
                         )
                     })
                     .child(self.sleep)
+                    .child(self.comment_composer)
                     .child(
                         FavoriteHeart::new("player-favorite", self.favorite)
                             .tooltip_side(Side::Bottom)

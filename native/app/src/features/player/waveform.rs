@@ -14,6 +14,7 @@ use playhead_model::waveform::Waveform;
 
 use playhead_model::playback_loop::{LoopDrag, PlaybackLoop};
 
+use super::comments::CommentLayer;
 use super::loop_region::{self, DragState};
 use super::markers::MarkerLayer;
 use super::waveform_motion;
@@ -34,6 +35,7 @@ pub struct WaveformStrip {
     pub waveform: Option<Arc<Waveform>>,
     pub progress: f32,
     pub markers: Entity<MarkerLayer>,
+    pub comments: Entity<CommentLayer>,
     pub duration: f64,
     pub loading: bool,
     /// Track id for the current waveform, so switching tracks always triggers the sweep.
@@ -168,6 +170,7 @@ impl RenderOnce for WaveformStrip {
                 loop_region::overlay(section, bars, duration, &self.drag, &self.playback)
             }))
             .child(self.markers)
+            .child(self.comments)
             .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                 let at = fraction(&down_bounds, event.position.x);
                 // Shift-drag draws a loop; a plain press seeks.

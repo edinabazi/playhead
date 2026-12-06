@@ -60,6 +60,14 @@ impl PlayheadApp {
             log::warn!("could not save onboarding: {error}");
         }
         if let OnboardingEvent::Done = event {
+            if let Ok(views) = &self.views {
+                crate::telemetry::track(
+                    &views.library,
+                    "onboarding_completed",
+                    Default::default(),
+                    cx,
+                );
+            }
             self.onboarding = None;
             shortcuts::focus_root(window, &self.focus, cx);
             cx.notify();

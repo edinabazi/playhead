@@ -2,6 +2,8 @@
 //! the root view docks at the window's right edge.
 
 mod cast_button;
+mod comment_composer;
+mod comments;
 mod eq;
 mod error;
 mod levels;

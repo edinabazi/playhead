@@ -23,6 +23,7 @@ impl PlayheadApp {
             return;
         }
         let Ok(views) = &self.views else { return };
+        crate::telemetry::track(&views.library, "settings_opened", Default::default(), cx);
         let stores = SettingsStores {
             library: views.library.clone(),
             integrations: views.integrations.clone(),
@@ -185,6 +186,19 @@ impl PlayheadApp {
             move |server: playhead_model::network::NetworkServer, _: &mut Window, cx: &mut App| {
                 app.update(cx, |this, cx| {
                     let Ok(views) = &this.views else { return };
+                    let kind = match server.kind {
+                        playhead_model::network::NetworkServerKind::Subsonic => "subsonic",
+                        playhead_model::network::NetworkServerKind::Jellyfin => "jellyfin",
+                        playhead_model::network::NetworkServerKind::WebDav => "webdav",
+                        playhead_model::network::NetworkServerKind::Smb => "smb",
+                        playhead_model::network::NetworkServerKind::DirectUrl => "direct_url",
+                    };
+                    crate::telemetry::track(
+                        &views.library,
+                        "network_source_added",
+                        crate::telemetry::props([("kind", serde_json::Value::from(kind))]),
+                        cx,
+                    );
                     let id = server.id.clone();
                     views
                         .library

@@ -17,6 +17,10 @@ use crate::broker;
 use crate::error::{CoreError, Result};
 use crate::http_client::{self, HttpRequest};
 
+#[path = "soundcloud_social.rs"]
+mod social;
+pub use social::*;
+
 const API_ROOT: &str = "https://api.soundcloud.com";
 const PENDING_AUTH_TIMEOUT_MS: u64 = 15 * 60 * 1000;
 const REFRESH_MARGIN_MS: u64 = 60 * 1000;

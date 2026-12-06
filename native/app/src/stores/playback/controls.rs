@@ -22,6 +22,12 @@ impl PlaybackStore {
             return;
         }
         let (id, time) = (track.id.clone(), status.position);
+        crate::telemetry::track(
+            &self.library,
+            "marker_added",
+            crate::telemetry::props([("kind", serde_json::Value::from("marker"))]),
+            cx,
+        );
         self.library.update(cx, |library, cx| {
             library.update(cx, |shell| {
                 playhead_model::actions::add_marker(shell, &id, time)
@@ -47,6 +53,12 @@ impl PlaybackStore {
             return;
         }
         let time = status.position;
+        crate::telemetry::track(
+            &self.library,
+            "marker_added",
+            crate::telemetry::props([("kind", serde_json::Value::from("hot_cue"))]),
+            cx,
+        );
         self.library.update(cx, |library, cx| {
             library.update(cx, |shell| {
                 playhead_model::actions::set_hot_cue(shell, &id, slot, time)

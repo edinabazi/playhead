@@ -110,6 +110,12 @@ impl PlayheadApp {
             return;
         }
         let on_save: SaveMetadata = Rc::new(move |tracks, form, edited, picture, cx| {
+            crate::telemetry::track(
+                &library,
+                "metadata_saved",
+                crate::telemetry::props([("track_count", serde_json::Value::from(tracks.len()))]),
+                cx,
+            );
             save_metadata(&library, tracks, form, edited, picture, cx)
         });
         let dialog = cx.new(|cx| MetadataDialog::new(tracks, on_save, window, cx));
@@ -141,6 +147,17 @@ impl PlayheadApp {
         let accept = Rc::new(
             move |draft: SmartPlaylistDraft, _: &mut Window, cx: &mut App| {
                 let id = id.clone();
+                if id.is_none() {
+                    crate::telemetry::track(
+                        &saving,
+                        "smart_playlist_created",
+                        crate::telemetry::props([(
+                            "rule_count",
+                            serde_json::Value::from(draft.rules.len()),
+                        )]),
+                        cx,
+                    );
+                }
                 saving.update(cx, |library, cx| {
                     library.update(cx, |shell| save_smart_playlist(shell, id.as_deref(), draft))
                 });

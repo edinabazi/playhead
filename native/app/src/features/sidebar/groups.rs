@@ -311,6 +311,11 @@ fn soundcloud_group(
             "Refresh SoundCloud",
             Icon::RefreshCw,
             refresh,
+        ))
+        .action(GroupAction::new(
+            "Create SoundCloud playlist",
+            Icon::Plus,
+            context.emit(SidebarEvent::CreateSoundCloudPlaylist),
         ));
     let integrations = context.integrations.read(cx);
     let collections = integrations.soundcloud_collections();
@@ -325,11 +330,12 @@ fn soundcloud_group(
         return group.child(sidebar_empty(label)).into_any_element();
     }
     for col in collections {
+        let is_playlist = col.id.starts_with("playlist:");
         let row_icon = match col.id.as_str() {
             "liked-tracks" => Icon::HeartFilled,
             "uploads" => Icon::Upload,
             "feed" => Icon::RadioTower,
-            id if id.starts_with("playlist:") => Icon::ListMusic,
+            _ if is_playlist => Icon::ListMusic,
             _ => Icon::Music,
         };
         let mut item = SidebarItem::new(
@@ -350,7 +356,20 @@ fn soundcloud_group(
         if let Some(count) = col.track_count {
             item = item.detail(count.to_string());
         }
-        group = group.child(item);
+        if is_playlist {
+            let integrations_drop = context.integrations.clone();
+            let cid = col.id.clone();
+            item = item.on_drop_tracks(Box::new(move |dragged, _, cx| {
+                let ids = dragged.ids.to_vec();
+                let cid = cid.clone();
+                integrations_drop.update(cx, |store, cx| {
+                    store.add_tracks_to_soundcloud_playlist(ids, cid, cx);
+                });
+            }));
+            group = group.child(menus::soundcloud_playlist_menu(item, &col.id, context));
+        } else {
+            group = group.child(item);
+        }
     }
     group.into_any_element()
 }

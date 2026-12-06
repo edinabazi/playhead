@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 use playhead_model::{failure, format};
 
 use super::cast_button::CastButton;
+use super::comment_composer::CommentComposer;
+use super::comments::CommentLayer;
 use super::error::PlaybackError;
 use super::levels::LevelsMeter;
 use super::levels_motion::LevelsMotion;
@@ -28,7 +30,7 @@ use super::transport::Transport;
 use super::waveform::WaveformStrip;
 use crate::features::tracks::row_menu::{self, RowMenuState};
 use crate::features::tracks::{RowAction, TrackList};
-use crate::stores::{LibraryStore, LyricsStore, PlaybackStore};
+use crate::stores::{IntegrationsStore, LibraryStore, LyricsStore, PlaybackStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::menu::{self, MenuMotion, Placement};
 use crate::window as frame;
@@ -38,10 +40,13 @@ const REOPEN_GUARD: Duration = Duration::from_millis(300);
 pub struct Player {
     library: Entity<LibraryStore>,
     playback: Entity<PlaybackStore>,
+    integrations: Entity<IntegrationsStore>,
     lyrics: Entity<LyricsStore>,
     tracks: Entity<TrackList>,
     levels: Entity<LevelsMeter>,
     markers: Entity<MarkerLayer>,
+    comments: Entity<CommentLayer>,
+    comment_composer: Entity<CommentComposer>,
     sound: Entity<SoundDock>,
     loop_drag: DragState,
     signal_path: Option<Entity<SignalPathPopover>>,
@@ -64,16 +69,25 @@ impl Player {
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         cx.observe(&lyrics, |_, _, cx| cx.notify()).detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        let integrations = playback.read(cx).integrations().clone();
+        cx.observe(&integrations, |_, _, cx| cx.notify()).detach();
         let levels = cx.new(|cx| LevelsMeter::new(playback.clone(), cx));
         let markers = cx.new(|_| MarkerLayer::new(library.clone(), playback.clone()));
+        let comments =
+            cx.new(|cx| CommentLayer::new(library.clone(), playback.clone(), integrations.clone(), cx));
+        let comment_composer =
+            cx.new(|cx| CommentComposer::new(playback.clone(), integrations.clone(), cx));
         let levels_open = library.read(cx).shell().settings.level_meters_shown();
         Self {
             library,
             playback,
+            integrations,
             lyrics,
             tracks,
             levels,
             markers,
+            comments,
+            comment_composer,
             sound,
             loop_drag: DragState::default(),
             signal_path: None,
@@ -85,6 +99,13 @@ impl Player {
 
     pub fn toggle_sound(&mut self, cx: &mut Context<Self>) {
         self.sound.update(cx, |dock, cx| dock.toggle(cx));
+        let open = self.sound.read(cx).is_open();
+        crate::telemetry::track(
+            &self.library,
+            "sound_panel_toggled",
+            crate::telemetry::props([("open", serde_json::Value::Bool(open))]),
+            cx,
+        );
     }
 
     pub fn toggle_signal_path(&mut self, cx: &mut Context<Self>) {
@@ -105,6 +126,7 @@ impl Player {
             })
             .detach();
             self.signal_path = Some(popover);
+            crate::telemetry::track(&self.library, "signal_path_opened", Default::default(), cx);
         }
         cx.notify();
     }
@@ -124,15 +146,28 @@ impl Player {
             .map(|tag| tag.name.clone())
             .collect();
         let sound_open = self.sound.read(cx).is_open();
-        let (library, playback, this) = (self.library.clone(), self.playback.clone(), cx.entity());
+        let (library, playback, integrations, this) = (
+            self.library.clone(),
+            self.playback.clone(),
+            self.integrations.clone(),
+            cx.entity(),
+        );
         let (lyrics, tracks) = (self.lyrics.clone(), self.tracks.clone());
         let favorite_id = id.clone();
+        let favorite_track = track.clone();
+        let sc_like_sync = shell.settings.soundcloud.like_sync_enabled
+            && integrations.read(cx).soundcloud().connected;
+        let is_favorite = !id.is_empty()
+            && (library_ref.is_favorite(&id)
+                || (sc_like_sync
+                    && track.as_ref().is_some_and(|t| t.is_soundcloud())
+                    && integrations.read(cx).is_soundcloud_liked(&id)));
         let (reveal_id, reveal_list) = (id.clone(), self.tracks.clone());
         let menu_track = track.clone();
         let library_mode =
             shell.settings.library.mode == playhead_model::settings::LibraryMode::Library;
         NowPlaying {
-            favorite: !id.is_empty() && library_ref.is_favorite(&id),
+            favorite: is_favorite,
             track,
             tags,
             sound_open,
@@ -141,6 +176,7 @@ impl Player {
             cast: CastButton {
                 playback: self.playback.clone(),
             },
+            comment_composer: self.comment_composer.clone(),
             sleep: SleepButton {
                 sleep: self.playback.read(cx).sleep_timer(),
                 playback: self.playback.clone(),
@@ -166,9 +202,26 @@ impl Player {
                         return;
                     }
                     let id = favorite_id.clone();
-                    library.update(cx, |library, cx| {
-                        library.update(cx, |shell| toggle_favorite(shell, &id))
-                    });
+                    let sync_sc = favorite_track.as_ref().is_some_and(|t| t.is_soundcloud())
+                        && integrations.read(cx).soundcloud().connected
+                        && library.read(cx).shell().settings.soundcloud.like_sync_enabled;
+                    if let Some(track) = favorite_track.clone().filter(|_| sync_sc) {
+                        let was_liked = library.read(cx).is_favorite(&id)
+                            || integrations.read(cx).is_soundcloud_liked(&id);
+                        let next_liked = !was_liked;
+                        integrations.update(cx, |int, cx| {
+                            int.sync_soundcloud_like(track, next_liked, cx);
+                        });
+                        if !next_liked && library.read(cx).is_favorite(&id) {
+                            library.update(cx, |library, cx| {
+                                library.update(cx, |shell| toggle_favorite(shell, &id))
+                            });
+                        }
+                    } else {
+                        library.update(cx, |library, cx| {
+                            library.update(cx, |shell| toggle_favorite(shell, &id))
+                        });
+                    }
                 }),
                 context_menu: Box::new(move |event, window, cx| {
                     let Some(track) = menu_track.as_ref() else {
@@ -177,8 +230,10 @@ impl Player {
                     let state = RowMenuState {
                         track_id: track.id.clone(),
                         in_playlist: None,
+                        in_soundcloud_playlist: None,
                         in_tag: None,
                         file_actions: !track.is_remote(),
+                        is_soundcloud: track.is_soundcloud(),
                         library_mode,
                         in_player: true,
                     };
@@ -219,6 +274,7 @@ impl Player {
             },
             progress,
             markers: self.markers.clone(),
+            comments: self.comments.clone(),
             duration,
             loading: status.loading || playback.waveform().is_none(),
             track_id: track.as_ref().map(|track| track.id.clone()),

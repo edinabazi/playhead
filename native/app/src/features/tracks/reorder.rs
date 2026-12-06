@@ -12,16 +12,22 @@ use super::track_list::TrackList;
 
 impl TrackList {
     /// The playlist whose rows can be dragged into a new order: none while the list is sorted.
-    pub(super) fn reorderable_playlist(&self, cx: &App) -> Option<String> {
+    /// Returns `(is_soundcloud, playlist_or_collection_id)`.
+    pub(super) fn reorderable_playlist(&self, cx: &App) -> Option<(bool, String)> {
         let shell = self.library.read(cx).shell();
         if shell.settings.session.track_list.sort.is_some() {
             return None;
         }
-        shell
-            .selected_source
-            .as_ref()
-            .filter(|source| source.kind == SourceType::Playlist)
-            .and_then(|source| source.id.clone())
+        let source = shell.selected_source.as_ref()?;
+        match source.kind {
+            SourceType::Playlist => source.id.clone().map(|id| (false, id)),
+            SourceType::Soundcloud => source
+                .id
+                .clone()
+                .filter(|id| id.starts_with("playlist:"))
+                .map(|id| (true, id)),
+            _ => None,
+        }
     }
 
     /// `edge` is `None` once the pointer has left the row, which takes its line away.
@@ -51,10 +57,17 @@ impl TrackList {
             .filter(|(id, _)| id == target)
             .map_or(DropEdge::Before, |(_, edge)| edge);
         cx.notify();
-        let Some(playlist) = self.reorderable_playlist(cx) else {
+        let Some((is_soundcloud, playlist)) = self.reorderable_playlist(cx) else {
             return;
         };
         let (moving, target) = (moving.to_vec(), target.to_string());
+        if is_soundcloud {
+            let after = edge == DropEdge::After;
+            self.integrations.update(cx, |int, cx| {
+                int.reorder_soundcloud_playlist(playlist, moving, target, after, cx);
+            });
+            return;
+        }
         self.library.update(cx, |library, cx| {
             library.update(cx, |shell| {
                 reorder_in_playlist(shell, &playlist, &moving, &target, edge)

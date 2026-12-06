@@ -6,13 +6,14 @@ use gpui_kit::{App, AppContext, Context, Entity, Window};
 use playhead_core::library::TrackQuery;
 use playhead_model::records::{SelectedSource, SourceType};
 use playhead_model::search;
+use playhead_model::soundcloud::SEARCH_COLLECTION_ID;
 use playhead_model::source;
 
 use super::PlayheadApp;
 use crate::features::search::{SearchDialog, SearchPick};
 use crate::features::settings::SettingsDialog;
 use crate::features::tracks::TrackList;
-use crate::stores::{LibraryStore, PlaybackStore};
+use crate::stores::{IntegrationsStore, LibraryStore, PlaybackStore};
 
 /// The open source's title when it has tracks to search.
 fn scope_title(library: &LibraryStore) -> Option<String> {
@@ -51,31 +52,82 @@ fn source_ids(library: &LibraryStore) -> Vec<String> {
 fn pick(
     pick: SearchPick,
     library: &Entity<LibraryStore>,
+    integrations: &Entity<IntegrationsStore>,
     playback: &Entity<PlaybackStore>,
     tracks: &Entity<TrackList>,
     cx: &mut App,
 ) {
-    let track = match pick {
+    let (track, ids) = match pick {
         SearchPick::Artist(id) => {
+            crate::telemetry::track(
+                library,
+                "search_picked",
+                crate::telemetry::props([
+                    ("mode", serde_json::Value::from("all")),
+                    ("kind", serde_json::Value::from("artist")),
+                ]),
+                cx,
+            );
             let source = SelectedSource::new(SourceType::LibraryArtist, Some(id));
             library.update(cx, |library, cx| library.select(source, cx));
             return;
         }
         SearchPick::Album(id) => {
+            crate::telemetry::track(
+                library,
+                "search_picked",
+                crate::telemetry::props([
+                    ("mode", serde_json::Value::from("all")),
+                    ("kind", serde_json::Value::from("album")),
+                ]),
+                cx,
+            );
             let source = SelectedSource::new(SourceType::LibraryAlbum, Some(id));
             library.update(cx, |library, cx| library.select(source, cx));
             return;
         }
+        SearchPick::SoundCloudTrack { track, results } => {
+            crate::telemetry::track(
+                library,
+                "search_picked",
+                crate::telemetry::props([
+                    ("mode", serde_json::Value::from("soundcloud")),
+                    ("kind", serde_json::Value::from("track")),
+                ]),
+                cx,
+            );
+            let ids = integrations
+                .update(cx, |int, cx| int.store_soundcloud_search_results(results, cx));
+            let source =
+                SelectedSource::new(SourceType::Soundcloud, Some(SEARCH_COLLECTION_ID.into()));
+            library.update(cx, |library, cx| library.select(source, cx));
+            (track, ids)
+        }
         SearchPick::Track { track, scoped } => {
+            crate::telemetry::track(
+                library,
+                "search_picked",
+                crate::telemetry::props([
+                    (
+                        "mode",
+                        serde_json::Value::from(if scoped { "scope" } else { "all" }),
+                    ),
+                    ("kind", serde_json::Value::from("track")),
+                ]),
+                cx,
+            );
             if !scoped {
                 let mode = library.read(cx).shell().settings.library.mode;
                 let source = search::source_for_track(mode, &track);
                 library.update(cx, |library, cx| library.select(source, cx));
             }
-            track
+            let mut ids = source_ids(library.read(cx));
+            if !ids.iter().any(|id| id == &track.id) {
+                ids.insert(0, track.id.clone());
+            }
+            (track, ids)
         }
     };
-    let ids = source_ids(library.read(cx));
     playback.update(cx, |playback, cx| {
         playback.play_from_list(&track.id, ids, cx)
     });
@@ -118,17 +170,20 @@ impl PlayheadApp {
             return;
         }
         let Ok(views) = &self.views else { return };
+        crate::telemetry::track(&views.library, "search_opened", Default::default(), cx);
         let title = scope_title(views.library.read(cx));
-        let (library, playback, tracks) = (
+        let (library, integrations, playback, tracks) = (
             views.library.clone(),
+            views.integrations.clone(),
             views.playback.clone(),
             views.tracks.clone(),
         );
         let on_pick = Rc::new(move |choice: SearchPick, _: &mut Window, cx: &mut App| {
-            pick(choice, &library, &playback, &tracks, cx)
+            pick(choice, &library, &integrations, &playback, &tracks, cx)
         });
-        let library = views.library.clone();
-        let dialog = cx.new(|cx| SearchDialog::new(library, title, on_pick, window, cx));
+        let (library, integrations) = (views.library.clone(), views.integrations.clone());
+        let dialog =
+            cx.new(|cx| SearchDialog::new(library, integrations, title, on_pick, window, cx));
         self.show_dialog(dialog, window, cx);
     }
 }

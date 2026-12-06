@@ -78,6 +78,8 @@ pub enum SearchMode {
     All,
     /// The open folder, playlist or other source.
     Scope,
+    /// Remote SoundCloud track search.
+    Soundcloud,
 }
 
 pub fn cycle(modes: &[SearchMode], current: SearchMode, step: isize) -> SearchMode {

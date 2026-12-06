@@ -208,6 +208,18 @@ impl PlaybackStore {
             &[],
             track_id,
         );
+        if matches!(next, navigation::NextTrack::Stop) {
+            let station_on = self.shell(cx).settings.soundcloud.station_enabled;
+            let sc_connected = self.integrations.read(cx).soundcloud().connected;
+            if station_on && sc_connected {
+                if let Some(seed) = self.track.clone().filter(|t| t.is_soundcloud()) {
+                    self.integrations.update(cx, |int, cx| {
+                        int.start_soundcloud_station(seed, true, cx);
+                    });
+                    return;
+                }
+            }
+        }
         self.follow(next, true, cx);
     }
 }
