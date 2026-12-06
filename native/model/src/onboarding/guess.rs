@@ -16,7 +16,7 @@ pub struct LibraryFacts {
 }
 
 /// Extensions counted as lossless, lower case.
-pub const LOSSLESS: [&str; 8] = ["flac", "wav", "aif", "aiff", "alac", "dsf", "dff", "ape"];
+pub use crate::format::LOSSLESS;
 
 /// The listener types the library suggests, most telling first. Never empty: a library that
 /// says nothing in particular gets the casual listener.

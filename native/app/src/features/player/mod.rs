@@ -15,6 +15,7 @@ mod signal_path;
 mod sleep_button;
 mod sound;
 mod swap;
+mod info_line;
 mod track_info;
 mod transport;
 mod view;

@@ -259,7 +259,7 @@ impl Player {
         Transport {
             info: playback
                 .track()
-                .map(|track| format::track_info(track, shell.settings.dj.bpm_range).join(" · "))
+                .map(|track| format::track_info(track, shell.settings.dj.bpm_range))
                 .unwrap_or_default(),
             has_track: playback.track().is_some(),
             playing: playback.is_playing(),

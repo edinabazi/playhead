@@ -7,14 +7,16 @@ use gpui_kit::{
     div, prelude::*, px, App, ClickEvent, Entity, FontWeight, IntoElement, ParentElement,
     RenderOnce, Styled, Window,
 };
+use playhead_model::format::InfoPart;
 use playhead_model::motion::buttons::IconMotion;
 use playhead_model::settings::RepeatMode;
 
+use super::info_line::info_line;
 use super::now_playing::player_button;
 use super::play_button::play_button;
 use super::volume::VolumeScrubber;
 use crate::stores::PlaybackStore;
-use crate::theme::{self, TextStyle, TypeStyled};
+use crate::theme;
 use crate::widgets::icon::Icon;
 use crate::window::no_drag;
 
@@ -33,7 +35,7 @@ pub type InfoClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'sta
 
 #[derive(IntoElement)]
 pub struct Transport {
-    pub info: String,
+    pub info: Vec<InfoPart>,
     pub has_track: bool,
     pub playing: bool,
     pub loading: bool,
@@ -221,20 +223,18 @@ impl RenderOnce for Transport {
                         .flex()
                         .flex_1()
                         .min_w_0()
-                        .pr(px(theme::SPACE_6))
-                        .truncate()
-                        .text_style(TextStyle::Caption)
-                        .text_color(theme::muted())
+                        .mr(px(theme::SPACE_6))
                         .when(clickable, |el| {
                             el.cursor_pointer()
-                                .hover(|s| s.text_color(theme::ink()))
+                                // Redraws the line in ink as the pointer comes and goes.
+                                .hover(|s| s.opacity(1.0))
                                 .on_click(move |event, window, cx| {
                                     if let Some(cb) = &on_click {
                                         cb(event, window, cx);
                                     }
                                 })
                         })
-                        .child(self.info.clone()),
+                        .child(info_line(self.info.clone(), clickable)),
                 )
                 .child(self.controls(window, cx))
                 .child(right)
