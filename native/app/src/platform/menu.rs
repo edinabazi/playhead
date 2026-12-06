@@ -26,10 +26,15 @@ actions!(
     ]
 );
 
-fn with_window(cx: &mut App, act: impl FnOnce(&mut Window)) {
-    if let Some(handle) = cx.active_window().or_else(|| cx.windows().first().copied()) {
-        let _ = handle.update(cx, |_, window, _| act(window));
-    }
+/// Runs `act` on the active window once the current update is over. Key presses and menu actions
+/// are dispatched inside the window's own update, where GPUI has taken the window out of its slot,
+/// so updating it again right away fails ("window not found") and the action would do nothing.
+fn with_window(cx: &mut App, act: impl FnOnce(&mut Window) + 'static) {
+    cx.defer(move |cx| {
+        if let Some(handle) = cx.active_window().or_else(|| cx.windows().first().copied()) {
+            let _ = handle.update(cx, |_, window, _| act(window));
+        }
+    });
 }
 
 /// Settings › General's "Keep playing when the window closes", copied here for the window's
@@ -44,13 +49,16 @@ pub fn set_keep_playing_on_close(keep: bool) {
 /// brings it back, on Windows the tray does. GPUI cannot hide a window on Linux, so there the
 /// window closes and the app quits, as it does everywhere when Settings › General says not to
 /// keep playing.
-pub fn close_window(cx: &mut App) {
+///
+/// The window's close handler passes the window it was called for, since GPUI is updating that
+/// window when it asks; the Close Window action passes `None` and the active window is used.
+pub fn close_window(window: Option<&mut Window>, cx: &mut App) {
     if !close_keeps_running() {
         cx.quit();
     } else if cfg!(target_os = "macos") {
         cx.hide();
     } else {
-        hide_into_tray(cx);
+        hide_into_tray(window, cx);
     }
 }
 
@@ -61,12 +69,15 @@ pub fn close_keeps_running() -> bool {
 }
 
 #[cfg(target_os = "windows")]
-fn hide_into_tray(cx: &mut App) {
-    with_window(cx, |window| super::win32::hide(window));
+fn hide_into_tray(window: Option<&mut Window>, cx: &mut App) {
+    match window {
+        Some(window) => super::win32::hide(window),
+        None => with_window(cx, |window| super::win32::hide(window)),
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
-fn hide_into_tray(_: &mut App) {}
+fn hide_into_tray(_: Option<&mut Window>, _: &mut App) {}
 
 pub fn install(cx: &mut App) {
     cx.on_action(|_: &About, cx| super::about::show(cx));
@@ -74,21 +85,25 @@ pub fn install(cx: &mut App) {
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &Quit, cx| cx.quit());
-    cx.on_action(|_: &CloseWindow, cx| close_window(cx));
+    cx.on_action(|_: &CloseWindow, cx| close_window(None, cx));
     cx.on_action(|_: &Minimize, cx| with_window(cx, |window| window.minimize_window()));
     cx.on_action(|_: &Zoom, cx| with_window(cx, |window| window.zoom_window()));
     cx.on_action(|_: &BringAllToFront, cx| cx.activate(true));
     cx.bind_keys([
-        KeyBinding::new(primary_key!("h"), Hide, None),
-        KeyBinding::new(primary_key!("alt-h"), HideOthers, None),
         KeyBinding::new(primary_key!("q"), Quit, None),
         KeyBinding::new(primary_key!("w"), CloseWindow, None),
         KeyBinding::new(primary_key!("m"), Minimize, None),
         KeyBinding::new(primary_key!("shift-m"), ToggleMiniPlayer, None),
     ]);
     if !cfg!(target_os = "macos") {
+        // Hiding the app or the other apps is a macOS idea: GPUI ignores it on Linux and panics
+        // (`unimplemented!`) on Windows, where Ctrl+Alt+H is also what AltGr+H sends.
         return;
     }
+    cx.bind_keys([
+        KeyBinding::new(primary_key!("h"), Hide, None),
+        KeyBinding::new(primary_key!("alt-h"), HideOthers, None),
+    ]);
     cx.set_menus([
         Menu::new("Playhead").items([
             MenuItem::action("About Playhead", About),

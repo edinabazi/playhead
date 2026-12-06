@@ -1,7 +1,9 @@
 //! Resolves `smb://[user@]host/share/path` URLs onto OS-mounted paths or UNC paths so Playhead
 //! can scan and play SMB shares cleanly across macOS, Windows, and Linux.
 
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 
 use url::Url;
 

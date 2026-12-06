@@ -73,7 +73,10 @@ pub fn window_options(paths: &DataPaths, cx: &App) -> WindowOptions {
         window_bounds: Some(initial_bounds(paths, cx)),
         titlebar: Some(TitlebarOptions {
             title: Some("Playhead".into()),
-            appears_transparent: true,
+            // Only macOS keeps its traffic lights under a transparent title bar. On Windows a
+            // transparent one drops the caption and its close/minimise/maximise buttons, which
+            // the app does not draw itself, so Windows and Linux keep the system title bar.
+            appears_transparent: cfg!(target_os = "macos"),
             traffic_light_position: Some(point(
                 px(theme::TRAFFIC_LIGHT_X),
                 px(theme::TRAFFIC_LIGHT_Y),
@@ -81,7 +84,9 @@ pub fn window_options(paths: &DataPaths, cx: &App) -> WindowOptions {
         }),
         window_background: background(),
         window_min_size: Some(size(px(MINI_MIN_WIDTH), px(MINI_MIN_HEIGHT))),
-        app_id: Some("com.playhead.app".into()),
+        // Linux only (Wayland app id, X11 WM_CLASS): it must match `playhead.desktop` and its
+        // `StartupWMClass` for the dock to show the app's icon and group its windows.
+        app_id: Some("playhead".into()),
         ..Default::default()
     }
 }

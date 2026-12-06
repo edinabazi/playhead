@@ -11,6 +11,10 @@ publish.workspace = true
 name = "Playhead"
 path = "src/main.rs"
 
+[build-dependencies]
+# Embeds the app icon in Playhead.exe (build.rs); does nothing for other targets.
+embed-resource = "3.0.12"
+
 [dependencies]
 playhead-core = { path = "../core" }
 playhead-model = { path = "../model" }

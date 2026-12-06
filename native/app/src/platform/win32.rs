@@ -12,7 +12,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 /// The window's `HWND`, as the raw pointer souvlaki takes.
 pub fn handle(window: &Window) -> Option<*mut c_void> {
-    match window.window_handle().ok()?.as_raw() {
+    // Fully qualified: GPUI's inherent `Window::window_handle` (an `AnyWindowHandle`) shadows
+    // the raw-window-handle trait method.
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as *mut c_void),
         _ => None,
     }

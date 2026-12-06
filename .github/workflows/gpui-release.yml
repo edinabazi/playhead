@@ -271,7 +271,8 @@ jobs:
             --version "$VERSION" \
             --dir release \
             "${channel_args[@]}" \
-            Playhead-linux-x86_64.AppImage
+            Playhead-linux-x86_64.AppImage \
+            Playhead-linux-amd64.deb
       - uses: actions/upload-artifact@v7
         with:
           name: playhead-gpui-linux

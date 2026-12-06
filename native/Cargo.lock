@@ -6113,6 +6113,7 @@ name = "playhead-app"
 version = "1.0.0-beta.1"
 dependencies = [
  "anyhow",
+ "embed-resource",
  "futures",
  "gpui-kit",
  "image",

@@ -46,7 +46,7 @@ Icon=playhead
 Type=Application
 Categories=AudioVideo;Audio;Player;
 MimeType=x-scheme-handler/playhead;
-StartupWMClass=Playhead
+StartupWMClass=playhead
 DESKTOP
 cp "$APPDIR/playhead.desktop" "$APPDIR/usr/share/applications/playhead.desktop"
 
@@ -83,7 +83,7 @@ Icon=playhead
 Type=Application
 Categories=AudioVideo;Audio;Player;
 MimeType=x-scheme-handler/playhead;
-StartupWMClass=Playhead
+StartupWMClass=playhead
 DESKTOP
 
 # Debian package versions use ~ before prerelease identifiers so 1.0.0~beta.1 < 1.0.0.
