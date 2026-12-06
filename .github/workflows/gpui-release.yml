@@ -241,14 +241,24 @@ jobs:
 
   build-linux:
     needs: [meta, test]
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+            artifact: playhead-gpui-linux
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+            artifact: playhead-gpui-linux-arm64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: native
-          key: gpui-linux
+          key: gpui-linux-${{ matrix.arch }}
       - name: Install Linux audio & GPUI dev libraries
         run: |
           sudo apt-get update
@@ -262,34 +272,23 @@ jobs:
           POSTHOG_HOST: ${{ vars.POSTHOG_HOST || 'https://eu.i.posthog.com' }}
           PLAYHEAD_INTEGRATIONS_BROKER_URL: ${{ vars.PLAYHEAD_INTEGRATIONS_BROKER_URL }}
         run: cd native && cargo build --release -p playhead-app
-      - name: Package AppImage, .deb, .tar.gz, and manifest
+      # The update manifest lists both architectures, so publish writes it once both are built.
+      - name: Package AppImage, .deb and .tar.gz
         env:
           VERSION: ${{ needs.meta.outputs.version }}
-          CHANNEL: ${{ needs.meta.outputs.channel }}
         run: |
           bash scripts/packaging/package-linux.sh \
             --binary native/target/release/Playhead \
             --version "$VERSION" \
+            --arch "${{ matrix.arch }}" \
             --out release
-          channel_args=()
-          if [[ -n "$CHANNEL" ]]; then
-            channel_args+=(--channel "$CHANNEL")
-          fi
-          node scripts/packaging/generate-manifest.mjs \
-            --platform linux \
-            --version "$VERSION" \
-            --dir release \
-            "${channel_args[@]}" \
-            Playhead-linux-x86_64.AppImage \
-            Playhead-linux-amd64.deb
       - uses: actions/upload-artifact@v7
         with:
-          name: playhead-gpui-linux
+          name: ${{ matrix.artifact }}
           path: |
-            release/Playhead-linux-x86_64.AppImage
-            release/Playhead-linux-amd64.deb
-            release/Playhead-linux-x64.tar.gz
-            release/*-linux.yml
+            release/Playhead-linux-*.AppImage
+            release/Playhead-linux-*.deb
+            release/Playhead-linux-*.tar.gz
           if-no-files-found: error
 
   publish:
@@ -302,6 +301,26 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      # x86_64 files come first: 0.4's updater takes the first AppImage or .deb it finds, and
+      # 1.x picks the AppImage for its own architecture.
+      - name: Write the Linux update manifest
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          CHANNEL: ${{ needs.meta.outputs.channel }}
+        run: |
+          channel_args=()
+          if [[ -n "$CHANNEL" ]]; then
+            channel_args+=(--channel "$CHANNEL")
+          fi
+          node scripts/packaging/generate-manifest.mjs \
+            --platform linux \
+            --version "$VERSION" \
+            --dir artifacts \
+            "${channel_args[@]}" \
+            Playhead-linux-x86_64.AppImage \
+            Playhead-linux-amd64.deb \
+            Playhead-linux-aarch64.AppImage \
+            Playhead-linux-arm64.deb
       - name: Build release notes
         env:
           VERSION: ${{ needs.meta.outputs.version }}

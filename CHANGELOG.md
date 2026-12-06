@@ -17,6 +17,7 @@
 - **One Playhead, always in front:** Launching it again or opening a `playhead://` link brings the running window forward instead of starting a second copy.
 - **SoundCloud sign-in from AppImage and tar.gz:** Linux builds register `playhead://` links on first launch, so signing in lands back in the app.
 - **Mini player on top, open at login, Recycle Bin:** The mini player floats above other windows on Windows, Playhead can start with Windows or your Linux desktop, and Move to Trash uses the Recycle Bin.
+- **Linux on ARM:** New `aarch64` AppImage, `.deb` and `.tar.gz` builds for ARM laptops, Raspberry Pi-class boards and Linux VMs on Apple silicon Macs. The AppImage keeps itself up to date like the Intel one.
 - **Its own taskbar identity:** Pinned shortcuts, the taskbar icon and media controls all group under Playhead on Windows.
 
 ## 0.4.0

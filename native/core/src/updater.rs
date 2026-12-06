@@ -274,10 +274,17 @@ pub fn select_manifest_file<'a>(
             .files
             .iter()
             .find(|f| f.url.ends_with(".exe")),
-        "linux" => manifest
-            .files
-            .iter()
-            .find(|f| f.url.ends_with(".AppImage")),
+        // Every Linux release has an x86_64 AppImage, and from 1.0.0-beta.1 an aarch64 one too.
+        // An AppImage for the other architecture would not start, so there is no fallback: a
+        // release without one for this machine is not offered.
+        "linux" => {
+            let is_arm64 = arch == "aarch64" || arch == "arm64";
+            manifest
+                .files
+                .iter()
+                .filter(|f| f.url.ends_with(".AppImage"))
+                .find(|f| f.url.contains("aarch64") == is_arm64)
+        }
         _ => manifest.files.first(),
     }
 }
@@ -973,6 +980,50 @@ releaseDate: '2026-12-06T12:00:00.000Z'
             select_manifest_file(&m, "macos", "x86_64").unwrap().url,
             "Playhead-mac-x64.zip"
         );
+    }
+
+    #[test]
+    fn linux_selects_the_appimage_for_its_arch() {
+        let yaml = r#"
+version: 1.0.0-beta.1
+files:
+  - url: Playhead-linux-x86_64.AppImage
+    sha512: x64Hash==
+    size: 1
+  - url: Playhead-linux-amd64.deb
+    sha512: debHash==
+    size: 2
+  - url: Playhead-linux-aarch64.AppImage
+    sha512: armHash==
+    size: 3
+  - url: Playhead-linux-arm64.deb
+    sha512: armDebHash==
+    size: 4
+path: Playhead-linux-x86_64.AppImage
+sha512: x64Hash==
+releaseDate: '2026-12-06T12:00:00.000Z'
+"#;
+        let m = parse_manifest(yaml).unwrap();
+        assert_eq!(
+            select_manifest_file(&m, "linux", "x86_64").unwrap().url,
+            "Playhead-linux-x86_64.AppImage"
+        );
+        assert_eq!(
+            select_manifest_file(&m, "linux", "aarch64").unwrap().url,
+            "Playhead-linux-aarch64.AppImage"
+        );
+
+        let x64_only = r#"
+version: 1.0.0-beta.0
+files:
+  - url: Playhead-linux-x86_64.AppImage
+    sha512: x64Hash==
+    size: 1
+path: Playhead-linux-x86_64.AppImage
+sha512: x64Hash==
+"#;
+        let m = parse_manifest(x64_only).unwrap();
+        assert!(select_manifest_file(&m, "linux", "aarch64").is_none());
     }
 
     #[test]
