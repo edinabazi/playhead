@@ -44,12 +44,6 @@ pub fn ease_in_out(p: f32) -> f32 {
     }
 }
 
-/// Runs a little past the end before settling, like a spring.
-pub fn ease_back(p: f32) -> f32 {
-    let (c1, c3) = (1.5, 2.5);
-    1.0 + c3 * (p - 1.0).powi(3) + c1 * (p - 1.0).powi(2)
-}
-
 /// Fades in while rising 16px, starting `delay` into the step.
 pub fn rise(clock: Clock, delay: f32, child: impl IntoElement) -> Div {
     let p = ease_out(clock.at(delay, 0.6));

@@ -5,10 +5,11 @@
 use gpui_kit::{div, prelude::*, px, AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled};
 
 use super::motion::{rise, Clock};
-use super::{mark, nav, strip};
+use super::{nav, strip};
 use crate::features::settings::rows;
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
+use crate::widgets::app_icon::app_icon;
 use crate::widgets::tracked::{tracked, Line};
 
 /// The left and right edge of everything, the strip's included.
@@ -72,22 +73,11 @@ pub fn header(clock: Clock, glyph: Icon, heading: &str, line: Option<SharedStrin
     )
 }
 
-/// The welcomes' header: the app's mark on a big tile, a display title, its line, and a meta
+/// The welcomes' header: the app's icon, a display title, its line, and a meta
 /// line like the player's format line.
 pub fn hero(clock: Clock, heading: &str, line: &str, meta: SharedString) -> Div {
     div()
-        .child(rise(
-            clock,
-            0.0,
-            div()
-                .size(px(120.0))
-                .rounded(px(24.0))
-                .bg(theme::wash())
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(mark::still(68.0)),
-        ))
+        .child(rise(clock, 0.0, app_icon(120.0)))
         .child(rise(clock, 0.08, title(heading, 44.0, 50.0, theme::ink())).mt(px(theme::SPACE_9)))
         .child(rise(
             clock,

@@ -7,6 +7,7 @@ pub mod menu;
 pub use icon::Icon;
 pub use icon_button::IconButton;
 
+pub mod app_icon;
 pub mod artwork;
 pub mod button;
 pub mod chip;
