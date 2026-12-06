@@ -123,6 +123,23 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
                     toggle(cx, |s, on| s.general.beta_updates = on),
                 )
                 .also("beta prerelease channel updates"),
+                Item::new(
+                    "Report a bug",
+                    "Spotted something off? Every report gets 1.0 stable sooner",
+                    row(
+                        text(
+                            "Report a bug",
+                            "Spotted something off? Every report gets 1.0 stable sooner",
+                        ),
+                        Some(
+                            Button::new("report-bug", "Report a bug")
+                                .variant(ButtonVariant::Secondary)
+                                .on_click(|_, _, cx| crate::platform::bug_report::open(cx))
+                                .into_any_element(),
+                        ),
+                    ),
+                )
+                .also("bug issue feedback github beta problem"),
             ],
         ),
         section(

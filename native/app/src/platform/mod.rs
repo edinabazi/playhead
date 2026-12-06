@@ -13,6 +13,7 @@ pub fn file_manager_name() -> &'static str {
 
 pub mod about;
 pub mod airplay;
+pub mod bug_report;
 pub mod deep_link;
 pub mod discord;
 pub mod login_item;

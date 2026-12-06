@@ -23,6 +23,7 @@ actions!(
         Zoom,
         ToggleMiniPlayer,
         BringAllToFront,
+        ReportBug,
     ]
 );
 
@@ -89,6 +90,7 @@ pub fn install(cx: &mut App) {
     cx.on_action(|_: &Minimize, cx| with_window(cx, |window| window.minimize_window()));
     cx.on_action(|_: &Zoom, cx| with_window(cx, |window| window.zoom_window()));
     cx.on_action(|_: &BringAllToFront, cx| cx.activate(true));
+    cx.on_action(|_: &ReportBug, cx| super::bug_report::open(cx));
     cx.bind_keys([
         KeyBinding::new(primary_key!("q"), Quit, None),
         KeyBinding::new(primary_key!("w"), CloseWindow, None),
@@ -137,6 +139,6 @@ pub fn install(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Bring All to Front", BringAllToFront),
         ]),
-        Menu::new("Help"),
+        Menu::new("Help").items([MenuItem::action("Report a Bug…", ReportBug)]),
     ]);
 }
