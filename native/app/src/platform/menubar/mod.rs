@@ -6,14 +6,37 @@ mod panel;
 #[cfg(target_os = "macos")]
 mod status_item;
 
-/// What the icon's tooltip and menu show, to skip AppKit updates that change nothing.
+/// What the icon's tooltip and menu show (here and in the Windows tray), to skip updates that
+/// change nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-struct MenuBarState {
-    title: Option<String>,
-    artist: Option<String>,
-    playing: bool,
-    has_track: bool,
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub(crate) struct MenuBarState {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub playing: bool,
+    pub has_track: bool,
+}
+
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+impl MenuBarState {
+    pub fn of(playback: &crate::stores::PlaybackStore) -> Self {
+        let track = playback.track();
+        Self {
+            title: track.map(|track| track.display_title().to_string()),
+            artist: track.map(|track| track.display_artist().to_string()),
+            playing: playback.is_playing(),
+            has_track: track.is_some(),
+        }
+    }
+
+    /// "Title — Artist", the title alone, or the app's name while nothing is loaded.
+    pub fn tooltip(&self) -> String {
+        match (self.artist.as_deref(), self.title.as_deref()) {
+            (Some(artist), Some(title)) if !artist.is_empty() => format!("{title} — {artist}"),
+            (_, Some(title)) => title.to_string(),
+            _ => "Playhead".to_string(),
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -178,14 +201,7 @@ mod mac {
         }
 
         fn sync(&mut self, cx: &mut Context<Self>) {
-            let playback = self.playback.read(cx);
-            let track = playback.track();
-            let next = MenuBarState {
-                title: track.map(|track| track.display_title().to_string()),
-                artist: track.map(|track| track.display_artist().to_string()),
-                playing: playback.is_playing(),
-                has_track: track.is_some(),
-            };
+            let next = MenuBarState::of(self.playback.read(cx));
             if next != self.last {
                 self.item.update(&next);
                 self.last = next;

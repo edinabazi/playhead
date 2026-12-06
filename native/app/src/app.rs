@@ -286,6 +286,8 @@ impl PlayheadApp {
                         });
                     });
                 });
+                #[cfg(target_os = "windows")]
+                crate::platform::tray::connect(playback.clone(), on_toggle_mini.clone(), cx);
                 let general = library.read(cx).shell().settings.general.clone();
                 crate::platform::menu::set_keep_playing_on_close(general.keep_playing_on_close);
                 let menubar = general.menu_bar_icon.then(|| {

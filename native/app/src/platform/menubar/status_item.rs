@@ -222,12 +222,7 @@ impl StatusItem {
             item.setEnabled(state.has_track);
         }
         if let Some(button) = self.item.button(mtm) {
-            let tooltip = match (state.artist.as_deref(), state.title.as_deref()) {
-                (Some(artist), Some(title)) if !artist.is_empty() => format!("{title} — {artist}"),
-                (_, Some(title)) => title.to_string(),
-                _ => "Playhead".to_string(),
-            };
-            button.setToolTip(Some(&NSString::from_str(&tooltip)));
+            button.setToolTip(Some(&NSString::from_str(&state.tooltip())));
             // SAFETY: NSStatusBarButton's own property: the icon greys out while nothing plays.
             unsafe {
                 let _: () = msg_send![&*button, setAppearsDisabled: !state.playing];
