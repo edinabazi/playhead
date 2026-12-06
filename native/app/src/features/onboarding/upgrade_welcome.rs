@@ -3,7 +3,7 @@
 //! were measured against 0.4 on macOS, on the same library.
 
 use gpui_kit::{
-    div, px, AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window,
+    div, prelude::*, px, AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window,
 };
 
 use super::facts::{self, CameWith};
@@ -12,7 +12,7 @@ use super::{layout, Onboarding};
 use crate::widgets::button::{Button, ButtonSize};
 use crate::theme::{self, TextStyle, TypeStyled};
 
-const TABLE_W: f32 = 420.0;
+const TABLE_W: f32 = 480.0;
 
 /// One line of the table: what's measured, 0.4's number, 1.0's, and the unit.
 struct Measure {
@@ -49,31 +49,40 @@ fn with_unit(value: f32, unit: &str) -> SharedString {
 }
 
 
-/// One measure, biggest first: 1.0's number counting down to where it is now, what it is, and
-/// 0.4's number under it. Space alone sets the three apart.
+/// One measure, read top to bottom: what it is, 1.0's number counting down to where it is now,
+/// and 0.4's number under it. The number is the only thing in ink.
 fn measure(clock: Clock, index: usize, measure: &Measure) -> impl IntoElement {
     let delay = 0.3 + index as f32 * 0.07;
     let p = ease_out(clock.at(delay + 0.2, 1.4));
     let value = measure.was + (measure.now - measure.was) * p;
-    rise(
+    let cell = div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .py(px(theme::SPACE_7))
+        .when(index > 0, |cell| cell.border_l_1().border_color(theme::hairline()));
+    cell.child(rise(
         clock,
         delay,
         div()
             .flex()
             .flex_col()
             .items_center()
-            .child(layout::title(&with_unit(value, measure.unit), 30.0, 36.0, theme::ink()))
-            .child(div().mt(px(theme::SPACE_2)).text_style(TextStyle::Body).child(measure.label))
+            .child(div().text_style(TextStyle::Footnote).text_color(theme::muted()).child(measure.label))
+            .child(div().mt(px(theme::SPACE_3)).child(layout::title(&with_unit(value, measure.unit), 30.0, 36.0, theme::ink())))
             .child(
                 div()
-                    .text_style(TextStyle::Footnote)
+                    .mt(px(theme::SPACE_2))
+                    .text_style(TextStyle::Caption)
                     .text_color(theme::muted())
                     .child(SharedString::from(format!("was {}", with_unit(measure.was, measure.unit)))),
             ),
-    )
+    ))
 }
 
-/// 1.0 against 0.4: three numbers side by side under a quiet label, all centred.
+/// 1.0 against 0.4: three numbers side by side in one quiet panel, with what they're measured
+/// against under it.
 fn table(clock: Clock) -> impl IntoElement {
     div()
         .flex_none()
@@ -81,24 +90,22 @@ fn table(clock: Clock) -> impl IntoElement {
         .flex()
         .flex_col()
         .items_center()
-        .child(rise(clock, 0.22, layout::label_centred("Against 0.4")))
         .child(
             div()
                 .w_full()
-                .mt(px(theme::SPACE_5))
-                .grid()
-                .grid_cols(3)
-                .gap(px(theme::SPACE_8))
+                .flex()
+                .rounded(px(theme::RADIUS_LG))
+                .bg(theme::wash_tint())
                 .children(MEASURES.iter().enumerate().map(|(index, m)| measure(clock, index, m))),
         )
         .child(rise(
             clock,
             0.55,
             div()
-                .mt(px(theme::SPACE_9))
+                .mt(px(theme::SPACE_5))
                 .text_style(TextStyle::Caption)
                 .text_color(theme::muted())
-                .child("Measured on a Mac, same library"),
+                .child("Compared with 0.4, measured on a Mac with the same library"),
         ))
 }
 
@@ -132,11 +139,11 @@ pub fn welcome(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> A
                 .flex_col()
                 .items_center()
                 .child(layout::hero(clock, "Playhead 1.0", "Same library, whole new player", Some(came_line(&came))))
-                .child(div().mt(px(theme::SPACE_9 + theme::SPACE_9)).child(table(clock)))
+                .child(div().mt(px(theme::SPACE_9 + theme::SPACE_6)).child(table(clock)))
                 .child(rise(
                     clock,
                     0.6,
-                    div().mt(px(theme::SPACE_9 + theme::SPACE_9)).child(
+                    div().mt(px(theme::SPACE_9 + theme::SPACE_6)).child(
                         Button::new("onboarding-start", "See what's new")
                             .size(ButtonSize::Large)
                             .on_click(cx.listener(|this, _, _, cx| this.next(cx))),

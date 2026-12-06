@@ -143,12 +143,6 @@ pub fn label(text: &'static str) -> Div {
         .child(text)
 }
 
-/// The quiet label, centred over something centred.
-pub fn label_centred(text: &'static str) -> Div {
-    label(text).justify_center()
-}
-
-
 /// One settings row: what it is, a line about it, and its control.
 pub fn row(title: &str, line: &str, control: impl IntoElement) -> AnyElement {
     rows::row(rows::text(title.to_string(), line.to_string()), Some(control.into_any_element()))
