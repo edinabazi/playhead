@@ -77,7 +77,7 @@ pub fn header(clock: Clock, glyph: Icon, heading: &str, line: Option<SharedStrin
 /// line like the player's format line.
 pub fn hero(clock: Clock, heading: &str, line: &str, meta: SharedString) -> Div {
     div()
-        .child(rise(clock, 0.0, app_icon(120.0)))
+        .child(rise(clock, 0.0, app_icon(80.0)))
         .child(rise(clock, 0.08, title(heading, 44.0, 50.0, theme::ink())).mt(px(theme::SPACE_9)))
         .child(rise(
             clock,
