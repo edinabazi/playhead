@@ -4,11 +4,59 @@
 
 > **Beta note:** Playhead 1.0 is a full native Rust + GPUI rewrite (no Electron). macOS (`arm64` + `x64`) is tested; **Windows and Linux builds have not been thoroughly tested yet** — if anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Every report helps get 1.0 stable sooner. Your existing library and settings remain compatible with 0.4.
 
-### New
+### A whole new Playhead
 
-- **Native Rust + GPUI app:** Dramatically lower memory usage, instant startup, GPU-accelerated rendering, and native self-updater with opt-in beta channel.
-- **Full SoundCloud parity:** Waveform peaks, timed comments + composer, search in Cmd/Ctrl+K, like sync, auto-station related tracks, playlist CRUD/reorder, and collection visibility picker.
-- **Skipped hidden/AppleDouble junk:** Automatically skips macOS `._*` AppleDouble files, hidden dotfiles/folders, and `__MACOSX` folders, and prunes any legacy ones on launch.
+- **Native from top to bottom:** Electron is gone. Playhead 1.0 is written in Rust and drawn on the GPU, so it opens instantly, stays light on memory even at 100,000 tracks, and downloads at around 15 MB instead of 150.
+- **Your library comes with you:** Tracks, playlists, tags, markers, settings and your last session carry over from 0.4 untouched, and a short welcome shows what's new for you.
+- **A fresh look, light or dark:** A calmer, monochrome design with a floating sidebar card, and a new light theme alongside dark. Auto follows your system.
+- **Updates itself:** A native self-updater installs new versions in place, with an opt-in beta channel.
+- **Settings you can search:** Reorganized panes, new ones for Library health and DJ, a search field that finds any option, and changes that save as you make them.
+- **Only the tools you want:** Turn the lyrics, equalizer, level meters or the whole Sound panel off, and the player makes room.
+
+### Listen anywhere
+
+- **Your network music, in your library:** Play from Jellyfin, Subsonic and Navidrome, WebDAV and SMB shares, or a direct stream URL. Tracks on slow network or external drives get a local copy behind the scenes, so playback doesn't stutter.
+- **Cast to your speakers:** Send music to AirPlay 2 speakers, Apple TVs and HomePods, multi-room included (macOS), or to DLNA and UPnP speakers on your network.
+- **Mini player and menu bar player:** A compact 400×288 mini player that can stay on top, and on macOS a menu bar player with the cover, a waveform to seek, the transport, volume and what's up next.
+- **Gapless, sample-accurate playback:** Albums flow without gaps (encoder delay and padding are trimmed for AAC, Opus, MP3 and Vorbis), seeks land exactly where you click, and crossfade is there when you want it.
+- **CUE sheets:** Single-file albums split into their tracks, including EAC's multi-file layout and older text encodings.
+- **DSD:** DSD64 to DSD512 plays through a high-quality conversion filter, or goes out untouched as DoP to a DAC that supports it (macOS).
+- **Recently Played:** A history of what you've played, counted once a track has had 30 seconds (or half of a short one), with settings for when a play counts and a way to clear it.
+- **Pause when headphones unplug:** Playback stops when your output disconnects instead of switching to the speakers.
+- **Jump to what's playing:** Click the cover, use Show in List or press ⌘J/Ctrl+J to bring the playing track into view, even from another folder.
+- **Double-click your way:** Choose whether double-clicking a track plays from there, plays it next or adds it to the queue.
+
+### Sound
+
+- **Parametric equalizer:** Shape the sound on a live curve: drag bands, scroll to set Q, double-click to add or reset, and fine-tune each band's frequency, gain and Q. Import AutoEQ headphone profiles, save presets, and keep a separate curve for each output device. A clip warning offers a one-click fix.
+- **Bit-perfect output:** Exclusive access, automatic sample-rate switching and the DAC's deepest format get your files to the DAC untouched (macOS). Click the format line to see the Signal Path: every stage from file to hardware, and whether it's bit-perfect.
+- **Crossfeed:** Natural speaker-like imaging on headphones, based on libbs2b.
+- **Cleaner processing:** A look-ahead limiter that never clips, band changes that glide instead of clicking, ReplayGain that uses track peaks, high-quality resampling at every ratio, and a choice of output device.
+- **Memory play:** Load local tracks into memory before they play, for listeners who want the disk out of the way.
+
+### For DJs
+
+- **Hot cues 1–8:** Set and trigger numbered hot cues from the keyboard. They travel to and from rekordbox in XML, with names and colours.
+- **Harmonic and BPM matching:** Highlight or filter the track list to the tracks that mix with the one playing: compatible keys on the Camelot wheel, and tempos within range, half and double time included.
+- **Beat jump and bar loops:** Jump 8 or 16 bars with [ and ], loop 4 bars with O, and halve or double the loop with - and =.
+- **A DJ pane in Settings:** Key notation (Camelot, Open Key, musical or both), loop and jump sizes, a BPM range that corrects half- and double-time readings, a default folder for rekordbox and Traktor exports, and switches for the DJ keys.
+- **Tempo that shows its work:** The Sound panel shows the tempo change alongside the resulting BPM and key.
+
+### Library care
+
+- **Library health:** A Settings pane that counts duplicates, missing files and suspect lossless files in the background and opens the fix for each.
+- **Duplicates, sorted:** One card per song with the best copy marked first, and Keep Best moves the others to the Trash or Recycle Bin so they don't come back on the next scan.
+- **Find missing files:** Missing tracks are grouped by folder, each with Locate, and tracks on a drive that isn't plugged in are kept safe instead of removed.
+- **Spot fake lossless:** A lossless check finds FLAC, WAV, AIFF and ALAC files made from lossy sources or upsampled, and duplicates never pick one as the best copy.
+- **Spectrogram:** Right-click any track to see its full spectrogram, with the lossless verdict marked on it.
+- **Analysis in the background:** BPM and loudness are measured as tracks load, keys show in the list, and one click analyzes everything that's missing.
+- **Cleaner scans:** Skip folders by name, use cover.jpg or folder.jpg when a file has no artwork, and leave out hidden files, macOS `._*` files and `__MACOSX` folders (any already in the library are removed on launch).
+- **Drag and drop everywhere:** Drag tracks onto playlists and tags or into the queue, reorder playlists and sidebar groups, resize columns by their edges, and drag the sidebar wider.
+
+### Everything from 0.4, rebuilt
+
+- **SoundCloud, all of it:** Waveforms, timed comments and the comment composer, search in ⌘K/Ctrl+K, like sync, related-track stations, playlist editing and reordering, and the choice of collections to show.
+- **The rest you rely on:** Last.fm scrobbling and love sync, Discord presence, synced lyrics with live reload, waveform markers, smart playlists, folder watching, library backups, the sleep timer, level meters and playlist import and export in every format 0.4 supported.
 
 ### Windows & Linux
 
