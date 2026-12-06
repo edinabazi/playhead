@@ -89,8 +89,13 @@ pub struct TrackList {
     /// The row dragged tracks would land next to, while a playlist is reordered.
     pub(super) drop_target: Option<(String, DropEdge)>,
     bars: BarsTicker,
+    /// A track to reveal once a list that's still loading holds it, and until when to wait.
+    pending_reveal: Option<(String, std::time::Instant)>,
     _observe: [Subscription; 3],
 }
+
+/// How long a reveal waits for a list that's still loading (a SoundCloud collection).
+const REVEAL_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl EventEmitter<TrackListEvent> for TrackList {}
 
@@ -99,7 +104,10 @@ impl TrackList {
         let library = store.read(cx).library().clone();
         let integrations = store.read(cx).integrations().clone();
         let observe = [
-            cx.observe(&store, |_, _, cx| cx.notify()),
+            cx.observe(&store, |this, _, cx| {
+                this.retry_pending_reveal(cx);
+                cx.notify();
+            }),
             cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe(&integrations, |_, _, cx| cx.notify()),
         ];
@@ -114,6 +122,7 @@ impl TrackList {
             title_width: None,
             drop_target: None,
             bars: BarsTicker::default(),
+            pending_reveal: None,
             _observe: observe,
         }
     }
@@ -166,6 +175,26 @@ impl TrackList {
                 .scroll_to_item(index, gpui_kit::ScrollStrategy::Center);
         }
         index.is_some()
+    }
+
+    /// Reveals a track now, or as soon as the list (still loading) holds it, for a short while.
+    pub fn reveal_when_loaded(&mut self, track_id: &str, cx: &mut Context<Self>) {
+        self.pending_reveal = None;
+        if !self.reveal(track_id, true, cx) {
+            self.pending_reveal = Some((
+                track_id.to_string(),
+                std::time::Instant::now() + REVEAL_WAIT,
+            ));
+        }
+    }
+
+    fn retry_pending_reveal(&mut self, cx: &mut Context<Self>) {
+        let Some((track_id, until)) = self.pending_reveal.clone() else {
+            return;
+        };
+        if std::time::Instant::now() > until || self.reveal(&track_id, true, cx) {
+            self.pending_reveal = None;
+        }
     }
 
     /// Moves list selection by `delta` rows (↑/↓, ⇧↑/⇧↓) without changing playback, scrolling

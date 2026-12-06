@@ -225,6 +225,22 @@ impl IntegrationsStore {
         self.soundcloud_loading_collection.as_deref() == Some(collection_id)
     }
 
+    /// A loaded SoundCloud list holding `track_id`: the sidebar's collections first, in their
+    /// order, then any other loaded list (search results, stations).
+    pub fn soundcloud_collection_holding(&self, track_id: &str) -> Option<String> {
+        let holds = |cid: &str| {
+            self.soundcloud_tracks
+                .get(cid)
+                .is_some_and(|tracks| tracks.iter().any(|t| t.id == track_id))
+        };
+        if let Some(c) = self.soundcloud_collections.iter().find(|c| holds(&c.id)) {
+            return Some(c.id.clone());
+        }
+        let mut others: Vec<&String> = self.soundcloud_tracks.keys().collect();
+        others.sort();
+        others.into_iter().find(|cid| holds(cid)).cloned()
+    }
+
     pub fn soundcloud_track(&self, track_id: &str) -> Option<&LibraryTrack> {
         self.soundcloud_track_index.get(track_id)
     }

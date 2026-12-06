@@ -16,7 +16,7 @@ pub use look::follow as follow_theme;
 pub use metrics::*;
 pub use palette::{
     alpha, brand, card, danger, faint, frame, glass, ground, hairline, hover_tint, ink,
-    line_strong, marker_color, muted, on_brand, on_ink, palette_for, scrim, segment_thumb, segment_track,
-    shadow_floating, shadow_overlay, shadow_raised, wash, wash_tint,
+    line_strong, marker_color, muted, on_brand, on_ink, palette_for, scrim, segment_thumb,
+    segment_track, shadow_floating, shadow_overlay, shadow_raised, soundcloud, wash, wash_tint,
 };
 pub use typography::{TextStyle, TypeStyled};

@@ -855,32 +855,12 @@ pub fn resolve_stream(
     transcodings: &[SoundCloudTranscoding],
 ) -> Result<ResolvedStream> {
     let token = refresh_session(state_path, false)?;
-    let encoded_id = percent_encode_segment(track_id_or_urn);
-
-    // Build candidate resolution endpoints: `/tracks/{id}/streams`, progressive transcodings,
-    // `stream_url`, then HLS transcodings.
-    let mut candidates: Vec<String> = Vec::new();
-    candidates.push(format!("{API_ROOT}/tracks/{encoded_id}/streams"));
-    for t in transcodings {
-        if !t.snipped && t.protocol.as_deref() == Some("progressive") {
-            candidates.push(t.url.clone());
-        }
-    }
-    if let Some(url) = stream_url.filter(|u| !u.is_empty()) {
-        candidates.push(url.to_string());
-    }
-    for t in transcodings {
-        if !t.snipped && t.protocol.as_deref() == Some("hls") {
-            candidates.push(t.url.clone());
-        }
-    }
-    for t in transcodings {
-        candidates.push(t.url.clone());
-    }
+    let candidates = stream_candidates(track_id_or_urn, stream_url, transcodings);
 
     let mut seen = HashSet::new();
     let mut hls_fallback: Option<String> = None;
     let mut last_err = None;
+    let mut saw_preview = false;
 
     for endpoint in candidates {
         if !seen.insert(endpoint.clone()) {
@@ -888,6 +868,12 @@ pub fn resolve_stream(
         }
         match resolve_stream_endpoint(&endpoint, &token, track_authorization) {
             Ok(Some(resolved_url)) => {
+                // A 30-second preview is never the track: keep looking for the full stream
+                // (usually HLS now that SoundCloud serves few full progressive MP3s).
+                if is_preview_url(&resolved_url) {
+                    saw_preview = true;
+                    continue;
+                }
                 if is_hls_url(&resolved_url) {
                     if hls_fallback.is_none() {
                         hls_fallback = Some(resolved_url);
@@ -914,9 +900,41 @@ pub fn resolve_stream(
         return Ok(ResolvedStream::LocalFile(local_path));
     }
 
+    if saw_preview {
+        return Err(CoreError::Other(
+            "SoundCloud only offers a 30-second preview of this track.".into(),
+        ));
+    }
+
     Err(last_err.unwrap_or_else(|| {
         CoreError::Other("SoundCloud did not provide a playable stream for this track.".into())
     }))
+}
+
+/// The endpoints to try for a track's stream, best first: the `/streams` API, then the track's
+/// full (not snipped) progressive and HLS transcodings around its `stream_url`. Snipped
+/// transcodings are SoundCloud's 30-second previews and are left out.
+fn stream_candidates(
+    track_id_or_urn: &str,
+    stream_url: Option<&str>,
+    transcodings: &[SoundCloudTranscoding],
+) -> Vec<String> {
+    fn full(transcodings: &[SoundCloudTranscoding], protocol: &str) -> Vec<String> {
+        transcodings
+            .iter()
+            .filter(|t| !t.snipped && !is_preview_url(&t.url))
+            .filter(|t| t.protocol.as_deref() == Some(protocol))
+            .map(|t| t.url.clone())
+            .collect()
+    }
+    let mut candidates = vec![format!(
+        "{API_ROOT}/tracks/{}/streams",
+        percent_encode_segment(track_id_or_urn)
+    )];
+    candidates.extend(full(transcodings, "progressive"));
+    candidates.extend(stream_url.filter(|u| !u.is_empty()).map(str::to_string));
+    candidates.extend(full(transcodings, "hls"));
+    candidates
 }
 
 fn resolve_stream_endpoint(
@@ -1008,14 +1026,22 @@ fn choose_progressive_first(data: &StreamResponse) -> Option<String> {
             return Some(url.to_string());
         }
     }
-    if let Some((_, url)) = collection_hls.iter().find(|(snipped, _)| !snipped) {
+    if let Some((_, url)) = collection_hls
+        .iter()
+        .find(|(snipped, u)| !snipped && !is_preview_url(u))
+    {
         return Some(url.clone());
     }
-    // 3. Preview fallback.
-    data.preview_mp3_128_url
-        .clone()
-        .or_else(|| collection_progressive.into_iter().next().map(|(_, u)| u))
-        .or_else(|| collection_hls.into_iter().next().map(|(_, u)| u))
+    // 3. Only a preview: returned so the caller can tell the track has no full stream here (it
+    //    skips any preview URL). A snipped entry whose URL doesn't say so is dropped instead, so
+    //    it can never be mistaken for the full track.
+    data.preview_mp3_128_url.clone().or_else(|| {
+        collection_progressive
+            .into_iter()
+            .chain(collection_hls)
+            .find(|(snipped, url)| *snipped && is_preview_url(url))
+            .map(|(_, url)| url)
+    })
 }
 
 fn download_hls_to_temp(track_key: &str, m3u8_url: &str) -> Result<PathBuf> {
@@ -1295,6 +1321,75 @@ mod tests {
         let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
         let expected = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
         assert_eq!(create_code_challenge(verifier), expected);
+    }
+
+    fn transcoding(url: &str, protocol: &str, snipped: bool) -> SoundCloudTranscoding {
+        SoundCloudTranscoding {
+            url: url.into(),
+            protocol: Some(protocol.into()),
+            snipped,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn stream_candidates_leave_out_snipped_previews() {
+        let transcodings = [
+            transcoding(
+                "https://api-v2.soundcloud.com/media/t/a/preview/hls",
+                "hls",
+                true,
+            ),
+            transcoding(
+                "https://api-v2.soundcloud.com/media/t/b/preview/progressive",
+                "progressive",
+                true,
+            ),
+            transcoding(
+                "https://api-v2.soundcloud.com/media/t/c/stream/hls",
+                "hls",
+                false,
+            ),
+        ];
+        let candidates = stream_candidates("soundcloud:tracks:1", None, &transcodings);
+        assert_eq!(
+            candidates,
+            vec![
+                format!("{API_ROOT}/tracks/soundcloud%3Atracks%3A1/streams"),
+                "https://api-v2.soundcloud.com/media/t/c/stream/hls".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_full_hls_stream_beats_a_preview_mp3() {
+        let data: StreamResponse = serde_json::from_str(
+            r#"{
+                "http_mp3_128_url": "https://cf-preview-media.sndcdn.com/abc.128.mp3",
+                "preview_mp3_128_url": "https://cf-preview-media.sndcdn.com/abc.128.mp3",
+                "hls_aac_160_url": "https://cf-hls-media.sndcdn.com/playlist/abc.aac/playlist.m3u8"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            choose_progressive_first(&data).as_deref(),
+            Some("https://cf-hls-media.sndcdn.com/playlist/abc.aac/playlist.m3u8")
+        );
+    }
+
+    #[test]
+    fn a_preview_only_response_is_marked_as_one() {
+        let data: StreamResponse = serde_json::from_str(
+            r#"{
+                "collection": [
+                    {"url": "https://api-v2.soundcloud.com/media/t/a/preview/hls",
+                     "snipped": true, "format": {"protocol": "hls"}}
+                ]
+            }"#,
+        )
+        .unwrap();
+        let chosen = choose_progressive_first(&data).unwrap();
+        assert!(is_preview_url(&chosen));
     }
 
     #[test]

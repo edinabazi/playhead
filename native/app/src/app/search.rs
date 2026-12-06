@@ -142,25 +142,32 @@ fn pick(
 
 impl PlayheadApp {
     /// Selects a track in the list and scrolls to it. When the list on screen doesn't hold it,
-    /// switches to the track's folder (or the whole library) first, the way search does.
+    /// switches to the track's folder (or the whole library) first, the way search does; a
+    /// SoundCloud track switches to the SoundCloud list it was played from.
     pub(super) fn show_in_list(&mut self, id: &str, cx: &mut Context<Self>) {
         let Ok(views) = &self.views else { return };
         let (library, tracks) = (views.library.clone(), views.tracks.clone());
         if tracks.update(cx, |tracks, cx| tracks.reveal(id, true, cx)) {
             return;
         }
-        let Ok(Some(track)) = library.read(cx).store().track(id) else {
-            return;
+        let source = match library.read(cx).store().track(id) {
+            Ok(Some(track)) => {
+                let mode = library.read(cx).shell().settings.library.mode;
+                search::source_for_track(mode, &track)
+            }
+            _ => {
+                let Some(source) = soundcloud_source_for(id, &library, &views.integrations, cx)
+                else {
+                    return;
+                };
+                source
+            }
         };
-        let mode = library.read(cx).shell().settings.library.mode;
-        let source = search::source_for_track(mode, &track);
         library.update(cx, |library, cx| library.select(source, cx));
-        // The list reloads for the new source after this update; scroll once it has.
-        cx.defer(move |cx| {
-            tracks.update(cx, |tracks, cx| {
-                tracks.reveal(&track.id, true, cx);
-            })
-        });
+        // The list reloads for the new source after this update (a SoundCloud list may still be
+        // loading); scroll once it holds the track.
+        let id = id.to_string();
+        cx.defer(move |cx| tracks.update(cx, |tracks, cx| tracks.reveal_when_loaded(&id, cx)));
     }
 
     pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -186,4 +193,32 @@ impl PlayheadApp {
             cx.new(|cx| SearchDialog::new(library, integrations, title, on_pick, window, cx));
         self.show_dialog(dialog, window, cx);
     }
+}
+
+/// The SoundCloud list to show a SoundCloud track in: the one the queue was started from when
+/// it holds the track (or hasn't loaded yet), else any loaded list that holds it.
+fn soundcloud_source_for(
+    id: &str,
+    library: &Entity<LibraryStore>,
+    integrations: &Entity<IntegrationsStore>,
+    cx: &App,
+) -> Option<SelectedSource> {
+    let integrations = integrations.read(cx);
+    let queued = library
+        .read(cx)
+        .shell()
+        .settings
+        .session
+        .queue
+        .source
+        .as_ref()
+        .filter(|source| source.kind == SourceType::Soundcloud)
+        .and_then(|source| source.id.clone())
+        .filter(|cid| {
+            integrations
+                .soundcloud_tracks_for(cid)
+                .is_none_or(|tracks| tracks.iter().any(|t| t.id == id))
+        });
+    let cid = queued.or_else(|| integrations.soundcloud_collection_holding(id))?;
+    Some(SelectedSource::new(SourceType::Soundcloud, Some(cid)))
 }
