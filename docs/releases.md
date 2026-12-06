@@ -1,9 +1,65 @@
 # Release Setup
 
+## Playhead 1.0 (native, `gpui-rewrite`)
+
+1.0 builds come from `.github/workflows/gpui-release.yml`. **Never push a `v1.*` tag yourself.**
+0.4's updater (with beta updates on) takes the newest tag in the repository's release feed as soon
+as it exists and asks it for `beta-mac.yml`; a tag pushed before its release is published makes
+beta updates fail silently for every 0.4 user until it is. The workflow therefore creates no tag:
+the draft release names its tag and commit, and GitHub creates the tag when you publish the draft.
+
+### Cutting a release
+
+1. **Get it working locally first.** Build and try the change on your own machine before using CI
+   (a local release build takes under a minute; CI takes 20+):
+
+   ```bash
+   cd native && cargo build --release -p playhead-app
+   cd .. && bash scripts/packaging/package-mac.sh --arch arm64 \
+     --binary native/target/release/Playhead --version <version> --out release/local --sign
+   ```
+
+   `--sign` uses the Developer ID certificate in the login keychain, so the build keeps keychain
+   access (the SoundCloud login, for one). The result is `release/local/Playhead-mac-arm64.dmg`.
+2. **Bump the version** in `native/app/Cargo.toml` (`1.0.0-beta.N`), let `Cargo.lock` follow, and
+   add a `## <version>` section at the top of `CHANGELOG.md`. That section becomes the release notes.
+   Run `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` in
+   `native/`, then commit and push to `gpui-rewrite`.
+3. **Start the release build:**
+
+   ```bash
+   gh workflow run gpui-release.yml --ref gpui-rewrite -f publish_release=true
+   ```
+
+   The version defaults to `native/app/Cargo.toml`. It builds macOS (arm64 + x64, signed and
+   notarized), Windows and Linux (x86_64 + aarch64), then creates a **draft** prerelease with every
+   file and the update manifests (`beta-mac.yml`, `beta.yml`, `beta-linux.yml` for betas).
+4. **Review the draft** on GitHub (notes, files), then **publish** it. Publishing creates the tag;
+   from that moment 0.4.1 users with beta updates on and earlier 1.0 betas are offered the update.
+   Homebrew skips prereleases, and `releases/latest` keeps pointing at the newest stable release.
+
+### Other runs
+
+- **Test build without a release:** leave `publish_release` off; the files are on the run page
+  under Artifacts. Give it a version between releases (e.g. `-f version=1.0.0-beta.2.1`) so the
+  updater still offers the next real one.
+- **Some platforms only:** `-f platforms=mac` (or `windows`, `linux`, comma-separated). With
+  `publish_release`, only those platforms' files on the draft are replaced.
+- **Rebuilding a published release** moves its existing tag to the commit that was built.
+
+### Runners
+
+The macOS job runs on Avrea (`avrea-macos-latest-8-vcpu`, billed per minute; the Avrea GitHub app
+must stay installed on the repository). Set the repository variable `MAC_RUNNER` to `macos-latest`
+to build on GitHub's free runner instead. Everything else runs on GitHub's runners, free for this
+public repository. Caches are kept per branch, so the first run on a new ref is slow.
+
+## Playhead 0.4 (Electron, `main`)
+
 Playhead builds GitHub Releases from `main` when `package.json` contains a version that does not
 already have a matching Git tag.
 
-## Version Flow
+### Version Flow
 
 1. Update `package.json` and `package-lock.json` to the next version, add a matching `## <version>`
    entry to `CHANGELOG.md`, and update the in-app notes in `update-messages.tsx`.
@@ -17,7 +73,7 @@ Published releases are required for in-app updates. Installed apps check the Git
 download newer versions in the background, and show an **Update** button when the update is ready to
 install.
 
-## Assets
+### Assets
 
 - macOS Apple Silicon: `Playhead-mac-arm64.dmg` and `Playhead-mac-arm64.zip`
 - macOS Intel: `Playhead-mac-x64.dmg` and `Playhead-mac-x64.zip`
@@ -33,7 +89,7 @@ The updater is disabled in development and only runs from packaged apps. To test
 and install an older packaged version, publish a newer GitHub Release, then launch the older app and
 wait for the **Update** button.
 
-## GitHub Configuration
+### GitHub Configuration
 
 - `GITHUB_TOKEN`: provided automatically by GitHub Actions.
 - `MACOS_CERTIFICATE`: base64-encoded `.p12` export of the Developer ID Application certificate.
@@ -53,7 +109,7 @@ Do not inject Last.fm or SoundCloud provider secrets into release builds. `LASTF
 `SOUNDCLOUD_CLIENT_SECRET` live on the integrations broker only; see
 [`docs/integrations-broker.md`](integrations-broker.md).
 
-## macOS Signing Secrets
+### macOS Signing Secrets
 
 Export the signing certificate from Keychain Access:
 
@@ -86,7 +142,7 @@ https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-x8
 https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-amd64.deb
 ```
 
-## Local Builds
+### Local Builds
 
 ```bash
 npm run dist
