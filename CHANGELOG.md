@@ -10,6 +10,15 @@
 - **Full SoundCloud parity:** Waveform peaks, timed comments + composer, search in Cmd/Ctrl+K, like sync, auto-station related tracks, playlist CRUD/reorder, and collection visibility picker.
 - **Skipped hidden/AppleDouble junk:** Automatically skips macOS `._*` AppleDouble files, hidden dotfiles/folders, and `__MACOSX` folders, and prunes any legacy ones on launch.
 
+### Windows & Linux
+
+- **Playback from the tray:** Play, pause, skip and open the mini player straight from the Windows tray icon, without bringing the window back.
+- **A window that fits in:** Windows 11-style minimise, maximise and close buttons on a full-height window, and a proper title bar on GNOME Wayland, where the desktop draws none.
+- **One Playhead, always in front:** Launching it again or opening a `playhead://` link brings the running window forward instead of starting a second copy.
+- **SoundCloud sign-in from AppImage and tar.gz:** Linux builds register `playhead://` links on first launch, so signing in lands back in the app.
+- **Mini player on top, open at login, Recycle Bin:** The mini player floats above other windows on Windows, Playhead can start with Windows or your Linux desktop, and Move to Trash uses the Recycle Bin.
+- **Its own taskbar identity:** Pinned shortcuts, the taskbar icon and media controls all group under Playhead on Windows.
+
 ## 0.4.0
 
 ### New
