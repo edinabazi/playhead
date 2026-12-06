@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0-beta.1
+
+> **Beta note:** Playhead 1.0 is a full native Rust + GPUI rewrite (no Electron). macOS (`arm64` + `x64`) is tested; **Windows and Linux builds have not been thoroughly tested yet** — please report any layout, tray, or playback issues. Your existing library and settings remain compatible with 0.4.
+
+### New
+
+- **Native Rust + GPUI app:** Dramatically lower memory usage, instant startup, GPU-accelerated rendering, and native self-updater with opt-in beta channel.
+- **Full SoundCloud parity:** Waveform peaks, timed comments + composer, search in Cmd/Ctrl+K, like sync, auto-station related tracks, playlist CRUD/reorder, and collection visibility picker.
+- **Skipped hidden/AppleDouble junk:** Automatically skips macOS `._*` AppleDouble files, hidden dotfiles/folders, and `__MACOSX` folders, and prunes any legacy ones on launch.
+
 ## 0.4.0
 
 ### New
