@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.0-beta.2
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### SoundCloud, the whole track
+
+- **Full tracks, start to finish:** SoundCloud tracks play their full length again instead of stopping at 0:29. They start in about two seconds, and a track you've played before starts instantly.
+- **Show in List finds SoundCloud tracks:** Show in List, ⌘J/Ctrl+J and clicking the cover jump to a SoundCloud track in the list you played it from, waiting for that list to load if it has to.
+- **The SoundCloud badge is back:** SoundCloud tracks wear the orange SoundCloud badge on the player's cover, as they did in 0.4.
+
+### Fixes
+
+- **Quieter in the background:** Playhead no longer sends an anonymous usage event on almost every playback update when Last.fm isn't connected. (Usage data stays anonymous and can be turned off in Settings.)
+- **Easier to diagnose a blank window:** Starting Playhead with `RUST_LOG=info` now logs which graphics adapters it found and why one failed, and a launch that only brings an already-open window forward says so.
+
 ## 1.0.0-beta.1
 
 > **Beta note:** Playhead 1.0 is a full native Rust + GPUI rewrite (no Electron). macOS (`arm64` + `x64`) is tested; **Windows and Linux builds have not been thoroughly tested yet** — if anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Every report helps get 1.0 stable sooner. Your existing library and settings remain compatible with 0.4.

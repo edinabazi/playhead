@@ -840,12 +840,6 @@ impl IntegrationsStore {
     fn on_playback_changed(&mut self, cx: &mut Context<Self>) {
         if !self.lastfm.connected {
             self.scrobble = None;
-        crate::telemetry::track(
-            &self.library,
-            "integration_disconnected",
-            crate::telemetry::props([("provider", serde_json::Value::from("lastfm"))]),
-            cx,
-        );
             return;
         }
         let Some(playback_entity) = self.playback.clone() else {
@@ -862,12 +856,6 @@ impl IntegrationsStore {
         };
         let Some(track) = track else {
             self.scrobble = None;
-        crate::telemetry::track(
-            &self.library,
-            "integration_disconnected",
-            crate::telemetry::props([("provider", serde_json::Value::from("lastfm"))]),
-            cx,
-        );
             return;
         };
         let scrobbling_enabled = self
@@ -886,12 +874,6 @@ impl IntegrationsStore {
         if switched {
             let Some(payload) = track_to_lastfm_payload(&track) else {
                 self.scrobble = None;
-        crate::telemetry::track(
-            &self.library,
-            "integration_disconnected",
-            crate::telemetry::props([("provider", serde_json::Value::from("lastfm"))]),
-            cx,
-        );
                 return;
             };
             self.scrobble = Some(ScrobbleTracker {
