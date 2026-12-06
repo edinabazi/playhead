@@ -1,16 +1,14 @@
-//! "How do you listen?": four cards, any number picked. On the upgrade flow the guessed ones
-//! carry a tag.
+//! "How do you listen?": the four listener types as rows of a track list. Picking one loves it,
+//! the way a track is loved; any number can be. On the upgrade the guessed ones say so.
 
-use gpui_kit::{
-    div, prelude::*, px, App, FontWeight, IntoElement, ParentElement, SharedString, Styled,
-    Window,
-};
-use playhead_model::onboarding::Listener;
+use gpui_kit::{div, prelude::*, px, AnyElement, Context, IntoElement, ParentElement, SharedString, Styled};
+use playhead_model::onboarding::{Flow, Listener};
 
-use super::motion::{rise, Clock};
+use super::motion::rise;
+use super::rows::{row, tile, Number, Row};
+use super::{layout, nav, upgrade_flow, Onboarding};
 use crate::theme::{self, TextStyle, TypeStyled};
-use crate::widgets::icon::{icon, icon_stroke, Icon};
-use crate::window::no_drag;
+use crate::widgets::icon::{icon, Icon};
 
 pub struct Copy {
     pub title: &'static str,
@@ -20,132 +18,66 @@ pub struct Copy {
 
 pub fn copy(listener: Listener) -> Copy {
     match listener {
-        Listener::Casual => Copy {
-            title: "I just want to listen",
-            line: "Albums, playlists, shuffle",
-            icon: Icon::Music,
-        },
-        Listener::Audiophile => Copy {
-            title: "I'm picky about sound",
-            line: "Lossless files and a proper DAC",
-            icon: Icon::AudioWaveform,
-        },
-        Listener::Dj => Copy {
-            title: "I DJ",
-            line: "Hot cues, loops, keys and BPM",
-            icon: Icon::Disc,
-        },
-        Listener::Collector => Copy {
-            title: "I'm sorting a big collection",
-            line: "Years of rips across many folders",
-            icon: Icon::FolderSearch,
-        },
+        Listener::Casual => Copy { title: "I just want to listen", line: "Albums, playlists, shuffle", icon: Icon::Music },
+        Listener::Audiophile => Copy { title: "I'm picky about sound", line: "Lossless files and a proper DAC", icon: Icon::AudioWaveform },
+        Listener::Dj => Copy { title: "I DJ", line: "Hot cues, loops, keys and BPM", icon: Icon::Disc },
+        Listener::Collector => Copy { title: "I'm sorting a big collection", line: "Years of rips across many folders", icon: Icon::FolderSearch },
     }
 }
 
-/// The 2×2 grid of cards, rising in one after another. `toggle` flips one.
-pub fn grid(
-    clock: Clock,
-    picked: &[Listener],
-    guessed: &[Listener],
-    toggle: impl Fn(Listener, &mut Window, &mut App) + Clone + 'static,
-) -> impl IntoElement {
+fn heart(on: bool) -> impl IntoElement {
     div()
-        .mt(px(32.0))
-        .grid()
-        .grid_cols(2)
-        .gap(px(14.0))
-        .children(Listener::ALL.into_iter().enumerate().map(|(index, listener)| {
-            let toggle = toggle.clone();
-            let card = card(listener, picked.contains(&listener), guessed.contains(&listener))
-                .on_click(move |_, window, cx| toggle(listener, window, cx));
-            rise(clock, 0.14 + index as f32 * 0.06, card)
-        }))
+        .flex_none()
+        .size(px(28.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(if on {
+            icon(Icon::HeartFilled, 18.0, theme::brand())
+        } else {
+            icon(Icon::Heart, 18.0, theme::muted())
+        })
 }
 
-fn card(listener: Listener, on: bool, guessed: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let copy = copy(listener);
-    let mark = div()
-        .flex_none()
-        .size(px(22.0))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .map(|mark| {
-            if on {
-                mark.bg(theme::brand()).child(icon_stroke(Icon::Check, 13.0, theme::on_brand(), 2.8))
-            } else {
-                mark.border_1().border_color(theme::line_strong())
-            }
-        });
-    let tile = div()
-        .flex_none()
-        .size(px(44.0))
-        .rounded(px(12.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .map(|tile| {
-            if on {
-                tile.bg(theme::brand()).child(icon(copy.icon, 22.0, theme::on_brand()))
-            } else {
-                tile.bg(theme::wash()).child(icon(copy.icon, 22.0, theme::ink()))
-            }
-        });
-    let top = div()
-        .flex()
-        .items_start()
-        .justify_between()
-        .child(tile)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .when(guessed, |row| {
-                    row.child(
-                        div()
-                            .px(px(8.0))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(theme::brand())
-                            .text_color(theme::brand())
-                            .text_size(px(11.5))
-                            .line_height(px(19.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child("My guess"),
-                    )
-                })
-                .child(mark),
-        );
-    no_drag(div())
-        .id(SharedString::from(format!("listener-{}", listener.id())))
-        .h_full()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .p(px(20.0))
-        .rounded(px(16.0))
-        .border_1()
-        .cursor_pointer()
-        .map(|card| {
-            if on {
-                card.border_color(theme::brand()).bg(theme::wash_tint())
-            } else {
-                card.border_color(theme::hairline())
-                    .bg(theme::ground())
-                    .hover(|card| card.border_color(theme::line_strong()))
-            }
-        })
-        .child(top)
-        .child(
-            div()
-                .mt(px(12.0))
-                .text_size(px(18.0))
-                .line_height(px(24.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(copy.title),
+pub fn screen(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
+    let clock = this.clock(cx);
+    let line = match this.flow {
+        Flow::NewListener => upgrade_flow::ANY.to_string(),
+        Flow::Upgrade => upgrade_flow::guess_line(&this.guessed, &this.stores.library, cx),
+    };
+    let rows = Listener::ALL.into_iter().enumerate().map(|(index, listener)| {
+        let copy = copy(listener);
+        let on = this.picked.contains(&listener);
+        let guessed = this.guessed.contains(&listener);
+        let end = div()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_5))
+            .when(guessed, |end| {
+                end.child(div().text_style(TextStyle::Caption).text_color(theme::muted()).child("Guessed"))
+            })
+            .child(heart(on));
+        rise(
+            clock,
+            0.12 + index as f32 * 0.05,
+            row(Row {
+                id: SharedString::from(format!("listener-{}", listener.id())),
+                number: Number::Shown(index + 1),
+                art: tile(copy.icon, on),
+                title: copy.title.into(),
+                line: Some(copy.line.into()),
+                end: Some(end.into_any_element()),
+            })
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle(listener, cx))),
         )
-        .child(div().text_style(TextStyle::Footnote).text_color(theme::muted()).child(copy.line))
+    });
+    layout::page()
+        .child(layout::screen(
+            clock,
+            layout::header(clock, Icon::Heart, "How do you listen?", Some(line.into())),
+            div().max_w(px(layout::COLUMN)).children(rows),
+        ))
+        .child(nav::bar(this, cx))
+        .into_any_element()
 }

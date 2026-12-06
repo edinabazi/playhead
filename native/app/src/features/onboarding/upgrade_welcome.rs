@@ -8,9 +8,8 @@ use gpui_kit::{
 
 use super::facts::{self, CameWith};
 use super::motion::{ease_out, rise, Clock};
-use super::{layout, Onboarding};
+use super::{layout, nav, Onboarding};
 use crate::theme::{self, TextStyle, TypeStyled};
-use crate::widgets::icon::{icon_stroke, Icon};
 
 const TABLE_W: f32 = 380.0;
 const VALUE_W: f32 = 88.0;
@@ -76,7 +75,7 @@ fn measure_row(clock: Clock, index: usize, measure: &Measure) -> impl IntoElemen
             .child(div().flex_1().text_style(TextStyle::Body).child(measure.label))
             .child(
                 mono(13.5)
-                    .text_color(theme::faint())
+                    .text_color(theme::muted())
                     .child(with_unit(measure.was, measure.unit)),
             )
             .child(mono(17.0).text_color(theme::ink()).child(with_unit(value, measure.unit))),
@@ -120,100 +119,27 @@ fn table(clock: Clock) -> impl IntoElement {
         ))
 }
 
-/// What came across, as one line: the counts in the numbers' font, the words quieter.
-fn came_line(came: &CameWith) -> impl IntoElement {
-    let plural = |n: usize, one: &'static str, many: &'static str| if n == 1 { one } else { many };
-    let items: Vec<(usize, &'static str)> = [
-        (came.tracks, plural(came.tracks, "track", "tracks")),
-        (came.folders, plural(came.folders, "folder", "folders")),
-        (came.playlists, plural(came.playlists, "playlist", "playlists")),
-        (came.hot_cues, plural(came.hot_cues, "hot cue", "hot cues")),
-        (came.favourites, plural(came.favourites, "favourite", "favourites")),
+/// What came across, in the player's format-line style: "263 tracks · 7 folders · 2 playlists".
+fn came_line(came: &CameWith) -> SharedString {
+    let plural = |n: usize, one: &str, many: &str| format!("{} {}", number(n), if n == 1 { one } else { many });
+    let parts: Vec<String> = [
+        (came.tracks, "track", "tracks"),
+        (came.folders, "folder", "folders"),
+        (came.playlists, "playlist", "playlists"),
+        (came.hot_cues, "hot cue", "hot cues"),
+        (came.favourites, "favourite", "favourites"),
     ]
     .into_iter()
     .enumerate()
-    .filter(|(index, (count, _))| *index == 0 || *count > 0)
-    .map(|(_, item)| item)
+    .filter(|(index, (count, _, _))| *index == 0 || *count > 0)
+    .map(|(_, (count, one, many))| plural(count, one, many))
     .collect();
-    div()
-        .flex()
-        .items_center()
-        .flex_wrap()
-        .gap_x(px(16.0))
-        .gap_y(px(6.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .size(px(18.0))
-                        .rounded_full()
-                        .bg(theme::brand())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon_stroke(Icon::Check, 11.0, theme::on_brand(), 3.0)),
-                )
-                .child(div().text_style(TextStyle::Footnote).child("Came across")),
-        )
-        .children(items.into_iter().map(|(count, label)| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .child(
-                    div()
-                        .font_family(theme::mono_family())
-                        .text_size(px(13.5))
-                        .line_height(px(17.5))
-                        .child(SharedString::from(number(count))),
-                )
-                .child(
-                    div()
-                        .text_style(TextStyle::Footnote)
-                        .text_color(theme::muted())
-                        .child(label),
-                )
-        }))
+    format!("{} came across", parts.join(" · ")).into()
 }
 
 pub fn welcome(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> AnyElement {
     let clock = this.clock(cx);
     let came = facts::came_with(&this.stores.library, cx);
-    let words = div()
-        .flex_1()
-        .min_w_0()
-        .max_w(px(520.0))
-        .child(rise(
-            clock,
-            0.0,
-            div()
-                .flex()
-                .items_end()
-                .gap(px(8.0))
-                .child(layout::wordmark(22.0))
-                .child(
-                    div()
-                        .font_family(theme::mono_family())
-                        .text_size(px(13.0))
-                        .line_height(px(16.0))
-                        .text_color(theme::muted())
-                        .child("1.0"),
-                ),
-        ))
-        .child(rise(clock, 0.08, layout::display("Same library", theme::ink(), layout::Align::Left)).mt(px(36.0)))
-        .child(rise(clock, 0.13, layout::display("Whole new player", theme::muted(), layout::Align::Left)))
-        .child(rise(
-            clock,
-            0.2,
-            layout::subline(
-                "A native app now, not a web page in a wrapper",
-                460.0,
-            ),
-        ))
-        .child(rise(clock, 0.28, came_line(&came)).mt(px(28.0)));
     layout::page()
         .child(layout::frame(
             div()
@@ -222,14 +148,14 @@ pub fn welcome(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> A
                 .items_center()
                 .justify_between()
                 .gap(px(64.0))
-                .child(words)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(layout::hero(clock, "Playhead 1.0", "Same library, whole new player", came_line(&came))),
+                )
                 .child(table(clock)),
         ))
-        .child(layout::nav(
-            clock,
-            Some(("Skip", Box::new(cx.listener(|this, _, _, cx| this.finish(cx))))),
-            None,
-            ("Next", Box::new(cx.listener(|this, _, _, cx| this.next(cx)))),
-        ))
+        .child(nav::bar(this, cx))
         .into_any_element()
 }

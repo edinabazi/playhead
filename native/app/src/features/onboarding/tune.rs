@@ -2,12 +2,14 @@
 //! matter for it, then the theme for everyone. The listener types already set these; this is
 //! where they can be checked and changed before the first track.
 
-use gpui_kit::{div, px, AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled, Window};
+use gpui_kit::{div, prelude::*, px, AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled, Window};
 use playhead_model::onboarding::Listener;
 use playhead_model::settings::{AppSettings, BpmRange, KeyNotation, ThemePreference};
 
 use super::motion::rise;
-use super::{layout, themes, Onboarding};
+use super::{layout, nav, themes, Onboarding};
+use crate::theme;
+use crate::widgets::icon::Icon;
 use crate::widgets::segmented::Segmented;
 use crate::widgets::select::select;
 use crate::widgets::Switch;
@@ -62,7 +64,7 @@ fn ears(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
             switch("onboarding-level-ears", settings.normalize_volume, |s, on| s.playback.normalize_volume = on, cx),
         ));
     }
-    layout::panel("For your ears", rows).into_any_element()
+    layout::group("For your ears", rows).into_any_element()
 }
 
 fn sets(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
@@ -88,7 +90,7 @@ fn sets(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
                 let _ = entity.update(cx, |this, cx| this.set(cx, |s| s.dj.bpm_range = range));
             }
         });
-    layout::panel(
+    layout::group(
         "For your sets",
         vec![
             layout::row("Key notation", "", notation),
@@ -117,12 +119,12 @@ fn everyday(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
             switch("onboarding-menubar", settings.general.menu_bar_icon, |s, on| s.general.menu_bar_icon = on, cx),
         ));
     }
-    layout::panel("For everyday listening", rows).into_any_element()
+    layout::group("For everyday listening", rows).into_any_element()
 }
 
 fn collection(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
     let library = this.settings(cx).library.clone();
-    layout::panel(
+    layout::group(
         "For your collection",
         vec![
             layout::row(
@@ -152,7 +154,7 @@ pub fn set_theme(this: &Onboarding, index: usize, cx: &mut App) {
 
 pub fn screen(this: &Onboarding, _: &mut Window, cx: &mut Context<Onboarding>) -> AnyElement {
     let clock = this.clock(cx);
-    let panels: Vec<AnyElement> = Listener::ALL
+    let groups: Vec<AnyElement> = Listener::ALL
         .into_iter()
         .filter(|listener| this.picked.contains(listener))
         .map(|listener| match listener {
@@ -162,40 +164,33 @@ pub fn screen(this: &Onboarding, _: &mut Window, cx: &mut Context<Onboarding>) -
             Listener::Collector => collection(this, cx),
         })
         .collect();
-    let count = panels.len();
-    let theme = theme_index(this.settings(cx).appearance.theme);
+    let count = groups.len();
+    let selected = theme_index(this.settings(cx).appearance.theme);
     let entity = cx.entity().downgrade();
-    let themes = themes::section(
-        clock,
-        0.14 + count as f32 * 0.06,
-        None,
-        theme,
-        move |index, _, cx| {
-            let _ = entity.update(cx, |this, cx| set_theme(this, index, cx));
-        },
-    );
+    let themes = themes::section(clock, 0.12 + count as f32 * 0.06, selected, move |index, _, cx| {
+        let _ = entity.update(cx, |this, cx| set_theme(this, index, cx));
+    });
     let body = div()
         .child(
             div()
-                .mt(px(22.0))
                 .grid()
                 .grid_cols(2)
-                .gap(px(14.0))
+                .gap_x(px(theme::SPACE_9 + theme::SPACE_6))
+                .gap_y(px(theme::SPACE_8))
                 .children(
-                    panels
+                    groups
                         .into_iter()
                         .enumerate()
-                        .map(|(index, panel)| rise(clock, 0.14 + index as f32 * 0.06, panel).h_full()),
+                        .map(|(index, group)| rise(clock, 0.12 + index as f32 * 0.06, group)),
                 ),
         )
-        .child(themes.mt(px(22.0)));
+        .child(themes.when(count > 0, |themes| themes.mt(px(theme::SPACE_8))));
     layout::page()
-        .child(layout::screen(clock, "Fine-tune", None, body))
-        .child(layout::nav(
+        .child(layout::screen(
             clock,
-            Some(("Back", Box::new(cx.listener(|this, _, _, cx| this.back(cx))))),
-            None,
-            ("Start listening", Box::new(cx.listener(|this, _, _, cx| this.next(cx)))),
+            layout::header(clock, Icon::SlidersHorizontal, "Fine-tune", Some("Defaults for how you listen".into())),
+            body,
         ))
+        .child(nav::bar(this, cx))
         .into_any_element()
 }

@@ -64,14 +64,25 @@ fn half(look: Look, width: f32, offset: f32) -> Div {
         )
 }
 
-fn preview(index: usize) -> Div {
+/// The preview, ringed in ink when it's the one picked. The ring is its own border rather than
+/// one around it, so the previews line up with the label above and nothing clips it.
+fn preview(index: usize, on: bool) -> Div {
     let frame = div()
         .flex()
-        .size_full()
+        .w(px(PREVIEW_W))
+        .h(px(PREVIEW_H))
         .rounded(px(9.0))
-        .border_1()
-        .border_color(theme::hairline())
-        .overflow_hidden();
+        .overflow_hidden()
+        .map(|frame| {
+            if on {
+                frame.border_2().border_color(theme::ink())
+            } else {
+                frame
+                    .border_1()
+                    .border_color(theme::hairline())
+                    .hover(|frame| frame.border_color(theme::line_strong()))
+            }
+        });
     match index {
         0 => frame
             .child(half(dark(), PREVIEW_W / 2.0, 0.0))
@@ -88,33 +99,17 @@ pub fn picker(
     selected: usize,
     pick: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
 ) -> Div {
-    div().flex().gap(px(8.0)).children(NAMES.iter().enumerate().map(|(index, name)| {
+    div().flex().gap(px(theme::SPACE_5)).children(NAMES.iter().enumerate().map(|(index, name)| {
         let on = index == selected;
         let pick = pick.clone();
         let card = no_drag(div())
             .id(SharedString::from(format!("onboarding-theme-{index}")))
             .flex()
             .flex_col()
-            .gap(px(6.0))
+            .gap(px(theme::SPACE_3))
             .cursor_pointer()
             .on_click(move |_, window, cx| pick(index, window, cx))
-            .child(
-                div()
-                    .w(px(PREVIEW_W + 10.0))
-                    .h(px(PREVIEW_H + 10.0))
-                    .p(px(3.0))
-                    .rounded(px(13.0))
-                    .border_2()
-                    .map(|ring| {
-                        if on {
-                            ring.border_color(theme::brand())
-                        } else {
-                            ring.border_color(theme::alpha(theme::ink(), 0.0))
-                                .hover(|ring| ring.border_color(theme::hairline()))
-                        }
-                    })
-                    .child(preview(index)),
-            )
+            .child(preview(index, on))
             .child(
                 div()
                     .flex()
@@ -130,27 +125,16 @@ pub fn picker(
     }))
 }
 
-/// The theme section: a heading and the cards.
+/// The theme section: its label and the cards.
 pub fn section(
     clock: Clock,
     delay: f32,
-    line: Option<&'static str>,
     selected: usize,
     pick: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
 ) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(10.0))
-        .child(rise(
-            clock,
-            delay,
-            div()
-                .flex()
-                .items_baseline()
-                .gap(px(10.0))
-                .child(div().text_style(TextStyle::BodyMedium).font_weight(FontWeight::SEMIBOLD).child("Theme"))
-                .children(line.map(|line| div().text_style(TextStyle::Caption).text_color(theme::muted()).child(line))),
-        ))
-        .child(picker(clock, delay + 0.05, selected, pick))
+        .child(rise(clock, delay, super::layout::label("Theme")))
+        .child(div().mt(px(theme::SPACE_3)).child(picker(clock, delay + 0.05, selected, pick)))
 }

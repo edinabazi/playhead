@@ -534,7 +534,8 @@ impl Render for PlayheadApp {
                 cx.listener(|this, _, _, cx| this.finish_sidebar_drag(cx)),
             )
             .when(self.mini_player, |root| self.mini_layout(root.flex_col(), cx))
-            .when(!self.mini_player, |root| {
+            // Onboarding covers the window with the window's own ground, so the page stays out.
+            .when(!self.mini_player && self.onboarding.is_none(), |root| {
                 root
                     // The sidebar floats in its own card, inset from the window's edges; the page sits
                     // on the window itself.

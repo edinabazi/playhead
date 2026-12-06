@@ -9,7 +9,7 @@ use crate::theme::{self, TextStyle, TypeStyled};
 
 /// The strip's height, under the screen's content.
 pub const HEIGHT: f32 = 136.0;
-const SIDE: f32 = 48.0;
+pub const SIDE: f32 = 48.0;
 const BAR: f32 = 3.0;
 const PITCH: f32 = 6.0;
 const WAVE_TOP: f32 = 34.0;

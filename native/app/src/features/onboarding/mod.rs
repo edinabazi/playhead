@@ -8,7 +8,9 @@ mod layout;
 mod listeners;
 mod mark;
 mod motion;
+mod nav;
 mod new_flow;
+mod rows;
 mod strip;
 mod themes;
 mod tune;
@@ -227,34 +229,13 @@ impl Onboarding {
     fn screen(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match (self.flow, self.step) {
             (Flow::NewListener, 0) => new_flow::welcome(self, window, cx),
-            (Flow::NewListener, 1) | (Flow::Upgrade, 1) => self.listeners(cx),
+            (Flow::NewListener, 1) | (Flow::Upgrade, 1) => listeners::screen(self, cx),
             (Flow::NewListener, 2) => new_flow::folders(self, cx),
             (Flow::NewListener, _) => tune::screen(self, window, cx),
             (Flow::Upgrade, 0) => upgrade_welcome::welcome(self, window, cx),
             (Flow::Upgrade, 2) => upgrade_flow::whats_new(self, cx),
             (Flow::Upgrade, _) => upgrade_flow::ready(self, window, cx),
         }
-    }
-
-    fn listeners(&self, cx: &mut Context<Self>) -> AnyElement {
-        let line = match self.flow {
-            Flow::NewListener => upgrade_flow::ANY.to_string(),
-            Flow::Upgrade => upgrade_flow::guess_line(&self.guessed, &self.stores.library, cx),
-        };
-        let this = cx.entity().downgrade();
-        let clock = self.clock(cx);
-        let grid = listeners::grid(clock, &self.picked, &self.guessed, move |listener, _, cx| {
-            let _ = this.update(cx, |this, cx| this.toggle(listener, cx));
-        });
-        layout::page()
-            .child(layout::screen(clock, "How do you listen?", Some(&line), grid))
-            .child(layout::nav(
-                clock,
-                Some(("Back", Box::new(cx.listener(|this, _, _, cx| this.back(cx))))),
-                None,
-                ("Continue", Box::new(cx.listener(|this, _, _, cx| this.next(cx)))),
-            ))
-            .into_any_element()
     }
 }
 
@@ -285,7 +266,6 @@ impl Render for Onboarding {
             }))
             .absolute()
             .inset_0()
-            .bg(theme::frame())
             .font_family(theme::sans_family())
             .text_color(theme::ink())
             .text_style(theme::TextStyle::Body)
@@ -296,7 +276,6 @@ impl Render for Onboarding {
             }))
             .child(frame::drag_region(div()).absolute().top_0().left_0().right_0().h(px(48.0)))
             .child(self.screen(window, cx))
-            .when(self.step > 0, |cover| cover.child(layout::corner_mark()))
             .child(strip::strip(clock, self.head(clock), self.step, self.steps(), width))
     }
 }
