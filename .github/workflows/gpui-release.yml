@@ -12,6 +12,11 @@ on:
         required: false
         default: false
         type: boolean
+      platforms:
+        description: "Platforms to build: all, or any of mac, windows, linux separated by commas. Publishing replaces only their files on the draft."
+        required: false
+        default: "all"
+        type: string
   push:
     tags:
       - "v1.*"
@@ -28,6 +33,9 @@ jobs:
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
       channel: ${{ steps.meta.outputs.channel }}
       should_publish: ${{ steps.meta.outputs.should_publish }}
+      build_mac: ${{ steps.platforms.outputs.mac }}
+      build_win: ${{ steps.platforms.outputs.windows }}
+      build_linux: ${{ steps.platforms.outputs.linux }}
     steps:
       - uses: actions/checkout@v6
       - id: meta
@@ -58,6 +66,32 @@ jobs:
           echo "is_prerelease=${is_prerelease}" >> "$GITHUB_OUTPUT"
           echo "channel=${channel}" >> "$GITHUB_OUTPUT"
           echo "should_publish=${should_publish}" >> "$GITHUB_OUTPUT"
+      # A tag push always builds everything; a manual run can rebuild some platforms only.
+      - id: platforms
+        shell: bash
+        env:
+          PLATFORMS: ${{ github.event_name == 'workflow_dispatch' && inputs.platforms || 'all' }}
+        run: |
+          mac=false; windows=false; linux=false
+          platforms="$(printf '%s' "${PLATFORMS:-all}" | tr '[:upper:]' '[:lower:]')"
+          IFS=', ' read -r -a picked <<< "$platforms"
+          for platform in "${picked[@]}"; do
+            case "$platform" in
+              "") ;;
+              all) mac=true; windows=true; linux=true ;;
+              mac|macos) mac=true ;;
+              win|windows) windows=true ;;
+              linux) linux=true ;;
+              *) echo "::error::Unknown platform '$platform' (use all, mac, windows or linux)"; exit 1 ;;
+            esac
+          done
+          if [[ "$mac$windows$linux" == "falsefalsefalse" ]]; then
+            echo "::error::No platforms to build"; exit 1
+          fi
+          echo "Building: mac=$mac windows=$windows linux=$linux"
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          echo "linux=$linux" >> "$GITHUB_OUTPUT"
 
   test:
     runs-on: ubuntu-22.04
@@ -82,6 +116,7 @@ jobs:
 
   build-mac:
     needs: [meta, test]
+    if: needs.meta.outputs.build_mac == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
@@ -176,6 +211,7 @@ jobs:
 
   build-win:
     needs: [meta, test]
+    if: needs.meta.outputs.build_win == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
@@ -241,6 +277,7 @@ jobs:
 
   build-linux:
     needs: [meta, test]
+    if: needs.meta.outputs.build_linux == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -292,8 +329,14 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [meta, build-mac, build-win, build-linux]
-    if: needs.meta.outputs.should_publish == 'true'
+    needs: [meta, test, build-mac, build-win, build-linux]
+    # Builds left out of a manual run are skipped, which would skip publish too without always();
+    # it still stops if anything failed or was cancelled.
+    if: >-
+      always() &&
+      needs.meta.outputs.should_publish == 'true' &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v6
@@ -304,6 +347,7 @@ jobs:
       # x86_64 files come first: 0.4's updater takes the first AppImage or .deb it finds, and
       # 1.x picks the AppImage for its own architecture.
       - name: Write the Linux update manifest
+        if: needs.build-linux.result == 'success'
         env:
           VERSION: ${{ needs.meta.outputs.version }}
           CHANNEL: ${{ needs.meta.outputs.channel }}
@@ -321,6 +365,19 @@ jobs:
             Playhead-linux-amd64.deb \
             Playhead-linux-aarch64.AppImage \
             Playhead-linux-arm64.deb
+      # A manual run builds from a branch: point the tag at what was built, or create it there
+      # (GitHub would otherwise create a missing tag on the default branch). A tag pushed with
+      # this job's token starts no new run.
+      - name: Point the release tag at this commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f -a "$TAG" -m "Playhead $VERSION" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$TAG"
       - name: Build release notes
         env:
           VERSION: ${{ needs.meta.outputs.version }}
