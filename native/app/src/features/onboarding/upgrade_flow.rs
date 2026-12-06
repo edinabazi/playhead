@@ -3,7 +3,7 @@
 
 use gpui_kit::{
     div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, IntoElement,
-    ParentElement, SharedString, Styled, Window,
+    ParentElement, Styled, Window,
 };
 use playhead_model::onboarding::Listener;
 
@@ -15,26 +15,27 @@ use crate::stores::LibraryStore;
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, icon_stroke, Icon};
 
+/// The listen step's line when there's no guess to explain.
+pub const ANY: &str = "Pick any. It only sets defaults";
+
 /// Why the cards were picked, in the person's own numbers.
 pub fn guess_line(guessed: &[Listener], library: &Entity<LibraryStore>, cx: &App) -> String {
     let came = facts::came_with(library, cx);
-    let reason = match guessed.first() {
-        Some(Listener::Dj) => format!("You've set {} hot cues, so DJ seemed likely.", number(came.hot_cues)),
-        Some(Listener::Audiophile) => "Most of your files are lossless, so I'd guess sound matters to you.".into(),
-        Some(Listener::Collector) => format!("{} folders is a proper collection.", number(came.folders)),
-        Some(Listener::Casual) => "Nothing jumped out, so I went with just listening.".into(),
-        None => return "Pick whatever fits, even all four. It only sets defaults.".into(),
-    };
-    format!("I took a guess from your library. {reason} Change it if I'm wrong.")
+    match guessed.first() {
+        Some(Listener::Dj) => format!("Guessed from your {} hot cues", number(came.hot_cues)),
+        Some(Listener::Audiophile) => "Guessed from your lossless files".into(),
+        Some(Listener::Collector) => format!("Guessed from your {} folders", number(came.folders)),
+        Some(Listener::Casual) | None => ANY.into(),
+    }
 }
 
-struct Item(&'static str, &'static str);
+struct Item(&'static str);
 
 fn column(clock: Clock, delay: f32, heading: &'static str, items: [Item; 3]) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
-        .gap(px(20.0))
+        .gap(px(12.0))
         .pt(px(16.0))
         .border_t_1()
         .border_color(theme::hairline())
@@ -48,49 +49,40 @@ fn column(clock: Clock, delay: f32, heading: &'static str, items: [Item; 3]) -> 
                 .child(div().size(px(6.0)).rounded_full().bg(theme::brand()))
                 .child(div().text_style(TextStyle::Footnote).font_weight(FontWeight::SEMIBOLD).child(heading)),
         ))
-        .children(items.into_iter().enumerate().map(move |(index, Item(title, line))| {
-            rise(
-                clock,
-                delay + 0.06 + index as f32 * 0.05,
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(div().text_style(TextStyle::Callout).font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_style(TextStyle::Footnote).text_color(theme::muted()).child(line)),
-            )
+        .children(items.into_iter().enumerate().map(move |(index, Item(title))| {
+            rise(clock, delay + 0.06 + index as f32 * 0.05, div().text_style(TextStyle::Body).child(title))
         }))
 }
 
 fn sets(clock: Clock, delay: f32) -> impl IntoElement {
     column(clock, delay, "For your sets", [
-        Item("Hot cues 1 to 8", "Set them with the number keys, clear them with Option."),
-        Item("Bar loops and jumps", "O loops, [ and ] jump. Pick the sizes in Settings › DJ."),
-        Item("rekordbox and Traktor", "Export any playlist straight into your DJ software."),
+        Item("Hot cues on the number keys"),
+        Item("Bar loops and jumps"),
+        Item("Export to rekordbox and Traktor"),
     ])
 }
 
 fn ears(clock: Clock, delay: f32) -> impl IntoElement {
     column(clock, delay, "For your ears", [
-        Item("Signal path", "Every stage between the file and your DAC, and when it stays bit-perfect."),
-        Item("Gapless and DSD", "Albums play without gaps. DSD plays natively or over DoP."),
-        Item("An EQ for each output", "Your headphones and your speakers each get their own curve."),
+        Item("The full signal path, bit-perfect"),
+        Item("Gapless and native DSD"),
+        Item("An EQ for each output"),
     ])
 }
 
 fn library(clock: Clock, delay: f32) -> impl IntoElement {
     column(clock, delay, "Your library", [
-        Item("Lossless check", "Finds the FLACs that started life as MP3s. Right-click a track for its spectrogram."),
-        Item("Duplicates", "Compare the copies side by side and keep the best one."),
-        Item("Missing files", "Relink moved tracks without losing cues or playlists."),
+        Item("Finds fake lossless files"),
+        Item("Compare and clear duplicates"),
+        Item("Relink missing files"),
     ])
 }
 
 fn everywhere(clock: Clock, delay: f32) -> impl IntoElement {
     column(clock, delay, "Everywhere", [
-        Item("Settings you can search", "Every option in one window. Type to find it."),
-        Item("Mini player on top", "Keep it above everything else while you work."),
-        Item("A light theme", "Or let it follow your system."),
+        Item("Settings you can search"),
+        Item("A mini player that stays on top"),
+        Item("A light theme"),
     ])
 }
 
@@ -122,15 +114,14 @@ pub fn whats_new(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement 
                 .text_style(TextStyle::Footnote)
                 .text_color(theme::muted())
                 .child(
-                    "Moved: the EQ lives in the Sound card now (the sliders button in the player), \
-                     and Library health is in Settings.",
+                    "Moved: the EQ is in the player's Sound card, Library health is in Settings",
                 ),
         );
     layout::page()
         .child(layout::screen(
             clock,
-            "What's new for you",
-            "There's a lot more in 1.0 than fits here. These are the bits that matter for how you listen.",
+            "What's new",
+            None,
             div()
                 .child(div().mt(px(32.0)).grid().grid_cols(3).gap(px(36.0)).children(columns))
                 .child(rise(clock, 0.6, moved)),
@@ -161,18 +152,13 @@ pub fn ready(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> Any
         (name.to_string(), line)
     })
     .collect();
-    let line = if accounts.is_empty() {
-        "Everything carried over. One last thing, then you're back to your music."
-    } else {
-        "Everything carried over, sign-ins included. One last thing, then you're back to your music."
-    };
     let has_accounts = !accounts.is_empty();
     let theme = tune::theme_index(this.settings(cx).appearance.theme);
     let entity = cx.entity().downgrade();
     let themes = themes::section(
         clock,
         if has_accounts { 0.22 } else { 0.14 },
-        "New in 1.0: there's a light one now",
+        None,
         theme,
         move |index, _, cx| {
             let _ = entity.update(cx, |this, cx| tune::set_theme(this, index, cx));
@@ -196,18 +182,9 @@ pub fn ready(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> Any
                 ),
             ))
         })
-        .child(themes.mt(px(30.0)))
-        .child(rise(
-            clock,
-            0.5,
-            div()
-                .mt(px(22.0))
-                .text_style(TextStyle::Caption)
-                .text_color(theme::muted())
-                .child(SharedString::from("All of this is in Settings later too.")),
-        ));
+        .child(themes.mt(px(30.0)));
     layout::page()
-        .child(layout::screen(clock, "You're all set", line, body))
+        .child(layout::screen(clock, "You're all set", None, body))
         .child(layout::nav(
             clock,
             Some(("Back", Box::new(cx.listener(|this, _, _, cx| this.back(cx))))),

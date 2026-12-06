@@ -43,22 +43,22 @@ fn ears(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
         store.update(cx, |store, cx| store.select_output_device(device, cx));
     });
     let settings = this.settings(cx).playback.clone();
-    let mut rows = vec![layout::row("Output", "Where Playhead plays to", output)];
+    let mut rows = vec![layout::row("Output", "", output)];
     if cfg!(target_os = "macos") {
         rows.push(layout::row(
             "Exclusive access",
-            "Playhead gets the DAC to itself",
+            "",
             switch("onboarding-exclusive", settings.exclusive_mode, |s, on| s.playback.exclusive_mode = on, cx),
         ));
         rows.push(layout::row(
             "Match the sample rate",
-            "The DAC follows each file's rate",
+            "",
             switch("onboarding-rate", settings.auto_sample_rate, |s, on| s.playback.auto_sample_rate = on, cx),
         ));
     } else {
         rows.push(layout::row(
             "Level the volume",
-            "Off keeps every file as it was mastered",
+            "",
             switch("onboarding-level-ears", settings.normalize_volume, |s, on| s.playback.normalize_volume = on, cx),
         ));
     }
@@ -107,13 +107,13 @@ fn everyday(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
     let settings = this.settings(cx).clone();
     let mut rows = vec![layout::row(
         "Level the volume",
-        "Quiet and loud tracks play at about the same volume",
+        "",
         switch("onboarding-level", settings.playback.normalize_volume, |s, on| s.playback.normalize_volume = on, cx),
     )];
     if cfg!(target_os = "macos") {
         rows.push(layout::row(
             "Show in the menu bar",
-            "What's playing, with play and skip, beside the clock",
+            "",
             switch("onboarding-menubar", settings.general.menu_bar_icon, |s, on| s.general.menu_bar_icon = on, cx),
         ));
     }
@@ -127,12 +127,12 @@ fn collection(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
         vec![
             layout::row(
                 "Folder artwork",
-                "A cover.jpg beside the files fills in missing art",
+                "Uses a cover.jpg beside the files",
                 switch("onboarding-folder-art", library.folder_artwork, |s, on| s.library.folder_artwork = on, cx),
             ),
             layout::row(
                 "Rescan on launch",
-                "Picks up files that changed while Playhead was closed",
+                "",
                 switch("onboarding-rescan", library.rescan_on_launch, |s, on| s.library.rescan_on_launch = on, cx),
             ),
         ],
@@ -162,18 +162,13 @@ pub fn screen(this: &Onboarding, _: &mut Window, cx: &mut Context<Onboarding>) -
             Listener::Collector => collection(this, cx),
         })
         .collect();
-    let line = if panels.is_empty() {
-        "Nothing picked, so here's the one choice everyone gets. Settings has the rest."
-    } else {
-        "These come from what you picked. Skip anything you like, Settings has the rest."
-    };
     let count = panels.len();
     let theme = theme_index(this.settings(cx).appearance.theme);
     let entity = cx.entity().downgrade();
     let themes = themes::section(
         clock,
         0.14 + count as f32 * 0.06,
-        "Auto follows your system's light and dark",
+        None,
         theme,
         move |index, _, cx| {
             let _ = entity.update(cx, |this, cx| set_theme(this, index, cx));
@@ -195,7 +190,7 @@ pub fn screen(this: &Onboarding, _: &mut Window, cx: &mut Context<Onboarding>) -
         )
         .child(themes.mt(px(22.0)));
     layout::page()
-        .child(layout::screen(clock, "A few things for how you listen", line, body))
+        .child(layout::screen(clock, "Fine-tune", None, body))
         .child(layout::nav(
             clock,
             Some(("Back", Box::new(cx.listener(|this, _, _, cx| this.back(cx))))),

@@ -43,11 +43,11 @@ pub fn frame(body: impl IntoElement) -> Div {
 }
 
 /// The title and the line under it, rising in, then the body.
-pub fn screen(clock: Clock, heading: &str, line: &str, body: impl IntoElement) -> Div {
+pub fn screen(clock: Clock, heading: &str, line: Option<&str>, body: impl IntoElement) -> Div {
     frame(
         div()
             .child(rise(clock, 0.0, title(heading, 32.0, 38.0, theme::ink(), Align::Left)))
-            .child(rise(clock, 0.07, subline(line, 640.0)))
+            .children(line.map(|line| rise(clock, 0.07, subline(line, 640.0))))
             .child(body),
     )
 }

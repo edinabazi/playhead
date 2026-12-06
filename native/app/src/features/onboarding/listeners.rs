@@ -1,5 +1,5 @@
-//! "How do you listen?": four cards, any number picked. Each says in plain words what it sets
-//! up, and on the upgrade flow the guessed ones carry a tag.
+//! "How do you listen?": four cards, any number picked. On the upgrade flow the guessed ones
+//! carry a tag.
 
 use gpui_kit::{
     div, prelude::*, px, App, FontWeight, IntoElement, ParentElement, SharedString, Styled,
@@ -15,7 +15,6 @@ use crate::window::no_drag;
 pub struct Copy {
     pub title: &'static str,
     pub line: &'static str,
-    pub sets: &'static str,
     pub icon: Icon,
 }
 
@@ -23,34 +22,22 @@ pub fn copy(listener: Listener) -> Copy {
     match listener {
         Listener::Casual => Copy {
             title: "I just want to listen",
-            line: "Albums, playlists, shuffle. No fiddling.",
-            sets: if cfg!(target_os = "macos") {
-                "Sets up artist and album view, volume levelling, the menu bar player"
-            } else {
-                "Sets up artist and album view and volume levelling"
-            },
+            line: "Albums, playlists, shuffle",
             icon: Icon::Music,
         },
         Listener::Audiophile => Copy {
             title: "I'm picky about sound",
-            line: "Lossless files, a proper DAC, nothing touching the signal.",
-            sets: if cfg!(target_os = "macos") {
-                "Sets up exclusive output, sample rate matching, level meters"
-            } else {
-                "Sets up level meters and turns volume levelling off"
-            },
+            line: "Lossless files and a proper DAC",
             icon: Icon::AudioWaveform,
         },
         Listener::Dj => Copy {
             title: "I DJ",
-            line: "Digging, prepping sets, cueing up the next one.",
-            sets: "Sets up hot cue and loop keys, Camelot keys, BPM and key columns",
+            line: "Hot cues, loops, keys and BPM",
             icon: Icon::Disc,
         },
         Listener::Collector => Copy {
             title: "I'm sorting a big collection",
-            line: "Years of rips and downloads across a hundred folders.",
-            sets: "Sets up folder view with subfolders, folder artwork, rescan on launch",
+            line: "Years of rips across many folders",
             icon: Icon::FolderSearch,
         },
     }
@@ -160,12 +147,5 @@ fn card(listener: Listener, on: bool, guessed: bool) -> gpui_kit::Stateful<gpui_
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(copy.title),
         )
-        .child(div().text_style(TextStyle::Footnote).child(copy.line))
-        .child(
-            div()
-                .mt(px(4.0))
-                .text_style(TextStyle::Caption)
-                .text_color(theme::muted())
-                .child(copy.sets),
-        )
+        .child(div().text_style(TextStyle::Footnote).text_color(theme::muted()).child(copy.line))
 }

@@ -116,7 +116,7 @@ fn table(clock: Clock) -> impl IntoElement {
                 .border_color(theme::hairline())
                 .text_style(TextStyle::Caption)
                 .text_color(theme::muted())
-                .child("Measured on a Mac with the same library. Sorting 100,000 tracks takes 0.3 s."),
+                .child("Measured on a Mac, same library"),
         ))
 }
 
@@ -203,14 +203,13 @@ pub fn welcome(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> A
                         .child("1.0"),
                 ),
         ))
-        .child(rise(clock, 0.08, layout::display("Same library.", theme::ink(), layout::Align::Left)).mt(px(36.0)))
-        .child(rise(clock, 0.13, layout::display("Whole new player.", theme::muted(), layout::Align::Left)))
+        .child(rise(clock, 0.08, layout::display("Same library", theme::ink(), layout::Align::Left)).mt(px(36.0)))
+        .child(rise(clock, 0.13, layout::display("Whole new player", theme::muted(), layout::Align::Left)))
         .child(rise(
             clock,
             0.2,
             layout::subline(
-                "Playhead is a real native app now, not a web page in a wrapper. It opens faster, \
-                 uses a lot less, and everything you had came across as it was.",
+                "A native app now, not a web page in a wrapper",
                 460.0,
             ),
         ))
@@ -228,7 +227,7 @@ pub fn welcome(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> A
         ))
         .child(layout::nav(
             clock,
-            Some(("Skip all this", Box::new(cx.listener(|this, _, _, cx| this.finish(cx))))),
+            Some(("Skip", Box::new(cx.listener(|this, _, _, cx| this.finish(cx))))),
             None,
             ("Next", Box::new(cx.listener(|this, _, _, cx| this.next(cx)))),
         ))

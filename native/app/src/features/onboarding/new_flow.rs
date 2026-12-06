@@ -22,15 +22,14 @@ pub fn welcome(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> A
         .items_center()
         .text_center()
         .child(rise(clock, 0.0, layout::wordmark(22.0)))
-        .child(rise(clock, 0.08, layout::display("Let's get your music playing.", theme::ink(), layout::Align::Center))
+        .child(rise(clock, 0.08, layout::display("Let's get your music playing", theme::ink(), layout::Align::Center))
                 .w_full()
                 .mt(px(36.0)))
         .child(rise(
             clock,
             0.16,
             layout::subline(
-                "Playhead plays the music you already have on your computer. No account, no \
-                 streaming, no subscription. Four quick steps and you're listening.",
+                "Plays the music already on your computer",
                 480.0,
             ),
         ));
@@ -41,7 +40,7 @@ pub fn welcome(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> A
         .child(layout::nav(
             clock,
             None,
-            Some("Made by Edin, because every other player treats your own files as an afterthought.".into()),
+            None,
             ("Get started", Box::new(cx.listener(|this, _, _, cx| this.next(cx)))),
         ))
         .into_any_element()
@@ -113,7 +112,7 @@ pub fn folders(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
         rows.push(folder_row(
             clock,
             "Reading…".into(),
-            "Tracks show up here as each folder finishes".into(),
+            String::new(),
             String::new(),
             true,
         ));
@@ -152,7 +151,7 @@ pub fn folders(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
                         div()
                             .text_style(TextStyle::Caption)
                             .text_color(theme::muted())
-                            .child("or click to pick one. Your Music folder is a good start."),
+                            .child("or click to choose one"),
                     ),
             )
             .into_any_element()
@@ -187,13 +186,7 @@ pub fn folders(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
                 .leading(Icon::FolderPlus)
                 .on_click(move |_, window, cx| add_folder(window, cx)),
         )
-        .child(
-            div()
-                .flex_1()
-                .text_style(TextStyle::Caption)
-                .text_color(theme::muted())
-                .child("or drop folders anywhere on this window"),
-        )
+        .child(div().flex_1())
         .child(div().text_style(TextStyle::Footnote).child("Watch for new files"))
         .child(Switch::new("onboarding-watch").checked(watch).on_change(cx.listener(
             |this, on: &bool, _, cx| {
@@ -213,8 +206,7 @@ pub fn folders(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
         .child(layout::screen(
             clock,
             "Where's your music?",
-            "Add the folders you keep music in. Playhead starts reading them straight away, so \
-             you can carry on while it works.",
+            None,
             div().child(rise(clock, 0.14, list)).child(rise(clock, 0.22, controls)),
         ))
         .child(layout::nav(

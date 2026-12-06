@@ -238,10 +238,7 @@ impl Onboarding {
 
     fn listeners(&self, cx: &mut Context<Self>) -> AnyElement {
         let line = match self.flow {
-            Flow::NewListener => {
-                "Pick whatever fits, even all four. It only sets defaults, and nothing's locked in."
-                    .to_string()
-            }
+            Flow::NewListener => upgrade_flow::ANY.to_string(),
             Flow::Upgrade => upgrade_flow::guess_line(&self.guessed, &self.stores.library, cx),
         };
         let this = cx.entity().downgrade();
@@ -250,7 +247,7 @@ impl Onboarding {
             let _ = this.update(cx, |this, cx| this.toggle(listener, cx));
         });
         layout::page()
-            .child(layout::screen(clock, "How do you listen?", &line, grid))
+            .child(layout::screen(clock, "How do you listen?", Some(&line), grid))
             .child(layout::nav(
                 clock,
                 Some(("Back", Box::new(cx.listener(|this, _, _, cx| this.back(cx))))),

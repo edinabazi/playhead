@@ -130,11 +130,11 @@ pub fn picker(
     }))
 }
 
-/// The theme section: a heading, its line, and the cards.
+/// The theme section: a heading and the cards.
 pub fn section(
     clock: Clock,
     delay: f32,
-    line: &'static str,
+    line: Option<&'static str>,
     selected: usize,
     pick: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
 ) -> Div {
@@ -150,7 +150,7 @@ pub fn section(
                 .items_baseline()
                 .gap(px(10.0))
                 .child(div().text_style(TextStyle::BodyMedium).font_weight(FontWeight::SEMIBOLD).child("Theme"))
-                .child(div().text_style(TextStyle::Caption).text_color(theme::muted()).child(line)),
+                .children(line.map(|line| div().text_style(TextStyle::Caption).text_color(theme::muted()).child(line))),
         ))
         .child(picker(clock, delay + 0.05, selected, pick))
 }
