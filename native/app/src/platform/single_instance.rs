@@ -57,13 +57,13 @@ pub fn argv_deep_link() -> Option<String> {
 fn acquire_non_macos(data_dir: &Path) -> Option<SingleInstanceGuard> {
     let deep_link = argv_deep_link();
     let lock_path = data_dir.join("instance.lock");
-    if let Ok(raw) = fs::read_to_string(&lock_path) {
-        if let Some((port_str, token)) = raw.trim().split_once(' ') {
-            if let Ok(port) = port_str.parse::<u16>() {
-                if notify_existing(port, token, deep_link.as_deref()) {
-                    return None;
-                }
-            }
+    let existing = fs::read_to_string(&lock_path).ok().and_then(|raw| {
+        let (port_str, token) = raw.trim().split_once(' ')?;
+        Some((port_str.parse::<u16>().ok()?, token.to_string()))
+    });
+    if let Some((port, token)) = existing {
+        if notify_existing(port, &token, deep_link.as_deref()) {
+            return None;
         }
     }
 

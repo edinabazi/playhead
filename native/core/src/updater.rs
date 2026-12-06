@@ -20,6 +20,7 @@ use crate::error::{CoreError, Result};
 use crate::http_client::{self, HttpRequest};
 
 const REPO: &str = "edinabazi/playhead";
+#[cfg(target_os = "macos")]
 const BUNDLE_ID: &str = "com.playhead.app";
 const API_TIMEOUT: Duration = Duration::from_secs(15);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
