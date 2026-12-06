@@ -23,8 +23,17 @@ const APP_USER_MODEL_ID: &str = "com.playhead.app";
 
 fn main() {
     logging::init();
+    log::info!(
+        "Playhead {} starting on {} {}",
+        stores::updater::CURRENT_VERSION,
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
     let paths = DataPaths::resolve();
     let Some(mut instance_guard) = platform::single_instance::acquire(&paths.root) else {
+        // Said at warning level so it shows without RUST_LOG: a launch that only wakes a stuck
+        // window otherwise exits with no output at all.
+        log::warn!("Playhead is already running; brought that window forward instead");
         return;
     };
     #[cfg(target_os = "linux")]
