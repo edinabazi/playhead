@@ -2,6 +2,7 @@ import electronUpdater from "electron-updater";
 import type { AppUpdateState } from "../shared/library";
 import { electron } from "./electron";
 import { readLibraryShellState, readLibraryState } from "./library/store";
+import { applyUpdateChannel } from "./update-channel";
 
 const { app, BrowserWindow, dialog, ipcMain } = electron;
 const { autoUpdater } = electronUpdater;
@@ -20,9 +21,7 @@ async function isBetaUpdatesEnabled(): Promise<boolean> {
 }
 
 async function syncUpdateChannel(): Promise<void> {
-  const beta = await isBetaUpdatesEnabled();
-  autoUpdater.allowPrerelease = beta;
-  autoUpdater.channel = beta ? "beta" : null;
+  applyUpdateChannel(autoUpdater, await isBetaUpdatesEnabled());
 }
 
 function setUpdateState(nextState: AppUpdateState): void {
