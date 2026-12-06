@@ -1,0 +1,66 @@
+name: Beta bug report
+description: Something broke or looks off in a Playhead 1.0 beta build.
+title: "[Beta] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying the Playhead 1.0 beta. Every report helps get 1.0 stable sooner, especially
+        from **Windows and Linux**, where the beta has had the least testing.
+
+        If you opened this from **Settings › General › Report a bug**, your version and system are
+        already filled in.
+  - type: input
+    id: version
+    attributes:
+      label: Playhead version
+      description: Settings › General shows it, e.g. 1.0.0-beta.1.
+      placeholder: 1.0.0-beta.1
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: System
+      description: Operating system and version, plus the desktop (GNOME, KDE…) and X11 or Wayland on Linux.
+      placeholder: Windows 11 (x86_64)
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - Updated from 0.4 with “Receive beta updates”
+        - macOS DMG or zip
+        - Homebrew
+        - Windows installer (.exe)
+        - Windows zip
+        - Linux AppImage
+        - Linux .deb
+        - Linux .tar.gz
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: If you can make it happen again, how?
+      placeholder: |
+        1. Open Settings
+        2. Close the window
+        3. …
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or error messages
+      description: Drag in screenshots or a screen recording; paste any error text.

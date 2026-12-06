@@ -93,7 +93,16 @@ export function AdvancedSettingsPane({
               </h4>
               <p className="mt-1 max-w-[460px] text-[12px] font-medium leading-4 text-muted-foreground">
                 Opt in to Playhead 1.0 beta builds (the new native Rust rewrite). macOS is tested;
-                Windows and Linux beta builds haven&apos;t been tested yet.
+                Windows and Linux beta builds haven&apos;t been tested yet. Spot something off?{" "}
+                <a
+                  className="text-foreground underline underline-offset-2"
+                  href="https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Report it on GitHub
+                </a>
+                .
               </p>
             </div>
             <Switch
