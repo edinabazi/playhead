@@ -1,5 +1,10 @@
 name: Native Release (GPUI)
 
+# Releases start from a manual run, never from a pushed tag. 0.4's updater takes the newest tag
+# in the repository's release feed as soon as the tag exists, and asks it for update files that
+# only a published release has: a tag pushed before its release is published breaks beta
+# updates for 0.4 users until it is. So this workflow creates no tag: the draft release names
+# its tag and commit, and GitHub creates the tag when the draft is published.
 on:
   workflow_dispatch:
     inputs:
@@ -8,7 +13,7 @@ on:
         required: false
         type: string
       publish_release:
-        description: "Create a draft GitHub Release (prerelease if version contains -beta/-rc)"
+        description: "Create a draft GitHub Release (prerelease if version contains -beta/-rc); its tag is created when you publish it"
         required: false
         default: false
         type: boolean
@@ -17,9 +22,6 @@ on:
         required: false
         default: "all"
         type: string
-  push:
-    tags:
-      - "v1.*"
 
 permissions:
   contents: write
@@ -41,19 +43,13 @@ jobs:
       - id: meta
         shell: bash
         run: |
-          if [[ "${{ github.event_name }}" == "push" ]]; then
-            tag="${GITHUB_REF_NAME}"
-            version="${tag#v}"
-            should_publish="true"
-          else
-            version="${{ inputs.version }}"
-            if [[ -z "$version" ]]; then
-              version="$(sed -n 's/^version = "\(.*\)"/\1/p' native/app/Cargo.toml | head -n 1)"
-            fi
-            version="${version#v}"
-            tag="v${version}"
-            should_publish="${{ inputs.publish_release }}"
+          version="${{ inputs.version }}"
+          if [[ -z "$version" ]]; then
+            version="$(sed -n 's/^version = "\(.*\)"/\1/p' native/app/Cargo.toml | head -n 1)"
           fi
+          version="${version#v}"
+          tag="v${version}"
+          should_publish="${{ inputs.publish_release }}"
           is_prerelease="false"
           channel=""
           if [[ "$version" == *-* ]]; then
@@ -66,11 +62,11 @@ jobs:
           echo "is_prerelease=${is_prerelease}" >> "$GITHUB_OUTPUT"
           echo "channel=${channel}" >> "$GITHUB_OUTPUT"
           echo "should_publish=${should_publish}" >> "$GITHUB_OUTPUT"
-      # A tag push always builds everything; a manual run can rebuild some platforms only.
+      # A run builds every platform unless it names some.
       - id: platforms
         shell: bash
         env:
-          PLATFORMS: ${{ github.event_name == 'workflow_dispatch' && inputs.platforms || 'all' }}
+          PLATFORMS: ${{ inputs.platforms || 'all' }}
         run: |
           mac=false; windows=false; linux=false
           platforms="$(printf '%s' "${PLATFORMS:-all}" | tr '[:upper:]' '[:lower:]')"
@@ -367,15 +363,18 @@ jobs:
             Playhead-linux-amd64.deb \
             Playhead-linux-aarch64.AppImage \
             Playhead-linux-arm64.deb
-      # A manual run builds from a branch: point the tag at what was built, or create it there
-      # (GitHub would otherwise create a missing tag on the default branch). A tag pushed with
-      # this job's token starts no new run.
-      - name: Point the release tag at this commit
-        if: github.event_name == 'workflow_dispatch'
+      # A new release gets its tag from GitHub when the draft is published (see the top of this
+      # file). Only a rebuild of a release whose tag already exists moves the tag to what was
+      # built, so the tag and the files match.
+      - name: Move an existing release tag to this commit
         env:
           TAG: ${{ needs.meta.outputs.tag }}
           VERSION: ${{ needs.meta.outputs.version }}
         run: |
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            echo "$TAG doesn't exist yet: GitHub creates it when the draft is published."
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -f -a "$TAG" -m "Playhead $VERSION" "$GITHUB_SHA"
@@ -406,6 +405,8 @@ jobs:
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.meta.outputs.tag }}
+          # The commit GitHub tags when the draft is published.
+          target_commitish: ${{ github.sha }}
           name: Playhead ${{ needs.meta.outputs.version }}
           draft: true
           prerelease: ${{ needs.meta.outputs.is_prerelease == 'true' }}
