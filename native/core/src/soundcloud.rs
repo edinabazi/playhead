@@ -854,6 +854,10 @@ pub fn resolve_stream(
     track_authorization: Option<&str>,
     transcodings: &[SoundCloudTranscoding],
 ) -> Result<ResolvedStream> {
+    // A track already downloaded in full plays from disk, without asking SoundCloud again.
+    if let Some(path) = cached_full_stream(track_id_or_urn) {
+        return Ok(ResolvedStream::LocalFile(path));
+    }
     let token = refresh_session(state_path, false)?;
     let candidates = stream_candidates(track_id_or_urn, stream_url, transcodings);
 
@@ -896,7 +900,7 @@ pub fn resolve_stream(
     }
 
     if let Some(hls_url) = hls_fallback {
-        let local_path = download_hls_to_temp(track_id_or_urn, &hls_url)?;
+        let local_path = download_hls_to_temp(track_id_or_urn, &hls_url, &token)?;
         return Ok(ResolvedStream::LocalFile(local_path));
     }
 
@@ -1044,10 +1048,22 @@ fn choose_progressive_first(data: &StreamResponse) -> Option<String> {
     })
 }
 
-fn download_hls_to_temp(track_key: &str, m3u8_url: &str) -> Result<PathBuf> {
+/// A GET for `url`, carrying the OAuth token when it goes to SoundCloud's API: the full stream's
+/// HLS playlist is served from `api.soundcloud.com` and answers 401 without it. The CDN segments
+/// are signed URLs and never get the token.
+fn soundcloud_get(url: &str, access_token: &str) -> HttpRequest {
+    let request = HttpRequest::get(url).timeout(API_TIMEOUT);
+    if is_soundcloud_api_url(url) {
+        request.header("Authorization", format!("OAuth {access_token}"))
+    } else {
+        request
+    }
+}
+
+fn download_hls_to_temp(track_key: &str, m3u8_url: &str, access_token: &str) -> Result<PathBuf> {
     let base = Url::parse(m3u8_url)
         .map_err(|error| CoreError::Other(format!("Invalid SoundCloud HLS URL: {error}")))?;
-    let resp = http_client::send(&HttpRequest::get(m3u8_url).timeout(API_TIMEOUT))?;
+    let resp = http_client::send(&soundcloud_get(m3u8_url, access_token))?;
     if !(200..300).contains(&resp.status) {
         return Err(CoreError::Other(format!(
             "SoundCloud HLS playlist failed with HTTP {}",
@@ -1099,30 +1115,17 @@ fn download_hls_to_temp(track_key: &str, m3u8_url: &str) -> Result<PathBuf> {
     } else {
         "mp3"
     };
-    let safe_key: String = track_key
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let dir = std::env::temp_dir().join("playhead-sc-streams");
+    let dir = stream_cache_dir();
     fs::create_dir_all(&dir)?;
-    let out_path = dir.join(format!("{safe_key}.{ext}"));
+    let safe_key = stream_cache_key(track_key);
+    let out_path = dir.join(format!("{safe_key}.{FULL_STREAM_TAG}.{ext}"));
     let tmp_path = dir.join(format!("{safe_key}.{}.tmp", std::process::id()));
 
     let write_res = (|| -> Result<()> {
+        let segments = fetch_segments(&parts, access_token)?;
         let mut out = fs::File::create(&tmp_path)?;
-        for (part_url, range) in &parts {
-            let mut req = HttpRequest::get(part_url).timeout(API_TIMEOUT);
-            if let Some(r) = range {
-                req = req.header("Range", r);
-            }
-            let seg = http_client::send(&req)?;
-            if !(200..300).contains(&seg.status) {
-                return Err(CoreError::Other(format!(
-                    "SoundCloud audio segment failed with HTTP {}",
-                    seg.status
-                )));
-            }
-            out.write_all(&seg.body)?;
+        for segment in &segments {
+            out.write_all(segment)?;
         }
         out.flush()?;
         fs::rename(&tmp_path, &out_path)?;
@@ -1133,6 +1136,84 @@ fn download_hls_to_temp(track_key: &str, m3u8_url: &str) -> Result<PathBuf> {
     }
     write_res?;
     Ok(out_path)
+}
+
+/// How many HLS segments download at once: a track is about 60 of them, and one at a time made
+/// a four-minute track wait ten seconds before playing.
+const SEGMENT_DOWNLOADS: usize = 8;
+
+/// Marks a cached file as a whole track; older builds left 30-second previews in the same folder.
+const FULL_STREAM_TAG: &str = "full";
+
+fn stream_cache_dir() -> PathBuf {
+    std::env::temp_dir().join("playhead-sc-streams")
+}
+
+fn stream_cache_key(track_key: &str) -> String {
+    track_key
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
+/// A full download of this track left by an earlier play, if it is still there.
+fn cached_full_stream(track_key: &str) -> Option<PathBuf> {
+    let key = stream_cache_key(track_key);
+    ["mp3", "m4a", "ogg"]
+        .iter()
+        .map(|ext| stream_cache_dir().join(format!("{key}.{FULL_STREAM_TAG}.{ext}")))
+        .find(|path| fs::metadata(path).is_ok_and(|meta| meta.len() > 0))
+}
+
+/// Downloads the segments `SEGMENT_DOWNLOADS` at a time, returned in playlist order.
+fn fetch_segments(parts: &[(String, Option<String>)], access_token: &str) -> Result<Vec<Vec<u8>>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    let next = AtomicUsize::new(0);
+    let results: Mutex<Vec<Option<Result<Vec<u8>>>>> =
+        Mutex::new((0..parts.len()).map(|_| None).collect());
+    std::thread::scope(|scope| {
+        for _ in 0..SEGMENT_DOWNLOADS.min(parts.len()) {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some((url, range)) = parts.get(index) else {
+                    break;
+                };
+                let mut request = soundcloud_get(url, access_token);
+                if let Some(range) = range {
+                    request = request.header("Range", range);
+                }
+                let result = http_client::send(&request).and_then(|segment| {
+                    if (200..300).contains(&segment.status) {
+                        Ok(segment.body)
+                    } else {
+                        Err(CoreError::Other(format!(
+                            "SoundCloud audio segment failed with HTTP {}",
+                            segment.status
+                        )))
+                    }
+                });
+                let failed = result.is_err();
+                results.lock().expect("segment results")[index] = Some(result);
+                if failed {
+                    // Stop handing out work; the first failure is reported below.
+                    next.store(parts.len(), Ordering::Relaxed);
+                    break;
+                }
+            });
+        }
+    });
+    results
+        .into_inner()
+        .expect("segment results")
+        .into_iter()
+        .map(|result| {
+            result.unwrap_or_else(|| {
+                Err(CoreError::Other("A SoundCloud audio segment was not downloaded.".into()))
+            })
+        })
+        .collect()
 }
 
 fn extract_quoted_attr(attrs: &str, key: &str) -> Option<String> {
@@ -1330,6 +1411,22 @@ mod tests {
             snipped,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn only_soundcloud_api_requests_carry_the_token() {
+        let has_token = |url: &str| {
+            soundcloud_get(url, "secret")
+                .headers
+                .iter()
+                .any(|(name, value)| name == "Authorization" && value == "OAuth secret")
+        };
+        assert!(has_token(
+            "https://api.soundcloud.com/tracks/soundcloud:tracks:1/streams/abc/hls"
+        ));
+        assert!(!has_token(
+            "https://cf-hls-media.sndcdn.com/media/0/1/abc.128.mp3?Policy=x"
+        ));
     }
 
     #[test]
