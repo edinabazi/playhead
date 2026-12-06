@@ -121,6 +121,7 @@ fn notify_existing(port: u16, token: &str, url: Option<&str>) -> bool {
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) else {
         return false;
     };
+    allow_foreground_handoff();
     let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
     let payload = match url {
@@ -134,6 +135,22 @@ fn notify_existing(port: u16, token: &str, url: Option<&str>) -> bool {
     let mut reply = String::new();
     reader.read_line(&mut reply).is_ok() && reply.trim() == "OK"
 }
+
+/// Windows lets only the process the user just interacted with bring a window to the front; the
+/// running instance asking for itself would only flash its taskbar button. This launch is that
+/// process (the user started it, or a browser handed it a `playhead://` link), so it passes the
+/// right on before asking the running instance to reveal its window.
+#[cfg(target_os = "windows")]
+fn allow_foreground_handoff() {
+    use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+    // SAFETY: no pointers involved; failure only means the window may not come to the front.
+    if let Err(error) = unsafe { AllowSetForegroundWindow(ASFW_ANY) } {
+        log::debug!("AllowSetForegroundWindow failed: {error}");
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn allow_foreground_handoff() {}
 
 #[cfg(not(target_os = "macos"))]
 fn make_token() -> String {
