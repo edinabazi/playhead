@@ -17,8 +17,8 @@ pub fn welcome(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> A
             div().min_h_full().flex().items_center().child(layout::hero(
                 clock,
                 "Playhead",
-                "Plays the music already on your computer",
-                "No account · No streaming · Your own files".into(),
+                "The music you own deserves a better player",
+                "Bit-perfect sound · Waveforms you can scrub · No subscription".into(),
             )),
         ))
         .child(nav::bar(this, cx))
