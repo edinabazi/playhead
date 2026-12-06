@@ -47,11 +47,11 @@ pub fn apply(picked: &[Listener], settings: &mut AppSettings) {
         settings.playback.normalize_volume = false;
         settings.playback.exclusive_mode = true;
         settings.playback.auto_sample_rate = true;
+        // The Levels button is there for them, but nothing opens by itself.
         settings.appearance.tools = PlayerTools {
             level_meters: true,
             ..settings.appearance.tools
         };
-        settings.session.level_meters.open = true;
     }
     if has(Listener::Dj) {
         settings.dj.tools = true;
@@ -117,7 +117,7 @@ mod tests {
         apply(&[Listener::Casual, Listener::Audiophile], &mut settings);
         assert!(!settings.playback.normalize_volume);
         assert!(settings.playback.exclusive_mode && settings.playback.auto_sample_rate);
-        assert!(settings.level_meters_shown());
+        assert!(settings.appearance.tools.level_meters && !settings.level_meters_shown());
     }
 
     #[test]
