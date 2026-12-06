@@ -15,14 +15,12 @@ use crate::widgets::Switch;
 pub fn welcome(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> AnyElement {
     let clock = this.clock(cx);
     layout::page()
-        .child(layout::frame(
-            div().min_h_full().flex().items_center().child(layout::hero(
-                clock,
-                "Playhead",
-                "The music you own deserves a better player",
-                "Bit-perfect sound · Waveforms you can scrub · No subscription".into(),
-            )),
-        ))
+        .child(layout::frame(layout::hero(
+            clock,
+            "Playhead",
+            "The music you own deserves a better player",
+            "Bit-perfect sound · Waveforms you can scrub · No subscription".into(),
+        )))
         .child(nav::bar(this, cx))
         .into_any_element()
 }
@@ -83,6 +81,7 @@ fn drop_area(clock: Clock, reading: bool, tracks: usize, add: AddFolder, has_fol
     };
     no_drag(div())
         .id("onboarding-drop")
+        .w_full()
         .h(px(if has_folders { 200.0 } else { 260.0 }))
         .rounded(px(theme::RADIUS_MD + 4.0))
         .border_1()
@@ -153,8 +152,8 @@ pub fn folders(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
         format!("{} ready to play", count(tracks, "track", "tracks"))
     };
     let body = div()
-        .max_w(px(layout::COLUMN))
-        .child(rise(clock, 0.12, drop_area(clock, reading, tracks, this.hooks.add_folder.clone(), has_folders)))
+        .w_full()
+        .child(rise(clock, 0.12, drop_area(clock, reading, tracks, this.hooks.add_folder.clone(), has_folders)).w_full())
         .when(has_folders, |body| {
             body.child(
                 rise(
@@ -183,6 +182,7 @@ pub fn folders(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
         .child(layout::screen(
             clock,
             layout::header(clock, Icon::FolderOpen, "Where's your music?", Some(line.into())),
+            layout::COLUMN,
             body,
         ))
         .child(nav::bar(this, cx))

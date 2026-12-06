@@ -93,8 +93,9 @@ pub fn whats_new(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement 
     columns.push(everywhere(clock, delay(columns.len())).into_any_element());
     columns.truncate(3);
     let moved = div()
-        .mt(px(theme::SPACE_9))
+        .mt(px(theme::SPACE_9 + theme::SPACE_4))
         .flex()
+        .justify_center()
         .items_center()
         .gap(px(theme::SPACE_3))
         .text_style(TextStyle::Footnote)
@@ -105,8 +106,12 @@ pub fn whats_new(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement 
         .child(layout::screen(
             clock,
             layout::header(clock, Icon::Star, "What's new in 1.0", Some("Picked for how you listen".into())),
+            layout::WIDE,
             div()
-                .child(div().grid().grid_cols(3).gap(px(theme::SPACE_9 + theme::SPACE_6)).children(columns))
+                .child(
+                    // However many columns this listener gets, they sit in the middle.
+                    div().flex().justify_center().gap(px(theme::SPACE_9 + theme::SPACE_6)).children(columns),
+                )
                 .child(rise(clock, 0.5, moved)),
         ))
         .child(nav::bar(this, cx))
@@ -137,9 +142,11 @@ pub fn ready(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> Any
         let _ = entity.update(cx, |this, cx| tune::set_theme(this, index, cx));
     });
     let body = div()
-        .max_w(px(layout::COLUMN))
+        .flex()
+        .flex_col()
+        .items_center()
         .when(has_accounts, |body| {
-            body.child(layout::label("Accounts")).children(accounts.into_iter().enumerate().map(|(index, (name, line))| {
+            body.child(layout::label_centred("Accounts")).children(accounts.into_iter().enumerate().map(|(index, (name, line))| {
                 rise(
                     clock,
                     0.12 + index as f32 * 0.05,
@@ -158,6 +165,7 @@ pub fn ready(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> Any
         .child(layout::screen(
             clock,
             layout::header(clock, Icon::CircleCheck, "You're all set", Some("Everything came across as it was".into())),
+            layout::COLUMN,
             body,
         ))
         .child(nav::bar(this, cx))

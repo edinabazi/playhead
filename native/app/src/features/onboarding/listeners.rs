@@ -100,8 +100,8 @@ pub fn screen(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
         .child(layout::screen(
             clock,
             layout::header(clock, Icon::User, "How do you listen?", Some(line.into())),
+            layout::COLUMN,
             div()
-                .max_w(px(layout::COLUMN))
                 .grid()
                 .grid_cols(2)
                 .gap(px(theme::SPACE_5))

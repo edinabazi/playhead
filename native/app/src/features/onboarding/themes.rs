@@ -156,6 +156,7 @@ pub fn picker(
                 div()
                     .flex()
                     .items_center()
+                    .justify_center()
                     .gap(px(6.0))
                     .text_style(TextStyle::Footnote)
                     .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
@@ -167,7 +168,7 @@ pub fn picker(
     }))
 }
 
-/// The theme section: its label and the cards.
+/// The theme section, centred: its label and the cards.
 pub fn section(
     clock: Clock,
     delay: f32,
@@ -177,6 +178,7 @@ pub fn section(
     div()
         .flex()
         .flex_col()
-        .child(rise(clock, delay, super::layout::label("Theme")))
+        .items_center()
+        .child(rise(clock, delay, super::layout::label_centred("Theme")))
         .child(div().mt(px(theme::SPACE_3)).child(picker(clock, delay + 0.05, selected, pick)))
 }

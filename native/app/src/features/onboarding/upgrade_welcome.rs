@@ -1,5 +1,5 @@
-//! The upgrade's first step, in two columns: what 1.0 is and what came across on the left, and
-//! 1.0's numbers against 0.4's on the right, counting down to where they are now. The numbers
+//! The upgrade's first step, centred: what 1.0 is and what came across, then 1.0's numbers
+//! against 0.4's under it, counting down to where they are now. The numbers
 //! were measured against 0.4 on macOS, on the same library.
 
 use gpui_kit::{
@@ -60,6 +60,7 @@ fn measure(clock: Clock, index: usize, measure: &Measure) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
+            .items_center()
             .child(layout::title(&with_unit(value, measure.unit), 30.0, 36.0, theme::ink()))
             .child(div().mt(px(theme::SPACE_2)).text_style(TextStyle::Body).child(measure.label))
             .child(
@@ -71,14 +72,18 @@ fn measure(clock: Clock, index: usize, measure: &Measure) -> impl IntoElement {
     )
 }
 
-/// 1.0 against 0.4: three numbers side by side under a quiet label.
+/// 1.0 against 0.4: three numbers side by side under a quiet label, all centred.
 fn table(clock: Clock) -> impl IntoElement {
     div()
         .flex_none()
         .w(px(TABLE_W))
-        .child(rise(clock, 0.22, layout::label("Against 0.4")))
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(rise(clock, 0.22, layout::label_centred("Against 0.4")))
         .child(
             div()
+                .w_full()
                 .mt(px(theme::SPACE_5))
                 .grid()
                 .grid_cols(3)
@@ -120,18 +125,13 @@ pub fn welcome(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> A
     layout::page()
         .child(layout::frame(
             div()
-                .min_h_full()
+                .w_full()
+                .max_w(px(layout::COLUMN))
                 .flex()
+                .flex_col()
                 .items_center()
-                .justify_between()
-                .gap(px(64.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(layout::hero(clock, "Playhead 1.0", "Same library, whole new player", came_line(&came))),
-                )
-                .child(table(clock)),
+                .child(layout::hero(clock, "Playhead 1.0", "Same library, whole new player", came_line(&came)))
+                .child(div().mt(px(theme::SPACE_9 + theme::SPACE_9)).child(table(clock))),
         ))
         .child(nav::bar(this, cx))
         .into_any_element()

@@ -165,30 +165,45 @@ pub fn screen(this: &Onboarding, _: &mut Window, cx: &mut Context<Onboarding>) -
         })
         .collect();
     let count = groups.len();
+    let line: SharedString = "Defaults for how you listen".into();
     let selected = theme_index(this.settings(cx).appearance.theme);
     let entity = cx.entity().downgrade();
     let themes = themes::section(clock, 0.12 + count as f32 * 0.06, selected, move |index, _, cx| {
         let _ = entity.update(cx, |this, cx| set_theme(this, index, cx));
     });
+    // Two groups to a row, and a row of one sits in the middle rather than on the left.
+    let gap = theme::SPACE_9 + theme::SPACE_6;
+    let group_w = (layout::WIDE - gap) / 2.0;
+    // Three or four groups are two rows of settings: everything tightens so the themes still
+    // show without scrolling.
+    let tight = count > 2;
     let body = div()
+        .flex()
+        .flex_col()
+        .items_center()
         .child(
             div()
-                .grid()
-                .grid_cols(2)
-                .gap_x(px(theme::SPACE_9 + theme::SPACE_6))
-                .gap_y(px(theme::SPACE_8))
-                .children(
-                    groups
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, group)| rise(clock, 0.12 + index as f32 * 0.06, group)),
-                ),
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .justify_center()
+                .gap_x(px(gap))
+                .gap_y(px(if tight { theme::SPACE_6 } else { theme::SPACE_8 }))
+                .children(groups.into_iter().enumerate().map(|(index, group)| {
+                    rise(clock, 0.12 + index as f32 * 0.06, div().w(px(group_w)).child(group))
+                })),
         )
-        .child(themes.when(count > 0, |themes| themes.mt(px(theme::SPACE_8))));
+        .child(themes.when(count > 0, |themes| themes.mt(px(if tight { theme::SPACE_7 } else { theme::SPACE_9 }))));
     layout::page()
-        .child(layout::screen(
+        .child(layout::screen_spaced(
             clock,
-            layout::header(clock, Icon::SlidersHorizontal, "Fine-tune", Some("Defaults for how you listen".into())),
+            if tight {
+                layout::header_bare(clock, "Fine-tune", Some(line))
+            } else {
+                layout::header(clock, Icon::SlidersHorizontal, "Fine-tune", Some(line))
+            },
+            if count > 1 { layout::WIDE } else { layout::COLUMN },
+            if tight { theme::SPACE_9 } else { theme::SPACE_9 + theme::SPACE_4 },
             body,
         ))
         .child(nav::bar(this, cx))
