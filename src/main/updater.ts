@@ -1,12 +1,29 @@
 import electronUpdater from "electron-updater";
 import type { AppUpdateState } from "../shared/library";
 import { electron } from "./electron";
+import { readLibraryShellState, readLibraryState } from "./library/store";
 
 const { app, BrowserWindow, dialog, ipcMain } = electron;
 const { autoUpdater } = electronUpdater;
 
 let updateState: AppUpdateState = { status: "idle" };
 let didStartUpdateCheck = false;
+
+async function isBetaUpdatesEnabled(): Promise<boolean> {
+  try {
+    const shell = await readLibraryShellState();
+    const settings = shell ? shell.state.settings : (await readLibraryState()).settings;
+    return Boolean(settings.general?.betaUpdates);
+  } catch {
+    return false;
+  }
+}
+
+async function syncUpdateChannel(): Promise<void> {
+  const beta = await isBetaUpdatesEnabled();
+  autoUpdater.allowPrerelease = beta;
+  autoUpdater.channel = beta ? "beta" : null;
+}
 
 function setUpdateState(nextState: AppUpdateState): void {
   updateState = nextState;
@@ -30,6 +47,7 @@ export async function checkForAppUpdates(): Promise<AppUpdateState> {
   }
 
   try {
+    await syncUpdateChannel();
     setUpdateState({ status: "checking" });
     const result = await autoUpdater.checkForUpdates();
     if (!result) setUpdateState({ status: "idle" });

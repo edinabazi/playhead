@@ -14,6 +14,7 @@ import {
   type AppearanceSettings,
   type AppUpdateState,
   type EditableTrackMetadata,
+  type GeneralSettings,
   type LastfmSettings,
   type LastfmState,
   type LastfmTrackPayload,
@@ -2118,6 +2119,21 @@ export function App() {
         ...library,
         settings: { ...library.settings, appearance: settings },
       });
+    },
+    [library, persistLibrary],
+  );
+
+  const updateGeneralSettings = useCallback(
+    async (settings: GeneralSettings) => {
+      const enabledBeta = settings.betaUpdates && !library.settings.general?.betaUpdates;
+      await persistLibrary({
+        ...library,
+        settings: { ...library.settings, general: settings },
+      });
+      if (enabledBeta) {
+        const nextUpdateState = await window.playhead.checkForUpdates();
+        setUpdateState(nextUpdateState);
+      }
     },
     [library, persistLibrary],
   );
@@ -4771,6 +4787,8 @@ export function App() {
                   setIsDuplicatesOpen(true);
                 }}
                 key="settings"
+                generalSettings={library.settings.general}
+                onGeneralSettingsChange={(settings) => void updateGeneralSettings(settings)}
                 librarySettings={library.settings.library}
                 libraryFolders={library.folders}
                 isScanning={isScanning}

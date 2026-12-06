@@ -464,26 +464,31 @@ export function TrackSearchDialog({
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.preventDefault();
+                event.stopPropagation();
                 onClose();
                 return;
               }
               if (event.key === "Tab" && modes.length > 1) {
                 event.preventDefault();
+                event.stopPropagation();
                 cycleMode(event.shiftKey ? -1 : 1);
                 return;
               }
               if (event.key === "ArrowDown" && results.length > 0) {
                 event.preventDefault();
+                event.stopPropagation();
                 setActiveIndex((index) => Math.min(index + 1, results.length - 1));
                 return;
               }
               if (event.key === "ArrowUp" && results.length > 0) {
                 event.preventDefault();
+                event.stopPropagation();
                 setActiveIndex((index) => Math.max(index - 1, 0));
                 return;
               }
               if (event.key === "Enter" && activeResult) {
                 event.preventDefault();
+                event.stopPropagation();
                 selectResult(activeResult);
               }
             }}
@@ -549,6 +554,13 @@ export function TrackSearchDialog({
                       : "hover:bg-[var(--surface-track-hover)]"
                   }`}
                   onMouseEnter={() => setActiveIndex(index)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      selectResult(result);
+                    }
+                  }}
                   onContextMenu={(event) => {
                     event.preventDefault();
                     setActiveIndex(index);

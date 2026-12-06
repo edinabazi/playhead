@@ -108,7 +108,15 @@ export async function watchLibraryFolders(
       for (const folder of folders) {
         const nativeWatcher = watch(folder.path, { recursive: true }, (event, filename) => {
           const name = filename?.toString();
-          if (name?.split(/[\\/]/).some((part) => ignoredDirectoryNames.has(part))) return;
+          if (
+            name
+              ?.split(/[\\/]/)
+              .some(
+                (part) =>
+                  part.startsWith(".") || part === "__MACOSX" || ignoredDirectoryNames.has(part),
+              )
+          )
+            return;
           // Renames also cover moving an entire album into or out of the library.
           if (!name || event === "rename" || watchedExtensions.has(extname(name).toLowerCase()))
             notifyFolder(folder.id);
@@ -139,10 +147,9 @@ export async function watchLibraryFolders(
       ignoreInitial: true,
       followSymlinks: false,
       ignored: (filePath, stats) => {
-        if (
-          stats?.isDirectory() &&
-          ignoredDirectoryNames.has(filePath.split(/[\\/]/).pop() || "")
-        ) {
+        const base = filePath.split(/[\\/]/).pop() || "";
+        if (base.startsWith(".") || base === "__MACOSX") return true;
+        if (stats?.isDirectory() && ignoredDirectoryNames.has(base)) {
           return true;
         }
 

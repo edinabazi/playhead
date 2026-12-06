@@ -737,9 +737,10 @@ export function normalizeSettings(
   const defaults = defaultAppSettings();
   if (!settings) return defaults;
 
-  if ("library" in settings || "playback" in settings || "session" in settings) {
+  if ("general" in settings || "library" in settings || "playback" in settings || "session" in settings) {
     const grouped = settings as Partial<AppSettings>;
     return {
+      general: { ...defaults.general, ...(grouped.general || {}) },
       library: { ...defaults.library, ...(grouped.library || {}) },
       playback: { ...defaults.playback, ...(grouped.playback || {}) },
       appearance: { ...defaults.appearance, ...(grouped.appearance || {}) },

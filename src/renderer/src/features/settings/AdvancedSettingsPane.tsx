@@ -1,6 +1,10 @@
 import { Switch } from "@/components/ui/switch";
 import type { IconComponent } from "@/lib/icon-context";
-import type { LibrarySettings, TelemetrySettings } from "../../../../shared/library";
+import type {
+  GeneralSettings,
+  LibrarySettings,
+  TelemetrySettings,
+} from "../../../../shared/library";
 import { SettingsFooter } from "./SettingsControls";
 import type { AdvancedSettingsAction } from "./SettingsDialog";
 
@@ -13,12 +17,14 @@ type AdvancedAction = {
 
 export function AdvancedSettingsPane({
   actions,
+  generalSettings,
   librarySettings,
   telemetrySettings,
   changed,
   pendingAction,
   loaderIcon: LoaderIcon,
   chevronRightIcon: ChevronRightIcon,
+  onGeneralSettingsChange,
   onLibrarySettingsChange,
   onTelemetryChange,
   onReset,
@@ -26,12 +32,14 @@ export function AdvancedSettingsPane({
   onRunAction,
 }: {
   actions: AdvancedAction[];
+  generalSettings: GeneralSettings;
   librarySettings: LibrarySettings;
   telemetrySettings: TelemetrySettings;
   changed: boolean;
   pendingAction: AdvancedSettingsAction | null;
   loaderIcon: IconComponent;
   chevronRightIcon: IconComponent;
+  onGeneralSettingsChange: (settings: GeneralSettings) => void;
   onLibrarySettingsChange: (settings: LibrarySettings) => void;
   onTelemetryChange: (settings: TelemetrySettings) => void;
   onReset: () => void;
@@ -76,6 +84,26 @@ export function AdvancedSettingsPane({
             </button>
           );
         })}
+
+        <div className="rounded-[22px] border border-white/10 bg-white/[0.035] p-4">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h4 className="text-[14px] font-semibold leading-5 text-foreground">
+                Receive beta updates
+              </h4>
+              <p className="mt-1 max-w-[460px] text-[12px] font-medium leading-4 text-muted-foreground">
+                Opt in to Playhead 1.0 beta builds (the new native Rust rewrite). macOS is tested;
+                Windows and Linux beta builds haven&apos;t been tested yet.
+              </p>
+            </div>
+            <Switch
+              checked={generalSettings.betaUpdates}
+              onCheckedChange={(betaUpdates) =>
+                onGeneralSettingsChange({ ...generalSettings, betaUpdates })
+              }
+            />
+          </div>
+        </div>
 
         <div className="rounded-[22px] border border-white/10 bg-white/[0.035] p-4">
           <div className="flex items-center justify-between gap-4">

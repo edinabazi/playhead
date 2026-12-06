@@ -103,7 +103,12 @@ async function findAudioFiles(
                 "That looks like a code folder. Choose a dedicated music folder instead.",
               );
             }
-            if (!ignoredDirectoryNames.has(entry.name)) pendingDirectories.push(entryPath);
+            if (
+              !entry.name.startsWith(".") &&
+              entry.name !== "__MACOSX" &&
+              !ignoredDirectoryNames.has(entry.name)
+            )
+              pendingDirectories.push(entryPath);
             continue;
           }
 
@@ -113,7 +118,11 @@ async function findAudioFiles(
             );
           }
 
-          if (entry.isFile() && extensions.has(extname(entry.name).toLowerCase())) {
+          if (
+            entry.isFile() &&
+            !entry.name.startsWith(".") &&
+            extensions.has(extname(entry.name).toLowerCase())
+          ) {
             audioFiles.push(entryPath);
             progress.discovered++;
           }

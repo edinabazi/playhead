@@ -3,11 +3,13 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   defaultAppearanceSettings,
+  defaultGeneralSettings,
   defaultLibrarySettings,
   defaultPlaybackSettings,
   defaultSoundCloudSettings,
   defaultTelemetrySettings,
   type AppearanceSettings,
+  type GeneralSettings,
   type LastfmSettings,
   type DiscordSettings,
   type LastfmState,
@@ -50,6 +52,8 @@ export type AdvancedSettingsAction =
   | "import-library-backup";
 
 export function SettingsDialog({
+  generalSettings,
+  onGeneralSettingsChange,
   librarySettings,
   libraryFolders,
   isScanning,
@@ -90,6 +94,8 @@ export function SettingsDialog({
   onFindDuplicates,
   onClose,
 }: {
+  generalSettings: GeneralSettings;
+  onGeneralSettingsChange: (settings: GeneralSettings) => void;
   librarySettings: LibrarySettings;
   libraryFolders: LibraryFolder[];
   isScanning: boolean;
@@ -142,6 +148,10 @@ export function SettingsDialog({
   const CheckIcon = icons.check;
   const ChevronRightIcon = icons["chevron-right"];
   const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>("library");
+  const [draftGeneralSettings, setDraftGeneralSettings] = useState<GeneralSettings>(() => ({
+    ...defaultGeneralSettings(),
+    ...generalSettings,
+  }));
   const [draftLibrarySettings, setDraftLibrarySettings] = useState<LibrarySettings>(() => ({
     ...defaultLibrarySettings(),
     ...librarySettings,
@@ -169,6 +179,7 @@ export function SettingsDialog({
   const [advancedActionPendingConfirmation, setAdvancedActionPendingConfirmation] =
     useState<AdvancedSettingsAction | null>(null);
   const modifierLabel = getPrimaryModifierLabel();
+  const savedGeneralSettings = { ...defaultGeneralSettings(), ...generalSettings };
   const savedSettings = { ...defaultLibrarySettings(), ...librarySettings, watchFolders: true };
   const savedPlaybackSettings = { ...defaultPlaybackSettings(), ...playbackSettings };
   const savedAppearanceSettings = { ...defaultAppearanceSettings(), ...appearanceSettings };
@@ -192,9 +203,12 @@ export function SettingsDialog({
     savedAppearanceSettings.appTransparency !== draftAppearanceSettings.appTransparency ||
     savedAppearanceSettings.reduceMotion !== draftAppearanceSettings.reduceMotion ||
     savedAppearanceSettings.windowCornerRadius !== draftAppearanceSettings.windowCornerRadius;
+  const generalSettingsChanged =
+    savedGeneralSettings.betaUpdates !== draftGeneralSettings.betaUpdates;
   const telemetrySettingsChanged =
     savedTelemetrySettings.enabled !== draftTelemetrySettings.enabled;
   const hasUnsavedChanges =
+    generalSettingsChanged ||
     settingsChanged ||
     playbackSettingsChanged ||
     appearanceSettingsChanged ||
@@ -360,15 +374,21 @@ export function SettingsDialog({
     setDraftTelemetrySettings(savedTelemetrySettings);
   };
 
+  const resetGeneralSettings = () => {
+    setDraftGeneralSettings(savedGeneralSettings);
+  };
+
   const resetAdvancedSettings = () => {
+    resetGeneralSettings();
     resetLibrarySettings();
     resetTelemetrySettings();
   };
 
   const saveAdvancedSettings = () => {
+    if (generalSettingsChanged) onGeneralSettingsChange(draftGeneralSettings);
     if (settingsChanged) onLibrarySettingsChange({ ...draftLibrarySettings, watchFolders: true });
     if (telemetrySettingsChanged) onTelemetrySettingsChange(draftTelemetrySettings);
-    if (settingsChanged || telemetrySettingsChanged) onClose();
+    if (generalSettingsChanged || settingsChanged || telemetrySettingsChanged) onClose();
   };
 
   const runAdvancedAction = async (action: AdvancedSettingsAction) => {
@@ -607,12 +627,14 @@ export function SettingsDialog({
             ) : (
               <AdvancedSettingsPane
                 actions={advancedActions}
+                generalSettings={draftGeneralSettings}
                 librarySettings={draftLibrarySettings}
                 telemetrySettings={draftTelemetrySettings}
-                changed={settingsChanged || telemetrySettingsChanged}
+                changed={generalSettingsChanged || settingsChanged || telemetrySettingsChanged}
                 pendingAction={pendingAdvancedAction}
                 loaderIcon={icons.loader}
                 chevronRightIcon={ChevronRightIcon}
+                onGeneralSettingsChange={setDraftGeneralSettings}
                 onLibrarySettingsChange={setDraftLibrarySettings}
                 onTelemetryChange={setDraftTelemetrySettings}
                 onReset={resetAdvancedSettings}

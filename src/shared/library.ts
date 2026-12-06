@@ -258,6 +258,7 @@ export type TrackMarker = {
 };
 
 export type AppSettings = {
+  general: GeneralSettings;
   library: LibrarySettings;
   playback: PlaybackSettings;
   appearance: AppearanceSettings;
@@ -266,6 +267,11 @@ export type AppSettings = {
   soundcloud: SoundCloudSettings;
   discord: DiscordSettings;
   session: SessionSettings;
+};
+
+export type GeneralSettings = {
+  /** Opt in to prerelease Playhead 1.0 beta builds. */
+  betaUpdates: boolean;
 };
 
 export type LibrarySettings = {
@@ -719,7 +725,12 @@ export const defaultSessionSettings = (): SessionSettings => ({
   },
 });
 
+export const defaultGeneralSettings = (): GeneralSettings => ({
+  betaUpdates: false,
+});
+
 export const defaultAppSettings = (): AppSettings => ({
+  general: defaultGeneralSettings(),
   library: defaultLibrarySettings(),
   playback: defaultPlaybackSettings(),
   appearance: defaultAppearanceSettings(),

@@ -17,6 +17,7 @@ permissions:
 jobs:
   cask:
     name: Update Homebrew cask
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
     runs-on: ubuntu-latest
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}

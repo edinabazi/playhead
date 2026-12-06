@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.1
+
+### New
+
+- **Opt-in beta channel for Playhead 1.0:** Enable **Receive beta updates** in **Settings → Advanced** to opt into Playhead 1.0 beta builds (the new native Rust rewrite). macOS is tested; Windows and Linux beta builds haven't been tested yet.
+
+### Fixed
+
+- **Skip hidden & AppleDouble metadata files:** macOS `._*` AppleDouble files, hidden dotfiles/folders, and `__MACOSX` folders are now skipped during library scans and folder watching.
+- **Search modal playback:** Pressing Enter on a search result now plays it reliably without stopping playback. Thanks @wex288! ([#51](https://github.com/edinabazi/playhead/issues/51))
+
 ## 0.4.0
 
 ### New

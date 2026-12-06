@@ -23,6 +23,38 @@ function Thanks({ user, issue }: { user: string; issue: number }) {
 }
 
 export const updateMessagesByVersion: Record<string, UpdateMessage> = {
+  "0.4.1": {
+    title: "Playhead 0.4.1",
+    description: (
+      <>
+        <h3>New</h3>
+        <ul>
+          <li>
+            <strong>Opt-in beta channel for Playhead 1.0:</strong> turn on{" "}
+            <strong>Receive beta updates</strong> in <strong>Settings → Advanced</strong> to try
+            the native Rust rewrite early. macOS is tested; Windows and Linux beta builds
+            haven&apos;t been tested yet.
+          </li>
+        </ul>
+        <h3>Fixed</h3>
+        <ul>
+          <li>
+            <strong>No more hidden dotfile ghosts:</strong> macOS AppleDouble metadata files (
+            <code>._*</code>), hidden dotfiles/folders, and <code>__MACOSX</code> folders are now
+            skipped when scanning and watching your library. Run{" "}
+            <strong>Rebuild library index</strong> in Settings → Advanced to clear any existing
+            ones.
+          </li>
+          <li>
+            <strong>Search modal playback:</strong> pressing Enter on a track in search now plays
+            it cleanly instead of stopping playback.
+            <Thanks user="wex288" issue={51} />
+          </li>
+        </ul>
+      </>
+    ),
+    buttonLabel: "Got it",
+  },
   "0.4.0": {
     title: "Welcome to Playhead 0.4",
     description: (

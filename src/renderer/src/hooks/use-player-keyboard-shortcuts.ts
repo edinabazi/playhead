@@ -32,7 +32,7 @@ export function usePlayerKeyboardShortcuts({
 }) {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (isEditableTarget(event.target)) return;
+      if (event.defaultPrevented || isEditableTarget(event.target)) return;
 
       if (
         (event.metaKey || event.ctrlKey) &&
