@@ -46,7 +46,7 @@ pub struct OnboardingStores {
     pub integrations: Entity<IntegrationsStore>,
 }
 
-type AddFolder = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(super) type AddFolder = Rc<dyn Fn(&mut Window, &mut App)>;
 type AddPaths = Rc<dyn Fn(Vec<PathBuf>, &mut App)>;
 
 /// What onboarding asks of the app: the folder picker, and folders dropped on the window.

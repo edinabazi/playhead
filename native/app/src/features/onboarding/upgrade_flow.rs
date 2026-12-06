@@ -5,7 +5,7 @@ use playhead_model::onboarding::Listener;
 
 use super::facts;
 use super::motion::{rise, Clock};
-use super::rows::{row, tile, Number, Row};
+use super::rows::{row, tile, Row};
 use super::upgrade_welcome::number;
 use super::{layout, nav, themes, tune, Onboarding};
 use crate::stores::LibraryStore;
@@ -145,7 +145,6 @@ pub fn ready(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> Any
                     0.12 + index as f32 * 0.05,
                     row(Row {
                         id: SharedString::from(format!("account-{index}")),
-                        number: Number::Gone,
                         art: tile(Icon::RadioTower, true),
                         title: name.into(),
                         line: Some(line.into()),

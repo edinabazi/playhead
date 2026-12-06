@@ -1,13 +1,15 @@
-//! The new listener's first and third steps: hello, and where the music is. Folders start
-//! reading the moment they're added, so nothing after this waits on the scan.
+//! The new listener's first and third steps: hello, and where the music is: one big place to
+//! drop a folder or pick one, the folders added so far, and whether to watch them. Folders
+//! start reading the moment they're added, so nothing after this waits on the scan.
 
-use gpui_kit::{div, prelude::*, px, AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window};
+use gpui_kit::{div, prelude::*, px, AnyElement, Context, ExternalPaths, IntoElement, ParentElement, SharedString, Styled, Window};
 
-use super::motion::rise;
-use super::rows::{row, tile, tile_with, Number, Row};
-use super::{layout, mark, nav, Onboarding};
+use super::motion::{rise, Clock};
+use super::{layout, mark, nav, AddFolder, Onboarding};
 use crate::theme::{self, TextStyle, TypeStyled};
-use crate::widgets::icon::Icon;
+use crate::widgets::button::{Button, ButtonVariant};
+use crate::widgets::icon::{icon, Icon};
+use crate::window::no_drag;
 use crate::widgets::Switch;
 
 pub fn welcome(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> AnyElement {
@@ -33,96 +35,155 @@ fn count(n: usize, one: &str, many: &str) -> String {
     }
 }
 
-fn meta(text: String) -> AnyElement {
-    div().text_style(TextStyle::Caption).text_color(theme::muted()).child(SharedString::from(text)).into_any_element()
+/// The big place to drop a folder, or click to pick one. While a folder is read it says so,
+/// with the count climbing.
+fn drop_area(clock: Clock, reading: bool, tracks: usize, add: AddFolder, has_folders: bool) -> impl IntoElement {
+    let pick = add.clone();
+    let inside = if reading {
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(mark::busy(clock, 28.0))
+            .child(div().mt(px(theme::SPACE_6)).text_style(TextStyle::BodyMedium).child("Reading your music"))
+            .child(
+                div()
+                    .mt(px(theme::SPACE_1))
+                    .text_style(TextStyle::Footnote)
+                    .text_color(theme::muted())
+                    .child(SharedString::from(format!("{} so far", count(tracks, "track", "tracks")))),
+            )
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(icon(Icon::FolderPlus, 28.0, theme::muted()))
+            .child(
+                div().mt(px(theme::SPACE_6)).text_style(TextStyle::BodyMedium).child(if has_folders {
+                    "Drop another folder here"
+                } else {
+                    "Drop your music folder here"
+                }),
+            )
+            .child(
+                div()
+                    .mt(px(theme::SPACE_1))
+                    .text_style(TextStyle::Footnote)
+                    .text_color(theme::muted())
+                    .child("Add as many as you like"),
+            )
+            .child(
+                div().mt(px(theme::SPACE_7)).child(
+                    Button::new("onboarding-choose-folder", "Choose a folder")
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(move |_, window, cx| pick(window, cx)),
+                ),
+            )
+    };
+    no_drag(div())
+        .id("onboarding-drop")
+        .h(px(if has_folders { 200.0 } else { 260.0 }))
+        .rounded(px(theme::RADIUS_MD + 4.0))
+        .border_1()
+        .border_color(theme::hairline())
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|area| area.bg(theme::hover_tint()))
+        .drag_over::<ExternalPaths>(|area, _, _, _| area.bg(theme::wash_tint()).border_color(theme::line_strong()))
+        .on_click(move |_, window, cx| add(window, cx))
+        .child(inside)
+}
+
+/// `path` with the home folder written as `~`, the way Finder people read it.
+fn from_home(path: &str) -> SharedString {
+    match std::env::var("HOME") {
+        Ok(home) if !home.is_empty() && path.starts_with(&home) => format!("~{}", &path[home.len()..]).into(),
+        _ => path.to_string().into(),
+    }
+}
+
+/// A folder that's been added: its name, where it is, and how many tracks it has.
+fn folder_line(name: SharedString, path: SharedString, tracks: usize) -> impl IntoElement {
+    div()
+        .h(px(theme::ROW_SIDEBAR + theme::SPACE_3))
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_5))
+        .child(icon(Icon::Folder, 16.0, theme::muted()))
+        .child(div().flex_none().text_style(TextStyle::Body).child(name))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_style(TextStyle::Footnote)
+                .text_color(theme::muted())
+                .child(path),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_style(TextStyle::Footnote)
+                .text_color(theme::muted())
+                .child(SharedString::from(count(tracks, "track", "tracks"))),
+        )
 }
 
 pub fn folders(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
     let clock = this.clock(cx);
     let library = this.stores.library.read(cx);
-    // The other rows keep the number column only when there are numbered folders to line up with.
-    let numbered = !library.shell().folders.is_empty();
-    let blank = || if numbered { Number::Blank } else { Number::Gone };
     let reading = this.stores.scan.read(cx).running();
-    let mut rows: Vec<AnyElement> = library
+    let folders: Vec<(SharedString, SharedString, usize)> = library
         .shell()
         .folders
         .iter()
-        .enumerate()
-        .map(|(index, folder)| {
-            row(Row {
-                id: SharedString::from(format!("folder-{index}")),
-                number: Number::Shown(index + 1),
-                art: tile(Icon::Folder, true),
-                title: folder.name.clone().into(),
-                line: Some(folder.path.clone().into()),
-                end: Some(meta(count(folder.track_ids.len(), "track", "tracks"))),
-            })
-            .into_any_element()
-        })
+        .map(|folder| (folder.name.clone().into(), from_home(&folder.path), folder.track_ids.len()))
         .collect();
-    let tracks: usize = library.shell().folders.iter().map(|f| f.track_ids.len()).sum();
-    if reading {
-        rows.push(
-            row(Row {
-                id: "folder-reading".into(),
-                number: blank(),
-                art: tile_with(mark::busy(clock, 18.0)),
-                title: "Reading…".into(),
-                line: None,
-                end: None,
-            })
-            .into_any_element(),
-        );
-    }
-    let add = this.hooks.add_folder.clone();
-    rows.push(
-        row(Row {
-            id: "folder-add".into(),
-            number: blank(),
-            art: tile(Icon::Plus, true),
-            title: "Add a folder".into(),
-            line: Some("Or drop one anywhere on the window".into()),
-            end: None,
-        })
-        .cursor_pointer()
-        .on_click(move |_, window, cx| add(window, cx))
-        .into_any_element(),
-    );
+    let tracks: usize = folders.iter().map(|(_, _, n)| n).sum();
+    let has_folders = !folders.is_empty();
     let watch = this.settings(cx).library.watch_folders;
-    rows.push(
-        row(Row {
-            id: "folder-watch".into(),
-            number: blank(),
-            art: tile(Icon::RefreshCw, false),
-            title: "Watch for new files".into(),
-            line: Some("New music shows up by itself".into()),
-            end: Some(
-                Switch::new("onboarding-watch")
-                    .checked(watch)
-                    .on_change(cx.listener(|this, on: &bool, _, cx| {
-                        let on = *on;
-                        this.set(cx, |settings| settings.library.watch_folders = on);
-                    }))
-                    .into_any_element(),
-            ),
-        })
-        .into_any_element(),
-    );
-    let line = if tracks == 0 && !reading {
-        "Add the folders you keep music in".to_string()
+    let line = if !has_folders && !reading {
+        "Point Playhead at your music and it does the rest".to_string()
     } else if reading {
         format!("{} so far, still reading", count(tracks, "track", "tracks"))
     } else {
-        count(tracks, "track", "tracks")
+        format!("{} ready to play", count(tracks, "track", "tracks"))
     };
+    let body = div()
+        .max_w(px(layout::COLUMN))
+        .child(rise(clock, 0.12, drop_area(clock, reading, tracks, this.hooks.add_folder.clone(), has_folders)))
+        .when(has_folders, |body| {
+            body.child(
+                rise(
+                    clock,
+                    0.18,
+                    div()
+                        .mt(px(theme::SPACE_8))
+                        .child(layout::label("Added"))
+                        .children(folders.into_iter().map(|(name, path, n)| folder_line(name, path, n))),
+                ),
+            )
+        })
+        .child(rise(
+            clock,
+            0.24,
+            div().mt(px(theme::SPACE_8)).child(layout::row(
+                "Watch for new files",
+                "New music shows up by itself",
+                Switch::new("onboarding-watch").checked(watch).on_change(cx.listener(|this, on: &bool, _, cx| {
+                    let on = *on;
+                    this.set(cx, |settings| settings.library.watch_folders = on);
+                })),
+            )),
+        ));
     layout::page()
         .child(layout::screen(
             clock,
             layout::header(clock, Icon::FolderOpen, "Where's your music?", Some(line.into())),
-            div().max_w(px(layout::COLUMN)).children(
-                rows.into_iter().enumerate().map(|(index, row)| rise(clock, 0.12 + index as f32 * 0.05, row)),
-            ),
+            body,
         ))
         .child(nav::bar(this, cx))
         .into_any_element()

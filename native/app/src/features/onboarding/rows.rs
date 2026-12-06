@@ -1,5 +1,5 @@
-//! A row like the track list's: its number, a 40 px art tile, a title with a line under it,
-//! and whatever sits at its end. The listen step's choices, the folders, the accounts.
+//! A row like the track list's: a 40 px art tile, a title with a line under it, and whatever
+//! sits at its end. The ready step's accounts.
 
 use gpui_kit::{div, prelude::*, px, AnyElement, Div, IntoElement, ParentElement, SharedString, Stateful, Styled};
 
@@ -7,17 +7,8 @@ use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, Icon};
 use crate::window::no_drag;
 
-/// The number column at a row's start: a number, kept empty so a row lines up with numbered
-/// ones above it, or left out when nothing in the list is numbered.
-pub enum Number {
-    Shown(usize),
-    Blank,
-    Gone,
-}
-
 pub struct Row {
     pub id: SharedString,
-    pub number: Number,
     pub art: AnyElement,
     pub title: SharedString,
     pub line: Option<SharedString>,
@@ -53,19 +44,6 @@ pub fn row(row: Row) -> Stateful<Div> {
         .items_center()
         .gap(px(theme::SPACE_5))
         .hover(|row| row.bg(theme::hover_tint()))
-        .when(!matches!(row.number, Number::Gone), |line| {
-            line.child(
-                div()
-                    .flex_none()
-                    .w(px(24.0))
-                    .text_style(TextStyle::Caption)
-                    .text_color(theme::muted())
-                    .when_some(match row.number {
-                        Number::Shown(n) => Some(SharedString::from(n.to_string())),
-                        _ => None,
-                    }, |slot, n| slot.child(n)),
-            )
-        })
         .child(row.art)
         .child(
             div()
