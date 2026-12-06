@@ -3,7 +3,7 @@
 //! panels of settings rows the choices sit in.
 
 use gpui_kit::{
-    div, prelude::*, px, svg, AnyElement, App, ClickEvent, Div, FontWeight, IntoElement,
+    div, prelude::*, px, svg, AnyElement, App, ClickEvent, Div, FontWeight, Hsla, IntoElement,
     ParentElement, SharedString, Styled, Window,
 };
 
@@ -13,6 +13,8 @@ use crate::features::settings::rows;
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::button::ButtonSize;
 use crate::widgets::icon::{icon_stroke, Icon};
+use crate::widgets::tracked::{tracked, Line};
+pub use crate::widgets::tracked::Align;
 use crate::widgets::{Button, ButtonVariant};
 use crate::window::no_drag;
 
@@ -41,27 +43,35 @@ pub fn frame(body: impl IntoElement) -> Div {
 }
 
 /// The title and the line under it, rising in, then the body.
-pub fn screen(clock: Clock, title: &str, line: &str, body: impl IntoElement) -> Div {
+pub fn screen(clock: Clock, heading: &str, line: &str, body: impl IntoElement) -> Div {
     frame(
         div()
-            .child(rise(clock, 0.0, heading(title, 32.0, 38.0)))
+            .child(rise(clock, 0.0, title(heading, 32.0, 38.0, theme::ink(), Align::Left)))
             .child(rise(clock, 0.07, subline(line, 640.0)))
             .child(body),
     )
 }
 
-/// The welcome screens' headline lines.
-pub fn display(text: &str) -> Div {
-    heading(text, 40.0, 46.0)
+/// The welcome screens' headline lines, in `color`.
+pub fn display(text: &str, color: Hsla, align: Align) -> Div {
+    title(text, 40.0, 46.0, color, align)
 }
 
-pub fn heading(text: &str, size: f32, line: f32) -> Div {
-    div()
-        .text_size(px(size))
-        .line_height(px(line))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::ink())
-        .child(SharedString::from(text.to_string()))
+/// A title at `size`, tracked tighter the bigger it is, since GPUI draws text without any.
+fn title(text: &str, size: f32, line_height: f32, color: Hsla, align: Align) -> Div {
+    let tracking_em = if cfg!(target_os = "macos") { -0.012 } else { -0.018 } - size * 0.0003;
+    tracked(
+        SharedString::from(text.to_string()),
+        Line {
+            family: theme::sans_family(),
+            size,
+            line_height,
+            weight: FontWeight::SEMIBOLD,
+            color,
+            tracking_em,
+            align,
+        },
+    )
 }
 
 pub fn subline(text: &str, width: f32) -> Div {

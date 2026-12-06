@@ -203,8 +203,8 @@ pub fn welcome(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> A
                         .child("1.0"),
                 ),
         ))
-        .child(rise(clock, 0.08, layout::display("Same library.")).mt(px(36.0)))
-        .child(rise(clock, 0.13, layout::display("Whole new player.").text_color(theme::muted())))
+        .child(rise(clock, 0.08, layout::display("Same library.", theme::ink(), layout::Align::Left)).mt(px(36.0)))
+        .child(rise(clock, 0.13, layout::display("Whole new player.", theme::muted(), layout::Align::Left)))
         .child(rise(
             clock,
             0.2,

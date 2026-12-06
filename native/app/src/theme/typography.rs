@@ -3,8 +3,9 @@
 //! the same everywhere.
 //!
 //! Each style also carries its tracking, which differs by platform (Inter tracks tighter than
-//! SF Pro). GPUI's text style has no letter spacing yet, so views cannot apply it; the values
-//! stay here so the design system and the app agree once it does.
+//! SF Pro). GPUI's text style has no letter spacing yet, so ordinary text cannot apply it; the
+//! values stay here so the design system and the app agree once it does. Display titles get
+//! theirs from `widgets::tracked`, which draws a line glyph by glyph.
 
 use gpui_kit::{px, FontWeight, Styled};
 

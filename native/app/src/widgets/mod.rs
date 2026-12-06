@@ -28,6 +28,7 @@ pub mod select;
 pub mod surface;
 pub mod switch;
 pub mod tooltip;
+pub mod tracked;
 
 pub use button::{Button, ButtonVariant};
 pub use switch::Switch;

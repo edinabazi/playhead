@@ -16,19 +16,22 @@ use crate::window::no_drag;
 pub fn welcome(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> AnyElement {
     let clock = this.clock(cx);
     let words = div()
+        .w_full()
         .flex()
         .flex_col()
         .items_center()
         .text_center()
         .child(rise(clock, 0.0, layout::wordmark(22.0)))
-        .child(rise(clock, 0.08, layout::display("Let's get your music playing.")).mt(px(36.0)))
+        .child(rise(clock, 0.08, layout::display("Let's get your music playing.", theme::ink(), layout::Align::Center))
+                .w_full()
+                .mt(px(36.0)))
         .child(rise(
             clock,
             0.16,
             layout::subline(
                 "Playhead plays the music you already have on your computer. No account, no \
                  streaming, no subscription. Four quick steps and you're listening.",
-                520.0,
+                480.0,
             ),
         ));
     layout::page()
