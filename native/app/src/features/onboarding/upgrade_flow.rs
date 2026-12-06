@@ -10,7 +10,7 @@ use playhead_model::onboarding::Listener;
 use super::facts;
 use super::motion::{rise, Clock};
 use super::upgrade_welcome::number;
-use super::{layout, mark, new_flow, themes, tune, Onboarding};
+use super::{layout, themes, tune, Onboarding};
 use crate::stores::LibraryStore;
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon, icon_stroke, Icon};
@@ -56,7 +56,7 @@ fn column(clock: Clock, delay: f32, heading: &'static str, items: [Item; 3]) -> 
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
-                    .child(div().text_size(px(17.0)).line_height(px(23.0)).font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(div().text_style(TextStyle::Callout).font_weight(FontWeight::SEMIBOLD).child(title))
                     .child(div().text_style(TextStyle::Footnote).text_color(theme::muted()).child(line)),
             )
         }))
@@ -144,7 +144,7 @@ pub fn whats_new(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement 
         .into_any_element()
 }
 
-pub fn ready(this: &Onboarding, window: &Window, cx: &mut Context<Onboarding>) -> AnyElement {
+pub fn ready(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> AnyElement {
     let clock = this.clock(cx);
     let integrations = this.stores.integrations.read(cx);
     let accounts: Vec<(String, String)> = [
@@ -206,17 +206,8 @@ pub fn ready(this: &Onboarding, window: &Window, cx: &mut Context<Onboarding>) -
                 .text_color(theme::muted())
                 .child(SharedString::from("All of this is in Settings later too.")),
         ));
-    let width = f32::from(window.viewport_size().width);
-    let row = div()
-        .flex()
-        .items_center()
-        .gap(px(56.0))
-        .child(body.flex_1().min_w_0())
-        .when(width > 940.0, |row| {
-            row.child(div().mt(px(30.0)).child(mark::hero(clock, new_flow::hero_width(width) * 0.72)))
-        });
     layout::page()
-        .child(layout::screen(clock, "You're all set", line, row))
+        .child(layout::screen(clock, "You're all set", line, body))
         .child(layout::nav(
             clock,
             Some(("Back", Box::new(cx.listener(|this, _, _, cx| this.back(cx))))),

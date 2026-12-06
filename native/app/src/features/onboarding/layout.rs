@@ -44,10 +44,15 @@ pub fn frame(body: impl IntoElement) -> Div {
 pub fn screen(clock: Clock, title: &str, line: &str, body: impl IntoElement) -> Div {
     frame(
         div()
-            .child(rise(clock, 0.0, heading(title, 44.0, 48.0)))
+            .child(rise(clock, 0.0, heading(title, 32.0, 38.0)))
             .child(rise(clock, 0.07, subline(line, 640.0)))
             .child(body),
     )
+}
+
+/// The welcome screens' headline lines.
+pub fn display(text: &str) -> Div {
+    heading(text, 40.0, 46.0)
 }
 
 pub fn heading(text: &str, size: f32, line: f32) -> Div {

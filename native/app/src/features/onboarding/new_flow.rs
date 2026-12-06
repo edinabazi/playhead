@@ -13,41 +13,27 @@ use crate::widgets::icon::{icon, Icon};
 use crate::widgets::{Button, ButtonVariant, Switch};
 use crate::window::no_drag;
 
-/// The hero mark's width for a window `width` wide.
-pub fn hero_width(width: f32) -> f32 {
-    ((width - layout::SIDE * 2.0) * 0.34).clamp(200.0, 380.0)
-}
-
-pub fn welcome(this: &Onboarding, window: &Window, cx: &mut Context<Onboarding>) -> AnyElement {
+pub fn welcome(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> AnyElement {
     let clock = this.clock(cx);
-    let width = f32::from(window.viewport_size().width);
     let words = div()
-        .flex_1()
-        .min_w_0()
-        .child(rise(clock, 0.0, layout::wordmark(30.0)))
-        .child(
-            rise(clock, 0.1, layout::heading("Let's get your", 64.0, 68.0))
-                .mt(px(44.0)),
-        )
-        .child(rise(clock, 0.17, layout::heading("music playing.", 64.0, 68.0)))
+        .flex()
+        .flex_col()
+        .items_center()
+        .text_center()
+        .child(rise(clock, 0.0, layout::wordmark(22.0)))
+        .child(rise(clock, 0.08, layout::display("Let's get your music playing.")).mt(px(36.0)))
         .child(rise(
             clock,
-            0.26,
+            0.16,
             layout::subline(
                 "Playhead plays the music you already have on your computer. No account, no \
                  streaming, no subscription. Four quick steps and you're listening.",
-                500.0,
+                520.0,
             ),
         ));
     layout::page()
         .child(layout::frame(
-            div()
-                .min_h_full()
-                .flex()
-                .items_center()
-                .gap(px(56.0))
-                .child(words)
-                .child(mark::hero(clock, hero_width(width))),
+            div().min_h_full().flex().items_center().justify_center().child(words),
         ))
         .child(layout::nav(
             clock,
