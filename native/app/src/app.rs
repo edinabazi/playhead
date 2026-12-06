@@ -514,7 +514,8 @@ impl Render for PlayheadApp {
         let sidebar_width = self.sidebar_width;
         let dragging_sidebar = self.sidebar_drag.is_some();
         let root = frame::drag_root(div().id("app-shell").track_focus(&self.focus));
-        self.on_shortcuts(root, cx)
+        let shell = self
+            .on_shortcuts(root, cx)
             .relative()
             .size_full()
             .flex()
@@ -663,6 +664,7 @@ impl Render for PlayheadApp {
             .on_action(cx.listener(|this, _: &ToggleMiniPlayer, window, cx| {
                 this.toggle_mini_player(window, cx)
             }))
-            .children(self.overlays())
+            .children(self.overlays());
+        frame::client_decorations(shell.into_any_element(), !self.mini_player, window)
     }
 }

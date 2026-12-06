@@ -1,10 +1,12 @@
 //! The main window frame: native corners, controls and blur, plus saving its size and position.
 
+mod decorations;
 mod drag;
 mod frame;
 pub mod native;
 mod state;
 
+pub use decorations::client_decorations;
 pub use drag::{drag_region, drag_root, no_drag};
 pub use frame::{resize_animated, window_options};
 pub use state::{frame_of, save_later};
