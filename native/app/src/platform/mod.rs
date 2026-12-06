@@ -15,6 +15,8 @@ pub mod about;
 pub mod airplay;
 pub mod bug_report;
 pub mod deep_link;
+#[cfg(any(target_os = "linux", test))]
+pub mod desktop_entry;
 pub mod discord;
 pub mod login_item;
 pub mod menu;

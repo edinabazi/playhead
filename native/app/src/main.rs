@@ -27,6 +27,8 @@ fn main() {
     let Some(mut instance_guard) = platform::single_instance::acquire(&paths.root) else {
         return;
     };
+    #[cfg(target_os = "linux")]
+    platform::desktop_entry::register();
     let application = gpui_kit::application().with_assets(assets::Assets);
     // Clicking the Dock icon brings the hidden window back, like Electron's `activate`.
     application.on_reopen(|cx| {
