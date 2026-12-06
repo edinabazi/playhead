@@ -1,10 +1,11 @@
 //! Finds the audio files under a music folder, reading directories on several threads.
 //!
-//! The rules match Playhead's Node scanner: build and dependency folders are skipped, a folder
-//! that looks like a code project stops the scan, symlinks are not followed, and any directory
-//! that cannot be read fails the whole scan, so an incomplete rescan never looks successful.
-//! Each file's size and modification time come with it, so unchanged tracks can be reused without
-//! another `stat`.
+//! Build and dependency folders, hidden dotfiles/folders (including macOS `._*` AppleDouble
+//! resource forks and `.Trashes`/`.Spotlight-V100`), and `__MACOSX` archive metadata folders are
+//! skipped. A folder that looks like a code project stops the scan, symlinks are not followed, and
+//! any directory that cannot be read fails the whole scan, so an incomplete rescan never looks
+//! successful. Each file's size and modification time come with it, so unchanged tracks can be
+//! reused without another `stat`.
 
 use std::collections::HashSet;
 use std::fs;
@@ -331,7 +332,8 @@ fn read_directory(
             if BLOCKED_DIRECTORY_NAMES.contains(&name.as_ref()) {
                 return Err(WalkError::CodeFolder);
             }
-            if !IGNORED_DIRECTORY_NAMES.contains(&name.as_ref())
+            if !is_hidden_or_system_entry(&name)
+                && !IGNORED_DIRECTORY_NAMES.contains(&name.as_ref())
                 && !shared.ignored.contains(&name.to_lowercase())
             {
                 subdirectories.push(entry.path());
@@ -343,6 +345,9 @@ fn read_directory(
         }
         if BLOCKED_FILE_NAMES.contains(&name.as_ref()) {
             return Err(WalkError::ProjectFolder);
+        }
+        if name.starts_with('.') {
+            continue;
         }
         let path = entry.path();
         let Some(extension) = extension_of(&name) else {
@@ -383,6 +388,12 @@ fn retry_transient_io<T>(
         }
         Err(error) => Err(error),
     }
+}
+
+/// Skips hidden Unix/macOS entries (including AppleDouble `._*` resource forks and `.Trashes`,
+/// `.Spotlight-V100`, `.fseventsd`) plus Finder zip metadata folders (`__MACOSX`).
+fn is_hidden_or_system_entry(name: &str) -> bool {
+    name.starts_with('.') || name == "__MACOSX"
 }
 
 /// Node's `extname(...).toLowerCase()`: the last dot onwards, except for dotfiles such as ".mp3".
@@ -484,6 +495,61 @@ mod tests {
             .collect_all()
             .unwrap_err();
         assert!(matches!(error, WalkError::Io { ref code, .. } if code == "ENOENT"));
+    }
+
+    #[test]
+    fn skips_appledouble_dotfiles_and_macos_metadata_folders() {
+        let root = temp_tree("hidden");
+        fs::create_dir_all(root.join(".Trashes")).unwrap();
+        fs::create_dir_all(root.join(".Spotlight-V100")).unwrap();
+        fs::create_dir_all(root.join("__MACOSX/a")).unwrap();
+        fs::write(root.join("._003 John Coltrane Blue train.mp3"), b"appledouble").unwrap();
+        fs::write(root.join("a/._two.flac"), b"appledouble").unwrap();
+        fs::write(root.join("a/.hidden.wav"), b"hidden").unwrap();
+        fs::write(root.join("..mp3"), b"hidden").unwrap();
+        fs::write(root.join(".Trashes/deleted.mp3"), b"x").unwrap();
+        fs::write(root.join(".Spotlight-V100/index.mp3"), b"x").unwrap();
+        fs::write(root.join("__MACOSX/a/._two.flac"), b"x").unwrap();
+        fs::write(root.join("__MACOSX/a/ghost.mp3"), b"x").unwrap();
+
+        let (mut files, directories) = FolderWalker::start(&root, extensions(), 4)
+            .collect_all()
+            .unwrap();
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        let names: Vec<_> = files
+            .iter()
+            .map(|f| {
+                f.path
+                    .strip_prefix(root.to_str().unwrap())
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(names, vec!["/a/b/three.wav", "/a/two.flac", "/one.MP3"]);
+        assert_eq!(directories, 3);
+
+        // Blocked hidden dirs like .git must still fail with CodeFolder instead of being ignored.
+        fs::create_dir_all(root.join(".git")).unwrap();
+        let error = FolderWalker::start(&root, extensions(), 2)
+            .collect_all()
+            .unwrap_err();
+        assert_eq!(error, WalkError::CodeFolder);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scans_normal_files_inside_an_explicitly_chosen_hidden_root() {
+        let root = std::env::temp_dir().join(format!(".playhead-hidden-root-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("real.mp3"), b"ok").unwrap();
+        fs::write(root.join("._real.mp3"), b"junk").unwrap();
+        let (files, _) = FolderWalker::start(&root, extensions(), 2)
+            .collect_all()
+            .unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].path.ends_with("/real.mp3"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

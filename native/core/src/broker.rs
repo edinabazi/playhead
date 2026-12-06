@@ -26,6 +26,11 @@ pub fn broker_base_url() -> String {
         .ok()
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| !s.is_empty())
+        .or_else(|| {
+            option_env!("PLAYHEAD_INTEGRATIONS_BROKER_URL")
+                .map(|s| s.trim().trim_end_matches('/').to_string())
+                .filter(|s| !s.is_empty())
+        })
         .unwrap_or_else(|| DEFAULT_BROKER_URL.to_string())
 }
 

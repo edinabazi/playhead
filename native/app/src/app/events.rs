@@ -10,6 +10,7 @@ use crate::stores::playback::QueuePosition;
 use crate::stores::toasts::ToastKind;
 use crate::stores::{
     IntegrationsEvent, IntegrationsStore, LibraryEvent, LibraryStore, PlaybackEvent, PlaybackStore,
+    UpdaterEvent, UpdaterStore,
 };
 
 impl PlayheadApp {
@@ -71,6 +72,19 @@ impl PlayheadApp {
             }
             IntegrationsEvent::SoundCloudTracksUpdated(_) => {}
         }
+    }
+
+    pub(super) fn on_updater(
+        &mut self,
+        _: Entity<UpdaterStore>,
+        event: &UpdaterEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        let UpdaterEvent::Toast { text, tone } = event;
+        views
+            .toasts
+            .update(cx, |toasts, cx| toasts.message(text.clone(), *tone, cx));
     }
 
     pub(super) fn on_sidebar(

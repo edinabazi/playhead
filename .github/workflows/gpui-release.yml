@@ -1,0 +1,327 @@
+name: Native Release (GPUI)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to package (defaults to native/app/Cargo.toml, e.g. 1.0.0-beta.1)"
+        required: false
+        type: string
+      publish_release:
+        description: "Create a draft GitHub Release (prerelease if version contains -beta/-rc)"
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags:
+      - "v1.*"
+
+permissions:
+  contents: write
+
+jobs:
+  meta:
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      channel: ${{ steps.meta.outputs.channel }}
+      should_publish: ${{ steps.meta.outputs.should_publish }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: meta
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            tag="${GITHUB_REF_NAME}"
+            version="${tag#v}"
+            should_publish="true"
+          else
+            version="${{ inputs.version }}"
+            if [[ -z "$version" ]]; then
+              version="$(sed -n 's/^version = "\(.*\)"/\1/p' native/app/Cargo.toml | head -n 1)"
+            fi
+            version="${version#v}"
+            tag="v${version}"
+            should_publish="${{ inputs.publish_release }}"
+          fi
+          is_prerelease="false"
+          channel=""
+          if [[ "$version" == *-* ]]; then
+            is_prerelease="true"
+            pre="${version#*-}"
+            channel="${pre%%.*}"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${is_prerelease}" >> "$GITHUB_OUTPUT"
+          echo "channel=${channel}" >> "$GITHUB_OUTPUT"
+          echo "should_publish=${should_publish}" >> "$GITHUB_OUTPUT"
+
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: test-linux
+      - name: Install Linux audio & GPUI dev libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev libx11-dev libxcb1-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libwayland-dev libvulkan-dev libfontconfig1-dev \
+            pkg-config libssl-dev
+      - run: cd native && cargo clippy --workspace --all-targets -- -D warnings
+      - run: cd native && cargo test --workspace
+
+  build-mac:
+    needs: [meta, test]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: gpui-mac
+      - name: Import macOS signing certificate
+        if: env.MACOS_CERTIFICATE != ''
+        shell: bash
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/playhead-signing.keychain-db"
+          keychain_password="$(uuidgen)"
+          certificate_path="$RUNNER_TEMP/developer-id-application.p12"
+
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$certificate_path"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate_path" \
+            -k "$keychain" \
+            -P "$MACOS_CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          security find-identity -v -p codesigning "$keychain"
+      - name: Build arm64 and x64 binaries
+        env:
+          POSTHOG_PROJECT_API_KEY: ${{ secrets.POSTHOG_PROJECT_API_KEY }}
+          POSTHOG_HOST: ${{ vars.POSTHOG_HOST || 'https://eu.i.posthog.com' }}
+          PLAYHEAD_INTEGRATIONS_BROKER_URL: ${{ vars.PLAYHEAD_INTEGRATIONS_BROKER_URL }}
+        run: |
+          cd native
+          cargo build --release -p playhead-app --target aarch64-apple-darwin
+          cargo build --release -p playhead-app --target x86_64-apple-darwin
+      - name: Package macOS apps, zips, DMGs, and manifest
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          CHANNEL: ${{ needs.meta.outputs.channel }}
+        run: |
+          sign_flags=()
+          if [[ -n "${MACOS_CERTIFICATE:-}" ]]; then
+            sign_flags+=(--sign)
+            if [[ -n "${APPLE_ID:-}" && -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+              sign_flags+=(--notarize)
+            fi
+          fi
+          bash scripts/packaging/package-mac.sh \
+            --arch arm64 \
+            --binary native/target/aarch64-apple-darwin/release/Playhead \
+            --version "$VERSION" \
+            --out release \
+            "${sign_flags[@]}"
+          bash scripts/packaging/package-mac.sh \
+            --arch x64 \
+            --binary native/target/x86_64-apple-darwin/release/Playhead \
+            --version "$VERSION" \
+            --out release \
+            "${sign_flags[@]}"
+          channel_args=()
+          if [[ -n "$CHANNEL" ]]; then
+            channel_args+=(--channel "$CHANNEL")
+          fi
+          node scripts/packaging/generate-manifest.mjs \
+            --platform mac \
+            --version "$VERSION" \
+            --dir release \
+            "${channel_args[@]}" \
+            Playhead-mac-arm64.zip \
+            Playhead-mac-x64.zip \
+            Playhead-mac-arm64.dmg \
+            Playhead-mac-x64.dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: playhead-gpui-macos
+          path: |
+            release/Playhead-mac-*.zip
+            release/Playhead-mac-*.dmg
+            release/*-mac.yml
+          if-no-files-found: error
+
+  build-win:
+    needs: [meta, test]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: gpui-win
+      - name: Build Windows binary
+        shell: pwsh
+        env:
+          POSTHOG_PROJECT_API_KEY: ${{ secrets.POSTHOG_PROJECT_API_KEY }}
+          POSTHOG_HOST: ${{ vars.POSTHOG_HOST || 'https://eu.i.posthog.com' }}
+          PLAYHEAD_INTEGRATIONS_BROKER_URL: ${{ vars.PLAYHEAD_INTEGRATIONS_BROKER_URL }}
+        run: |
+          Set-Location native
+          cargo build --release -p playhead-app
+      - name: Package Windows NSIS installer, zip, and manifest
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          CHANNEL: ${{ needs.meta.outputs.channel }}
+        run: |
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $makensis) { $makensis = "C:\Program Files (x86)\NSIS\makensis.exe" }
+          & $makensis `
+            "/DAPP_VERSION=$env:VERSION" `
+            "/DBINARY_PATH=..\..\native\target\release\Playhead.exe" `
+            "/DICON_PATH=..\..\resources\playhead.ico" `
+            "/DOUT_FILE=..\..\release\Playhead-win-x64.exe" `
+            "scripts\packaging\playhead.nsi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Force `
+            -Path "native\target\release\Playhead.exe","resources\playhead.ico" `
+            -DestinationPath "release\Playhead-win-x64.zip"
+          $manifestArgs = @(
+            "scripts/packaging/generate-manifest.mjs",
+            "--platform", "win",
+            "--version", $env:VERSION,
+            "--dir", "release"
+          )
+          if ($env:CHANNEL) { $manifestArgs += @("--channel", $env:CHANNEL) }
+          $manifestArgs += @("Playhead-win-x64.exe")
+          node @manifestArgs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: playhead-gpui-windows
+          path: |
+            release/Playhead-win-x64.exe
+            release/Playhead-win-x64.zip
+            release/*.yml
+          if-no-files-found: error
+
+  build-linux:
+    needs: [meta, test]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: gpui-linux
+      - name: Install Linux audio & GPUI dev libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev libx11-dev libxcb1-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libwayland-dev libvulkan-dev libfontconfig1-dev \
+            pkg-config libssl-dev desktop-file-utils
+      - name: Build Linux binary
+        env:
+          POSTHOG_PROJECT_API_KEY: ${{ secrets.POSTHOG_PROJECT_API_KEY }}
+          POSTHOG_HOST: ${{ vars.POSTHOG_HOST || 'https://eu.i.posthog.com' }}
+          PLAYHEAD_INTEGRATIONS_BROKER_URL: ${{ vars.PLAYHEAD_INTEGRATIONS_BROKER_URL }}
+        run: cd native && cargo build --release -p playhead-app
+      - name: Package AppImage, .deb, .tar.gz, and manifest
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          CHANNEL: ${{ needs.meta.outputs.channel }}
+        run: |
+          bash scripts/packaging/package-linux.sh \
+            --binary native/target/release/Playhead \
+            --version "$VERSION" \
+            --out release
+          channel_args=()
+          if [[ -n "$CHANNEL" ]]; then
+            channel_args+=(--channel "$CHANNEL")
+          fi
+          node scripts/packaging/generate-manifest.mjs \
+            --platform linux \
+            --version "$VERSION" \
+            --dir release \
+            "${channel_args[@]}" \
+            Playhead-linux-x86_64.AppImage
+      - uses: actions/upload-artifact@v7
+        with:
+          name: playhead-gpui-linux
+          path: |
+            release/Playhead-linux-x86_64.AppImage
+            release/Playhead-linux-amd64.deb
+            release/Playhead-linux-x64.tar.gz
+            release/*-linux.yml
+          if-no-files-found: error
+
+  publish:
+    needs: [meta, build-mac, build-win, build-linux]
+    if: needs.meta.outputs.should_publish == 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Build release notes
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          IS_PRE: ${{ needs.meta.outputs.is_prerelease }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const ver = process.env.VERSION;
+          const isPre = process.env.IS_PRE === 'true';
+          const lines = fs.readFileSync('CHANGELOG.md', 'utf8').split(/\r?\n/);
+          const start = lines.findIndex(line => line.trim() === `## ${ver}`);
+          let notes = '';
+          if (start !== -1) {
+            const end = lines.findIndex((line, i) => i > start && /^## /.test(line));
+            notes = lines.slice(start + 1, end === -1 ? undefined : end).join('\n').trim();
+          }
+          if (!notes) {
+            notes = isPre
+              ? `Pre-release build of Playhead ${ver} (native Rust + GPUI rewrite).\n\n> **Note:** Windows and Linux builds have not been thoroughly tested yet — please report any layout, tray, or playback issues.`
+              : `Playhead ${ver}.`;
+          }
+          fs.writeFileSync('release-notes.md', notes + '\n');
+          NODE
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.meta.outputs.tag }}
+          name: Playhead ${{ needs.meta.outputs.version }}
+          draft: true
+          prerelease: ${{ needs.meta.outputs.is_prerelease == 'true' }}
+          body_path: release-notes.md
+          generate_release_notes: false
+          files: artifacts/*
+          overwrite_files: true

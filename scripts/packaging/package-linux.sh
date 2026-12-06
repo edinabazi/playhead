@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Packages Playhead on Linux into:
+#   - Playhead-linux-x86_64.AppImage (for 0.4 AppImageUpdater + 1.x self-update)
+#   - Playhead-linux-amd64.deb
+#   - Playhead-linux-x64.tar.gz
+set -euo pipefail
+
+BINARY=""
+VERSION=""
+OUT_DIR="release"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --binary) BINARY="$2"; shift 2 ;;
+    --version) VERSION="${2#v}"; shift 2 ;;
+    --out) OUT_DIR="$2"; shift 2 ;;
+    *) echo "Unknown arg: $1" >&2; exit 1 ;;
+  esac
+done
+
+if [[ -z "$BINARY" || -z "$VERSION" ]]; then
+  echo "Usage: package-linux.sh --binary <path> --version <ver> [--out release]" >&2
+  exit 1
+fi
+
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+mkdir -p "$OUT_DIR"
+
+# --- 1. AppImage ---
+APPDIR="$WORK_DIR/Playhead.AppDir"
+mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/icons/hicolor/512x512/apps" "$APPDIR/usr/share/applications"
+
+cp "$BINARY" "$APPDIR/usr/bin/Playhead"
+chmod +x "$APPDIR/usr/bin/Playhead"
+cp "$REPO_ROOT/resources/playhead-icon.png" "$APPDIR/playhead.png"
+cp "$REPO_ROOT/resources/playhead-icon.png" "$APPDIR/usr/share/icons/hicolor/512x512/apps/playhead.png"
+
+cat > "$APPDIR/playhead.desktop" <<DESKTOP
+[Desktop Entry]
+Name=Playhead
+Comment=Local-first desktop music player
+Exec=Playhead %U
+Icon=playhead
+Type=Application
+Categories=AudioVideo;Audio;Player;
+MimeType=x-scheme-handler/playhead;
+StartupWMClass=Playhead
+DESKTOP
+cp "$APPDIR/playhead.desktop" "$APPDIR/usr/share/applications/playhead.desktop"
+
+cat > "$APPDIR/AppRun" <<'APPRUN'
+#!/bin/sh
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/bin/Playhead" "$@"
+APPRUN
+chmod +x "$APPDIR/AppRun"
+
+APPIMAGETOOL="$WORK_DIR/appimagetool-x86_64.AppImage"
+curl -fsSL -o "$APPIMAGETOOL" \
+  "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+chmod +x "$APPIMAGETOOL"
+
+APPIMAGE_OUT="$OUT_DIR/Playhead-linux-x86_64.AppImage"
+rm -f "$APPIMAGE_OUT"
+ARCH=x86_64 "$APPIMAGETOOL" --appimage-extract-and-run "$APPDIR" "$APPIMAGE_OUT"
+chmod +x "$APPIMAGE_OUT"
+
+# --- 2. .deb ---
+DEB_STAGE="$WORK_DIR/deb-stage"
+mkdir -p "$DEB_STAGE/DEBIAN" "$DEB_STAGE/usr/bin" "$DEB_STAGE/usr/share/applications" "$DEB_STAGE/usr/share/icons/hicolor/512x512/apps"
+cp "$BINARY" "$DEB_STAGE/usr/bin/playhead"
+chmod 0755 "$DEB_STAGE/usr/bin/playhead"
+cp "$REPO_ROOT/resources/playhead-icon.png" "$DEB_STAGE/usr/share/icons/hicolor/512x512/apps/playhead.png"
+
+cat > "$DEB_STAGE/usr/share/applications/playhead.desktop" <<DESKTOP
+[Desktop Entry]
+Name=Playhead
+Comment=Local-first desktop music player
+Exec=/usr/bin/playhead %U
+Icon=playhead
+Type=Application
+Categories=AudioVideo;Audio;Player;
+MimeType=x-scheme-handler/playhead;
+StartupWMClass=Playhead
+DESKTOP
+
+# Debian package versions use ~ before prerelease identifiers so 1.0.0~beta.1 < 1.0.0.
+DEB_VERSION="${VERSION/-/\~}"
+cat > "$DEB_STAGE/DEBIAN/control" <<CONTROL
+Package: playhead
+Version: ${DEB_VERSION}
+Section: sound
+Priority: optional
+Architecture: amd64
+Maintainer: Edin <hello@edinabazi.com>
+Depends: libasound2 | libasound2t64, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libvulkan1, libfontconfig1, xdg-utils
+Description: Local-first desktop music player with waveform playback
+CONTROL
+
+DEB_OUT="$OUT_DIR/Playhead-linux-amd64.deb"
+rm -f "$DEB_OUT"
+dpkg-deb --build --root-owner-group "$DEB_STAGE" "$DEB_OUT"
+
+# --- 3. .tar.gz ---
+TAR_STAGE="$WORK_DIR/Playhead-${VERSION}-linux-x64"
+mkdir -p "$TAR_STAGE"
+cp "$BINARY" "$TAR_STAGE/Playhead"
+chmod +x "$TAR_STAGE/Playhead"
+cp "$REPO_ROOT/resources/playhead-icon.png" "$TAR_STAGE/playhead-icon.png"
+TAR_OUT="$OUT_DIR/Playhead-linux-x64.tar.gz"
+rm -f "$TAR_OUT"
+tar -czf "$TAR_OUT" -C "$WORK_DIR" "Playhead-${VERSION}-linux-x64"
+
+echo "Packaged Linux: $APPIMAGE_OUT, $DEB_OUT, $TAR_OUT"

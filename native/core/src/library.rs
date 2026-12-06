@@ -1033,6 +1033,22 @@ impl LibraryDb {
         Ok(out)
     }
 
+    /// Returns folder ids that still contain hidden dotfile (e.g. macOS AppleDouble `._*`) or
+    /// `__MACOSX` tracks scanned by an older version, so launch can rescan and prune them.
+    pub fn hidden_track_folder_ids(&self) -> Result<Vec<String>> {
+        let mut stmt = self.connection.prepare(
+            "SELECT DISTINCT folder_id FROM tracks
+             WHERE folder_id != ''
+               AND (file_name LIKE '.%' OR path LIKE '%/__MACOSX/%' OR path LIKE '%\\__MACOSX\\%')",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(row.get::<_, String>(0)?);
+        }
+        Ok(out)
+    }
+
     /// Relinks an existing track to a new file path in place, preserving its `id` so playlists,
     /// tags, favorites, hot cues, and play history remain intact.
     pub fn relink_track_path(&self, track_id: &str, new_path: &str) -> Result<bool> {

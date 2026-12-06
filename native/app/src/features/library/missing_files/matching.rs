@@ -21,6 +21,11 @@ fn index_folder_files(root: &Path) -> HashMap<String, Vec<PathBuf>> {
             continue;
         };
         for entry in entries.flatten() {
+            let file_name = entry.file_name();
+            let name_lossy = file_name.to_string_lossy();
+            if name_lossy.starts_with('.') || name_lossy == "__MACOSX" {
+                continue;
+            }
             let path = entry.path();
             let Ok(ft) = entry.file_type() else { continue };
             if ft.is_dir() {

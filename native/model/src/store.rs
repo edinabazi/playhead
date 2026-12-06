@@ -183,6 +183,10 @@ impl Store {
         Ok(self.db.all_track_paths()?)
     }
 
+    pub fn hidden_track_folder_ids(&self) -> Result<Vec<String>> {
+        Ok(self.db.hidden_track_folder_ids()?)
+    }
+
     pub fn relink_track_path(&self, track_id: &str, new_path: &str) -> Result<bool> {
         Ok(self.db.relink_track_path(track_id, new_path)?)
     }

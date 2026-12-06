@@ -303,9 +303,11 @@ fn changed_folders(event: &Event, folders: &[WatchedFolder], extensions: &[Strin
                 continue;
             };
             let ignored = relative.components().any(|component| match component {
-                Component::Normal(name) => name
-                    .to_str()
-                    .is_some_and(|name| IGNORED_DIRECTORY_NAMES.contains(&name)),
+                Component::Normal(name) => name.to_str().is_some_and(|name| {
+                    name.starts_with('.')
+                        || name == "__MACOSX"
+                        || IGNORED_DIRECTORY_NAMES.contains(&name)
+                }),
                 _ => false,
             });
             if !ignored && !ids.contains(&folder.id) {
@@ -349,6 +351,21 @@ mod tests {
         assert!(changed(event(
             EventKind::Modify(ModifyKind::Any),
             "/music/cover.jpg"
+        ))
+        .is_empty());
+        assert!(changed(event(
+            EventKind::Create(CreateKind::File),
+            "/music/._003 John Coltrane.mp3"
+        ))
+        .is_empty());
+        assert!(changed(event(
+            EventKind::Create(CreateKind::File),
+            "/music/.Trashes/a.mp3"
+        ))
+        .is_empty());
+        assert!(changed(event(
+            EventKind::Create(CreateKind::File),
+            "/music/__MACOSX/a.mp3"
         ))
         .is_empty());
     }

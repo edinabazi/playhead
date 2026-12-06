@@ -43,9 +43,8 @@ use crate::platform::menu::{CheckForUpdates, ToggleMiniPlayer};
 use crate::platform::menubar::MenuBarController;
 use crate::platform::now_playing::NowPlaying;
 use crate::stores::{
-    HealthStore,
-    AnalysisQueue, FolderWatcher, IntegrationsStore, LibraryStore, LyricsStore, PlaybackStore,
-    ScanStore, ToastStore, TrackListStore,
+    AnalysisQueue, FolderWatcher, HealthStore, IntegrationsStore, LibraryStore, LyricsStore,
+    PlaybackStore, ScanStore, ToastStore, TrackListStore, UpdaterStore,
 };
 use crate::theme::{self, TypeStyled};
 use crate::window as frame;
@@ -54,6 +53,7 @@ use crate::window as frame;
 struct Views {
     library: Entity<LibraryStore>,
     integrations: Entity<IntegrationsStore>,
+    updater: Entity<UpdaterStore>,
     sidebar: Entity<Sidebar>,
     tracks: Entity<TrackList>,
     browser: Entity<LibraryBrowser>,
@@ -134,6 +134,7 @@ impl PlayheadApp {
             Ok(store) => {
                 let library = cx.new(|_| store);
                 let integrations = cx.new(|cx| IntegrationsStore::new(library.clone(), cx));
+                let updater = cx.new(|cx| UpdaterStore::new(library.clone(), cx));
                 let track_store =
                     cx.new(|cx| TrackListStore::new(library.clone(), integrations.clone(), cx));
                 let analysis =
@@ -145,10 +146,15 @@ impl PlayheadApp {
                     cx.new(|cx| PlaybackStore::new(library.clone(), integrations.clone(), cx));
                 integrations.update(cx, |int, cx| int.attach_playback(playback.clone(), cx));
                 let queue = cx.new(|cx| QueuePanel::new(library.clone(), playback.clone(), cx));
-                let sidebar =
-                    cx.new(|cx| {
-                        Sidebar::new(library.clone(), integrations.clone(), queue, cx)
-                    });
+                let sidebar = cx.new(|cx| {
+                    Sidebar::new(
+                        library.clone(),
+                        integrations.clone(),
+                        updater.clone(),
+                        queue,
+                        cx,
+                    )
+                });
                 let lyrics = cx.new(|cx| LyricsStore::new(library.clone(), playback.clone(), cx));
                 let lyrics_panel =
                     cx.new(|cx| LyricsPanel::new(lyrics.clone(), playback.clone(), cx));
@@ -199,6 +205,7 @@ impl PlayheadApp {
                 let toast_view = cx.new(|cx| Toasts::new(toasts.clone(), cx));
                 subscriptions.push(cx.subscribe(&library, Self::on_library));
                 subscriptions.push(cx.subscribe(&integrations, Self::on_integrations));
+                subscriptions.push(cx.subscribe(&updater, Self::on_updater));
                 subscriptions.push(cx.subscribe_in(&sidebar, window, Self::on_sidebar));
                 subscriptions.push(cx.subscribe_in(&tracks, window, Self::on_tracks));
                 subscriptions.push(cx.subscribe_in(&sound_dock, window, Self::on_sound_dock));
@@ -293,6 +300,7 @@ impl PlayheadApp {
                 Ok(Views {
                     library,
                     integrations,
+                    updater,
                     sidebar,
                     tracks,
                     browser,

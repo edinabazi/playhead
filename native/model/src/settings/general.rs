@@ -14,6 +14,9 @@ pub struct GeneralSettings {
     pub keep_playing_on_close: bool,
     /// The mini player floats above other windows.
     pub mini_player_on_top: bool,
+    /// Opt-in to beta prerelease updates (shared with Electron 0.4.1 via `general.betaUpdates`).
+    #[serde(default)]
+    pub beta_updates: bool,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -24,6 +27,7 @@ impl Default for GeneralSettings {
             menu_bar_icon: true,
             keep_playing_on_close: true,
             mini_player_on_top: false,
+            beta_updates: false,
             extra: Extra::new(),
         }
     }

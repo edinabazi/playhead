@@ -17,10 +17,11 @@ use super::groups::{self, GroupContext};
 use crate::widgets::pill::SelectionPill;
 use super::SidebarHeader;
 use crate::features::queue::{QueueEvent, QueuePanel};
-use crate::stores::{IntegrationsStore, LibraryStore};
-use crate::theme;
+use crate::stores::{IntegrationsStore, LibraryStore, UpdateStatus, UpdaterStore};
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::disclosure::Disclosure;
 use crate::widgets::motion::now;
+use crate::widgets::{Button, ButtonVariant};
 use crate::window::no_drag;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +51,7 @@ pub enum SidebarEvent {
 pub struct Sidebar {
     library: Entity<LibraryStore>,
     integrations: Entity<IntegrationsStore>,
+    updater: Entity<UpdaterStore>,
     collapsed: HashSet<SidebarGroupId>,
     /// Each group's open/close animation (`SidebarDisclosure`).
     disclosures: HashMap<SidebarGroupId, Disclosure>,
@@ -58,7 +60,7 @@ pub struct Sidebar {
     drag_order: Option<Vec<SidebarGroupId>>,
     dragged_group: Option<SidebarGroupId>,
     pill: SelectionPill,
-    _observe: [Subscription; 3],
+    _observe: [Subscription; 4],
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -67,12 +69,14 @@ impl Sidebar {
     pub fn new(
         library: Entity<LibraryStore>,
         integrations: Entity<IntegrationsStore>,
+        updater: Entity<UpdaterStore>,
         queue: Entity<QueuePanel>,
         cx: &mut Context<Self>,
     ) -> Self {
         let observe = [
             cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe(&integrations, |_, _, cx| cx.notify()),
+            cx.observe(&updater, |_, _, cx| cx.notify()),
             cx.subscribe(&queue, |_, _, event: &QueueEvent, cx| {
                 let QueueEvent::SaveAsPlaylist(ids) = event;
                 cx.emit(SidebarEvent::SaveQueueAsPlaylist(ids.clone()));
@@ -81,6 +85,7 @@ impl Sidebar {
         Self {
             library,
             integrations,
+            updater,
             collapsed: HashSet::new(),
             disclosures: HashMap::new(),
             queue,
@@ -195,6 +200,50 @@ impl Render for Sidebar {
             .collect::<Vec<_>>();
         let probe = context.pill.container();
         let pill = self.pill.render(now(), window);
+        let update_footer = match self.updater.read(cx).status().clone() {
+            UpdateStatus::Downloading { version, progress } => Some(
+                no_drag(div())
+                    .flex_none()
+                    .pt(px(theme::SPACE_2))
+                    .pb(px(theme::SPACE_3))
+                    .px(px(theme::SPACE_2))
+                    .child(
+                        div()
+                            .rounded(px(theme::RADIUS_MD))
+                            .border_1()
+                            .border_color(theme::hairline())
+                            .bg(theme::wash_tint())
+                            .px(px(theme::SPACE_3))
+                            .py(px(theme::SPACE_2))
+                            .text_style(TextStyle::Caption)
+                            .text_color(theme::muted())
+                            .child(format!("Downloading v{version} ({progress}%)")),
+                    ),
+            ),
+            UpdateStatus::Ready { info, file } => {
+                let updater = self.updater.clone();
+                let label = if file.is_some() {
+                    format!("Update to v{}", info.version)
+                } else {
+                    format!("Download v{}", info.version)
+                };
+                Some(
+                    no_drag(div())
+                        .flex_none()
+                        .pt(px(theme::SPACE_2))
+                        .pb(px(theme::SPACE_3))
+                        .px(px(theme::SPACE_2))
+                        .child(
+                            Button::new("sidebar-update", label)
+                                .variant(ButtonVariant::Primary)
+                                .on_click(move |_, _, cx| {
+                                    updater.update(cx, |u, cx| u.install_or_open(cx))
+                                }),
+                        ),
+                )
+            }
+            _ => None,
+        };
         div()
             .flex()
             .flex_col()
@@ -222,6 +271,7 @@ impl Render for Sidebar {
                             .children(groups),
                     ),
             )
+            .children(update_footer)
             .into_any_element()
     }
 }

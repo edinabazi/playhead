@@ -27,6 +27,7 @@ impl PlayheadApp {
         let stores = SettingsStores {
             library: views.library.clone(),
             integrations: views.integrations.clone(),
+            updater: views.updater.clone(),
             playback: views.playback.clone(),
             health: views.health.clone(),
             analysis: views.analysis.clone(),

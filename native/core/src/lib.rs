@@ -26,6 +26,7 @@ pub mod spectrogram;
 pub mod stream;
 pub mod tags;
 pub mod telemetry;
+pub mod updater;
 pub mod watch;
 
 pub use error::{CoreError, Result};

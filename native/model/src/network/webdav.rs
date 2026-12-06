@@ -76,6 +76,9 @@ pub fn crawl_tracks(
         visited += 1;
         let entries = propfind_dir(&dir_url, username, password)?;
         for entry in entries {
+            if entry.file_name.starts_with('.') || entry.file_name == "__MACOSX" {
+                continue;
+            }
             if entry.is_dir {
                 if let Ok(child) = normalize_dir_url(&entry.url) {
                     if child != dir_url {
@@ -304,6 +307,8 @@ mod tests {
                     <d:multistatus xmlns:d="DAV:">
                       <d:response><d:href>/music/Artist/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
                       <d:response><d:href>/music/Artist/Track%20One.flac</d:href><d:propstat><d:prop><d:getcontentlength>4096</d:getcontentlength></d:prop></d:propstat></d:response>
+                      <d:response><d:href>/music/Artist/._Track%20One.flac</d:href><d:propstat><d:prop><d:getcontentlength>4096</d:getcontentlength></d:prop></d:propstat></d:response>
+                      <d:response><d:href>/music/Artist/.hidden.mp3</d:href><d:propstat><d:prop><d:getcontentlength>1024</d:getcontentlength></d:prop></d:propstat></d:response>
                       <d:response><d:href>/music/Artist/cover.jpg</d:href><d:propstat><d:prop><d:getcontentlength>100</d:getcontentlength></d:prop></d:propstat></d:response>
                     </d:multistatus>"#
                 } else {
@@ -311,6 +316,8 @@ mod tests {
                     <d:multistatus xmlns:d="DAV:">
                       <d:response><d:href>/music/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
                       <d:response><d:href>/music/Artist/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
+                      <d:response><d:href>/music/.Trashes/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
+                      <d:response><d:href>/music/__MACOSX/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
                     </d:multistatus>"#
                 };
                 let resp = format!(

@@ -17,7 +17,9 @@ use super::panes::CareTool;
 use super::{panes, rows, search};
 use crate::features::dialogs::Accept;
 use crate::platform::login_item::{self, LoginItem};
-use crate::stores::{AnalysisQueue, HealthStore, IntegrationsStore, LibraryStore, PlaybackStore};
+use crate::stores::{
+    AnalysisQueue, HealthStore, IntegrationsStore, LibraryStore, PlaybackStore, UpdaterStore,
+};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::Icon;
 use crate::widgets::modal::CloseHandler;
@@ -50,6 +52,7 @@ pub struct SettingsHooks {
 pub struct SettingsStores {
     pub library: Entity<LibraryStore>,
     pub integrations: Entity<IntegrationsStore>,
+    pub updater: Entity<UpdaterStore>,
     pub playback: Entity<PlaybackStore>,
     pub health: Entity<HealthStore>,
     pub analysis: Entity<AnalysisQueue>,
@@ -58,6 +61,7 @@ pub struct SettingsStores {
 pub struct SettingsDialog {
     pub(super) library: Entity<LibraryStore>,
     pub(super) integrations: Entity<IntegrationsStore>,
+    pub(super) updater: Entity<UpdaterStore>,
     /// For Sound's output devices.
     pub(super) playback: Entity<PlaybackStore>,
     /// Library health's counts, and the analysis it can start.
@@ -101,12 +105,14 @@ impl SettingsDialog {
         let SettingsStores {
             library,
             integrations,
+            updater,
             playback,
             health,
             analysis,
         } = stores;
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         cx.observe(&integrations, |_, _, cx| cx.notify()).detach();
+        cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         cx.observe(&health, |_, _, cx| cx.notify()).detach();
         cx.observe(&analysis, |_, _, cx| cx.notify()).detach();
         cx.observe(&playback, |this: &mut Self, playback, cx| {
@@ -139,6 +145,7 @@ impl SettingsDialog {
         Self {
             library,
             integrations,
+            updater,
             playback,
             health,
             analysis,

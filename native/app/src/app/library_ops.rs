@@ -25,85 +25,10 @@ impl PlayheadApp {
     }
 
     pub(super) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
-        self.toast("Checking for updates…", Tone::Info, cx);
-        let current = env!("CARGO_PKG_VERSION").to_string();
-        let ua_version = current.clone();
-        let task = cx.background_executor().spawn(async move {
-            let req = playhead_core::http_client::HttpRequest::get(
-                "https://api.github.com/repos/edinabazi/playhead/releases/latest",
-            )
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", format!("Playhead/{ua_version}"))
-            .timeout(std::time::Duration::from_secs(10));
-            let resp = playhead_core::http_client::send(&req).map_err(|e| e.to_string())?;
-            if resp.status == 404 {
-                return Ok::<_, String>(None);
-            }
-            if resp.status >= 400 {
-                return Err(format!("GitHub returned HTTP {}", resp.status));
-            }
-            let body: serde_json::Value =
-                serde_json::from_slice(&resp.body).map_err(|e| e.to_string())?;
-            let tag = body
-                .get("tag_name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim_start_matches('v')
-                .to_string();
-            let url = body
-                .get("html_url")
-                .and_then(|v| v.as_str())
-                .unwrap_or("https://github.com/edinabazi/playhead/releases/latest")
-                .to_string();
-            Ok(Some((tag, url)))
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(Some((latest, url)))
-                    if !latest.is_empty() && is_newer_version(&latest, &current) =>
-                {
-                    if let Ok(views) = &this.views {
-                        crate::telemetry::track(
-                            &views.library,
-                            "update_checked",
-                            crate::telemetry::props([("available", serde_json::Value::Bool(true))]),
-                            cx,
-                        );
-                    }
-                    this.toast(
-                        format!("Playhead v{latest} is available — opening release page."),
-                        Tone::Success,
-                        cx,
-                    );
-                    cx.open_url(&url);
-                }
-                Ok(_) => {
-                    if let Ok(views) = &this.views {
-                        crate::telemetry::track(
-                            &views.library,
-                            "update_checked",
-                            crate::telemetry::props([(
-                                "available",
-                                serde_json::Value::Bool(false),
-                            )]),
-                            cx,
-                        );
-                    }
-                    this.toast(
-                        format!("You're up to date (Playhead v{current})."),
-                        Tone::Success,
-                        cx,
-                    );
-                }
-                Err(err) => this.toast(
-                    format!("Could not check for updates: {err}"),
-                    Tone::Error,
-                    cx,
-                ),
-            });
-        })
-        .detach();
+        let Ok(views) = &self.views else { return };
+        views
+            .updater
+            .update(cx, |updater, cx| updater.check_now(true, cx));
     }
 
     /// Opens the folder picker ("Add music folder") and scans what was picked.
@@ -164,17 +89,65 @@ impl PlayheadApp {
     }
 
     /// Electron rescans at launch when the setting is on or a folder was read by an older
-    /// scanner.
+    /// scanner. Also rescans any mounted folder that still has legacy hidden/AppleDouble tracks
+    /// (`._*` / `__MACOSX`) left behind by older scans so upgrading cleans them up automatically.
     pub(super) fn rescan_on_launch(&mut self, cx: &mut Context<Self>) {
         let Ok(views) = &self.views else { return };
-        let shell = views.library.read(cx).shell();
-        let stale = shell
-            .folders
-            .iter()
-            .any(|folder| folder.metadata_version != Some(METADATA_VERSION));
-        if shell.settings.library.rescan_on_launch || stale {
+        let (should_rescan_all, candidate_folders, db) = {
+            let library = views.library.read(cx);
+            let shell = library.shell();
+            let stale = shell
+                .folders
+                .iter()
+                .any(|folder| folder.metadata_version != Some(METADATA_VERSION));
+            let folders: Vec<(String, String)> = shell
+                .folders
+                .iter()
+                .map(|folder| (folder.id.clone(), folder.path.clone()))
+                .collect();
+            (
+                shell.settings.library.rescan_on_launch || stale,
+                folders,
+                library.search_db().clone(),
+            )
+        };
+        if should_rescan_all {
             self.rescan(ScanKind::Rescan, cx);
+            return;
         }
+        if candidate_folders.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let paths = cx
+                .background_executor()
+                .spawn(async move {
+                    let dirty_ids = db
+                        .read(|store| store.hidden_track_folder_ids())
+                        .unwrap_or_default();
+                    if dirty_ids.is_empty() {
+                        return Vec::new();
+                    }
+                    candidate_folders
+                        .into_iter()
+                        .filter(|(id, path)| {
+                            dirty_ids.contains(id) && std::path::Path::new(path).is_dir()
+                        })
+                        .map(|(_, path)| path)
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            if !paths.is_empty() {
+                let _ = this.update(cx, |this, cx| {
+                    if let Ok(views) = &this.views {
+                        views
+                            .scan
+                            .update(cx, |scan, cx| scan.scan(paths, ScanKind::Rescan, cx));
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     pub(super) fn on_scan(
@@ -382,19 +355,4 @@ impl PlayheadApp {
         self.recount_health_after(&dialog, cx);
         self.show_dialog(dialog, window, cx);
     }
-}
-
-fn is_newer_version(latest: &str, current: &str) -> bool {
-    let parse = |s: &str| -> (u32, u32, u32, bool) {
-        let (core, pre) = match s.split_once('-') {
-            Some((c, _)) => (c, true),
-            None => (s, false),
-        };
-        let mut parts = core.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
-        let major = parts.next().unwrap_or(0);
-        let minor = parts.next().unwrap_or(0);
-        let patch = parts.next().unwrap_or(0);
-        (major, minor, patch, !pre)
-    };
-    parse(latest) > parse(current)
 }
