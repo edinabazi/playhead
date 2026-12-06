@@ -1,8 +1,6 @@
-//! Window chrome for desktops that leave it to the app. GNOME on Wayland draws no title bar, so
-//! GPUI reports `Decorations::Client` and the window would have no buttons and no edges to resize
-//! by. There, and only there, this adds a resize border around the app and a minimise, maximise
-//! and close cluster in the empty strip at the top right. Wherever the system draws the window
-//! frame (macOS, Windows, X11, KDE and wlroots on Wayland) it changes nothing.
+//! Client-side decorations on Linux desktops that leave them to the app (GNOME on Wayland): a
+//! resize border with the window's shadow in it, and round minimise, maximise and close buttons
+//! in the empty strip at the top right. Nothing is drawn where the desktop decorates the window.
 
 use std::cell::Cell;
 
@@ -12,9 +10,9 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Window,
 };
 
-use super::drag::no_drag;
 use crate::theme;
 use crate::widgets::icon::{icon, Icon};
+use crate::window::drag::no_drag;
 
 /// The invisible border the pointer resizes the window from; also room for the window's shadow.
 const RESIZE_INSET: f32 = 10.0;
@@ -26,7 +24,6 @@ thread_local! {
     static AT_EDGE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Wraps the app's root. `captions` is false in the mini player, which has its own way back.
 pub fn client_decorations(content: AnyElement, captions: bool, window: &mut Window) -> AnyElement {
     let Decorations::Client { tiling } = window.window_decorations() else {
         return content;

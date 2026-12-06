@@ -276,7 +276,7 @@ impl Render for Onboarding {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 (this.hooks.add_paths)(paths.paths().to_vec(), cx);
             }))
-            .child(frame::drag_region(div()).absolute().top_0().left_0().right_0().h(px(48.0)))
+            .child(frame::caption_strip(div()).absolute().top_0().left_0().right_0().h(px(48.0)))
             .child(self.screen(window, cx))
             .child(footer::footer(self, cx))
     }

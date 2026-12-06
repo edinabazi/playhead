@@ -2,6 +2,7 @@
 //! lights hide (⌘W still closes) and the whole card drags the window; the button in its corner,
 //! or ⇧⌘M, gives the window back at the size it had.
 
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{div, px, size, Context, ElementId, ParentElement, Styled, Window};
 
 use super::PlayheadApp;
@@ -91,6 +92,18 @@ impl PlayheadApp {
                 .size_full()
                 .p(px(PADDING))
                 .child(body)
+                // Windows moves a window only from a native caption: the empty top padding,
+                // short of the expand button.
+                .when(cfg!(target_os = "windows"), |card| {
+                    card.child(
+                        frame::caption_strip(div())
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right(px(EXPAND_INSET + EXPAND))
+                            .h(px(PADDING)),
+                    )
+                })
                 .child(expand),
         )
     }

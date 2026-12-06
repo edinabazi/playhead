@@ -9,6 +9,8 @@
 
 use std::cell::Cell;
 
+#[cfg(target_os = "windows")]
+use gpui_kit::WindowControlArea;
 use gpui_kit::{Div, InteractiveElement, MouseButton, Styled};
 
 thread_local! {
@@ -42,4 +44,15 @@ pub fn drag_region(element: Div) -> Div {
 /// Electron's `.no-drag`.
 pub fn no_drag<E: InteractiveElement>(element: E) -> E {
     element.capture_any_mouse_down(|_, _, _| CLAIMED.set(true))
+}
+
+/// An empty strip standing in for a title bar. On Windows it is a native caption (HTCAPTION):
+/// GPUI cannot start a window move there, and Windows' own caption also snaps, maximises on a
+/// double-click and opens the window menu on a right-click. It must not cover anything the user
+/// clicks, since Windows takes every press on it. Elsewhere it is a `drag_region`.
+pub fn caption_strip(element: Div) -> Div {
+    #[cfg(target_os = "windows")]
+    return element.window_control_area(WindowControlArea::Drag);
+    #[cfg(not(target_os = "windows"))]
+    drag_region(element)
 }

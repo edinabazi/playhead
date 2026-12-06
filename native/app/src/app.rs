@@ -49,6 +49,27 @@ use crate::stores::{
 use crate::theme::{self, TypeStyled};
 use crate::window as frame;
 
+/// The page's top inset. On Windows the page starts below the 32 px caption buttons, which sit
+/// over its top-right corner (the page's own content adds `SPACE_7` more).
+const PAGE_TOP: f32 = if cfg!(target_os = "windows") {
+    frame::CAPTION_HEIGHT - theme::SPACE_7 + theme::SPACE_2
+} else {
+    theme::SIDEBAR_INSET
+};
+/// How much of the page's top moves the window: a caption's height on Windows, where it is the
+/// only way to move it.
+const CAPTION_STRIP: f32 = if cfg!(target_os = "windows") {
+    frame::CAPTION_HEIGHT
+} else {
+    theme::SPACE_8
+};
+/// The strip above the sidebar card; on Windows it reaches over the card's empty top padding.
+const SIDEBAR_STRIP: f32 = if cfg!(target_os = "windows") {
+    frame::CAPTION_HEIGHT
+} else {
+    theme::SIDEBAR_INSET
+};
+
 /// The open library and the views over it. `None` when the database could not be opened.
 struct Views {
     library: Entity<LibraryStore>,
@@ -563,6 +584,9 @@ impl Render for PlayheadApp {
                             .mr_0()
                             .pt(px(if cfg!(target_os = "macos") {
                                 theme::TITLEBAR_INSET - theme::SIDEBAR_INSET
+                            } else if cfg!(target_os = "windows") {
+                                // Clear of the caption strip, which overlaps the card's top.
+                                frame::CAPTION_HEIGHT - theme::SIDEBAR_INSET
                             } else {
                                 theme::SPACE_3
                             }))
@@ -581,27 +605,27 @@ impl Render for PlayheadApp {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .pt(px(theme::SIDEBAR_INSET))
+                            .pt(px(PAGE_TOP))
                             .child(self.main_content(cx))
                             // The page's top inset moves the window, as a title bar would.
                             .child(
-                                frame::drag_region(div())
+                                frame::caption_strip(div())
                                     .absolute()
                                     .top_0()
                                     .left_0()
                                     .right_0()
-                                    .h(px(theme::SPACE_8)),
+                                    .h(px(CAPTION_STRIP)),
                             ),
                     )
                     .child(sound_dock)
                     // The strip above the sidebar card moves the window too.
                     .child(
-                        frame::drag_region(div())
+                        frame::caption_strip(div())
                             .absolute()
                             .top_0()
                             .left_0()
                             .w(px(sidebar_width))
-                            .h(px(theme::SIDEBAR_INSET)),
+                            .h(px(SIDEBAR_STRIP)),
                     )
                     // Draggable right edge of the sidebar card (`SIDEBAR_COLUMN..=SIDEBAR_MAX_COLUMN`).
                     .child(

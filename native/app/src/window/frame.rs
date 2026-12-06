@@ -73,10 +73,10 @@ pub fn window_options(paths: &DataPaths, cx: &App) -> WindowOptions {
         window_bounds: Some(initial_bounds(paths, cx)),
         titlebar: Some(TitlebarOptions {
             title: Some("Playhead".into()),
-            // Only macOS keeps its traffic lights under a transparent title bar. On Windows a
-            // transparent one drops the caption and its close/minimise/maximise buttons, which
-            // the app does not draw itself, so Windows and Linux keep the system title bar.
-            appears_transparent: cfg!(target_os = "macos"),
+            // The page reaches the top edge on macOS (under the traffic lights) and on Windows
+            // (under caption buttons the app paints as native caption areas, see
+            // `decorations`). Linux keeps whatever title bar its desktop draws.
+            appears_transparent: cfg!(any(target_os = "macos", target_os = "windows")),
             traffic_light_position: Some(point(
                 px(theme::TRAFFIC_LIGHT_X),
                 px(theme::TRAFFIC_LIGHT_Y),
