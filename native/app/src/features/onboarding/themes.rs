@@ -1,103 +1,137 @@
-//! The theme choice as three small previews of the app, so picking one shows what you get:
-//! the mark on a dark window, on a light one, and on both halves for Auto.
+//! The theme choice as three small Playhead windows drawn in each theme's own tokens: a sidebar,
+//! the player with its progress line, and a few tracks. Auto shows dark and light side by side.
 
 use gpui_kit::{
-    div, prelude::*, px, App, Div, FontWeight, Hsla, ParentElement,
-    SharedString, Styled, Window,
+    div, prelude::*, px, relative, App, Div, FontWeight, ParentElement, SharedString, Styled,
+    Window,
 };
 
 use playhead_model::settings::Appearance;
 
 use super::motion::{rise, Clock};
-use crate::theme::{self, TextStyle, TypeStyled};
+use crate::theme::{self, palette::Palette, TextStyle, TypeStyled};
 use crate::widgets::icon::{icon_stroke, Icon};
 use crate::window::no_drag;
 
 const NAMES: [&str; 3] = ["Auto", "Light", "Dark"];
-/// Either side of the marker, which sits between the fourth and the fifth.
-const BARS: [f32; 8] = [0.3, 0.55, 1.0, 0.5, 0.5, 0.9, 0.6, 0.3];
-const PREVIEW_W: f32 = 128.0;
-const PREVIEW_H: f32 = 76.0;
+const PREVIEW_W: f32 = 144.0;
+const PREVIEW_H: f32 = 92.0;
+const RADIUS: f32 = 10.0;
 
-struct Look {
-    ground: Hsla,
-    bars: Hsla,
-    marker: Hsla,
+/// A short rounded line standing in for a word.
+fn word(width: f32, color: gpui_kit::Hsla) -> Div {
+    div().flex_none().w(px(width)).h(px(3.0)).rounded_full().bg(color)
 }
 
-/// A theme's own tokens, whichever theme the app is showing now.
-fn look(appearance: Appearance) -> Look {
+/// A square standing in for artwork.
+fn art(size: f32, palette: &Palette) -> Div {
+    div().flex_none().size(px(size)).rounded(px(2.0)).bg(palette.wash)
+}
+
+/// The whole tiny window in `palette`, without its outer fill so the corners stay round.
+fn window(palette: &'static Palette) -> Div {
+    let track = |width: f32| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .child(art(8.0, palette))
+            .child(word(width, palette.muted))
+    };
+    div()
+        .size_full()
+        .p(px(5.0))
+        .flex()
+        .gap(px(5.0))
+        .child(
+            div()
+                .w(px(28.0))
+                .pt(px(5.0))
+                .flex()
+                .flex_col()
+                .gap(px(5.0))
+                .child(word(20.0, palette.ink))
+                .child(word(16.0, palette.line_strong))
+                .child(word(18.0, palette.line_strong))
+                .child(word(14.0, palette.line_strong)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .rounded(px(5.0))
+                .bg(palette.ground)
+                .p(px(6.0))
+                .flex()
+                .flex_col()
+                .gap(px(5.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .child(art(14.0, palette))
+                        .child(div().flex().flex_col().gap(px(3.0)).child(word(34.0, palette.ink)).child(word(22.0, palette.muted))),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .h(px(6.0))
+                        .flex()
+                        .items_center()
+                        .child(div().w(relative(0.4)).h(px(2.0)).bg(palette.ink))
+                        .child(div().flex_1().h(px(2.0)).bg(palette.line_strong))
+                        .child(div().absolute().left(relative(0.4)).top_0().w(px(2.0)).h(px(6.0)).rounded_full().bg(palette.brand)),
+                )
+                .child(track(36.0))
+                .child(track(28.0))
+                .child(track(32.0)),
+        )
+}
+
+/// One theme's window, `width` of the preview, showing its part from `offset` on, with its
+/// outer corners rounded so its fill never pokes past the border.
+fn part(appearance: Appearance, width: f32, offset: f32, left: bool, right: bool) -> Div {
     let palette = theme::palette_for(appearance);
-    Look { ground: palette.ground, bars: palette.ink, marker: palette.brand }
-}
-
-fn dark() -> Look {
-    look(Appearance::Dark)
-}
-
-fn light() -> Look {
-    look(Appearance::Light)
-}
-
-/// A slice of window in `look`, `width` wide, with the mark centred on the whole preview.
-fn half(look: Look, width: f32, offset: f32) -> Div {
-    let pitch = 9.0;
-    let centre = PREVIEW_W / 2.0 - offset;
     div()
         .relative()
         .w(px(width))
         .h_full()
         .overflow_hidden()
-        .bg(look.ground)
-        .children(BARS.iter().enumerate().map(|(index, share)| {
-            let h = 34.0 * share;
-            div()
-                .absolute()
-                .left(px(centre + (index as f32 - 3.5) * pitch - 2.0))
-                .top(px(PREVIEW_H / 2.0 - h / 2.0))
-                .w(px(4.0))
-                .h(px(h))
-                .rounded_full()
-                .bg(look.bars)
-        }))
+        .bg(palette.frame)
+        .when(left, |part| part.rounded_l(px(RADIUS)))
+        .when(right, |part| part.rounded_r(px(RADIUS)))
         .child(
             div()
                 .absolute()
-                .left(px(centre - 1.0))
-                .top(px(PREVIEW_H / 2.0 - 25.0))
-                .w(px(2.0))
-                .h(px(50.0))
-                .rounded_full()
-                .bg(look.marker),
+                .left(px(-offset))
+                .top_0()
+                .w(px(PREVIEW_W))
+                .h(px(PREVIEW_H))
+                .child(window(palette)),
         )
 }
 
-/// The preview, ringed in ink when it's the one picked. The ring is its own border rather than
-/// one around it, so the previews line up with the label above and nothing clips it.
+/// The preview, ringed in ink when it's the one picked. The ring is drawn over the window, so
+/// the previews line up with the label above and nothing shows past their corners.
 fn preview(index: usize, on: bool) -> Div {
-    let frame = div()
-        .flex()
-        .w(px(PREVIEW_W))
-        .h(px(PREVIEW_H))
-        .rounded(px(9.0))
-        .overflow_hidden()
-        .map(|frame| {
+    let half = PREVIEW_W / 2.0;
+    let body = div().relative().flex().w(px(PREVIEW_W)).h(px(PREVIEW_H));
+    let body = match index {
+        0 => body
+            .child(part(Appearance::Dark, half, 0.0, true, false))
+            .child(part(Appearance::Light, half, half, false, true)),
+        1 => body.child(part(Appearance::Light, PREVIEW_W, 0.0, true, true)),
+        _ => body.child(part(Appearance::Dark, PREVIEW_W, 0.0, true, true)),
+    };
+    body.child(
+        div().absolute().inset_0().rounded(px(RADIUS)).map(|ring| {
             if on {
-                frame.border_2().border_color(theme::ink())
+                ring.border_2().border_color(theme::ink())
             } else {
-                frame
-                    .border_1()
-                    .border_color(theme::hairline())
-                    .hover(|frame| frame.border_color(theme::line_strong()))
+                ring.border_1().border_color(theme::hairline())
             }
-        });
-    match index {
-        0 => frame
-            .child(half(dark(), PREVIEW_W / 2.0, 0.0))
-            .child(half(light(), PREVIEW_W / 2.0, PREVIEW_W / 2.0)),
-        1 => frame.child(half(light(), PREVIEW_W, 0.0)),
-        _ => frame.child(half(dark(), PREVIEW_W, 0.0)),
-    }
+        }),
+    )
 }
 
 /// The three cards; `pick` gets the index of the one clicked.

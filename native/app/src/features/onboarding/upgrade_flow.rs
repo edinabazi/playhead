@@ -149,7 +149,7 @@ pub fn ready(this: &Onboarding, _: &Window, cx: &mut Context<Onboarding>) -> Any
                         art: tile(Icon::RadioTower, true),
                         title: name.into(),
                         line: Some(line.into()),
-                        end: Some(icon(Icon::Check, 18.0, theme::muted()).into_any_element()),
+                        end: None,
                     }),
                 )
             }))

@@ -1,5 +1,5 @@
 //! The upgrade's first step, in two columns: what 1.0 is and what came across on the left, and
-//! 1.0 against 0.4 on the right, its numbers counting down to where they are now. The numbers
+//! 1.0's numbers against 0.4's on the right, counting down to where they are now. The numbers
 //! were measured against 0.4 on macOS, on the same library.
 
 use gpui_kit::{
@@ -11,8 +11,7 @@ use super::motion::{ease_out, rise, Clock};
 use super::{layout, nav, Onboarding};
 use crate::theme::{self, TextStyle, TypeStyled};
 
-const TABLE_W: f32 = 380.0;
-const VALUE_W: f32 = 88.0;
+const TABLE_W: f32 = 420.0;
 
 /// One line of the table: what's measured, 0.4's number, 1.0's, and the unit.
 struct Measure {
@@ -48,18 +47,10 @@ fn with_unit(value: f32, unit: &str) -> SharedString {
     }
 }
 
-/// A right-aligned value in the numbers' font.
-fn mono(size: f32) -> gpui_kit::Div {
-    div()
-        .font_family(theme::mono_family())
-        .text_size(px(size))
-        .whitespace_nowrap()
-        .flex()
-        .justify_end()
-        .w(px(VALUE_W))
-}
 
-fn measure_row(clock: Clock, index: usize, measure: &Measure) -> impl IntoElement {
+/// One measure, biggest first: 1.0's number counting down to where it is now, what it is, and
+/// 0.4's number under it. Space alone sets the three apart.
+fn measure(clock: Clock, index: usize, measure: &Measure) -> impl IntoElement {
     let delay = 0.3 + index as f32 * 0.07;
     let p = ease_out(clock.at(delay + 0.2, 1.4));
     let value = measure.was + (measure.now - measure.was) * p;
@@ -67,52 +58,38 @@ fn measure_row(clock: Clock, index: usize, measure: &Measure) -> impl IntoElemen
         clock,
         delay,
         div()
-            .h(px(56.0))
             .flex()
-            .items_center()
-            .border_t_1()
-            .border_color(theme::hairline())
-            .child(div().flex_1().text_style(TextStyle::Body).child(measure.label))
+            .flex_col()
+            .child(layout::title(&with_unit(value, measure.unit), 30.0, 36.0, theme::ink()))
+            .child(div().mt(px(theme::SPACE_2)).text_style(TextStyle::Body).child(measure.label))
             .child(
-                mono(13.5)
+                div()
+                    .text_style(TextStyle::Footnote)
                     .text_color(theme::muted())
-                    .child(with_unit(measure.was, measure.unit)),
-            )
-            .child(mono(17.0).text_color(theme::ink()).child(with_unit(value, measure.unit))),
+                    .child(SharedString::from(format!("was {}", with_unit(measure.was, measure.unit)))),
+            ),
     )
 }
 
-/// 1.0 against 0.4.
+/// 1.0 against 0.4: three numbers side by side under a quiet label.
 fn table(clock: Clock) -> impl IntoElement {
-    let head = |text: &'static str| mono(12.5).text_color(theme::muted()).child(text);
     div()
         .flex_none()
         .w(px(TABLE_W))
-        .child(rise(
-            clock,
-            0.22,
+        .child(rise(clock, 0.22, layout::label("Against 0.4")))
+        .child(
             div()
-                .h(px(32.0))
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_style(TextStyle::Footnote)
-                        .text_color(theme::muted())
-                        .child("Against the old app"),
-                )
-                .child(head("0.4"))
-                .child(head("1.0")),
-        ))
-        .children(MEASURES.iter().enumerate().map(|(index, m)| measure_row(clock, index, m)))
+                .mt(px(theme::SPACE_5))
+                .grid()
+                .grid_cols(3)
+                .gap(px(theme::SPACE_8))
+                .children(MEASURES.iter().enumerate().map(|(index, m)| measure(clock, index, m))),
+        )
         .child(rise(
             clock,
             0.55,
             div()
-                .pt(px(12.0))
-                .border_t_1()
-                .border_color(theme::hairline())
+                .mt(px(theme::SPACE_9))
                 .text_style(TextStyle::Caption)
                 .text_color(theme::muted())
                 .child("Measured on a Mac, same library"),
