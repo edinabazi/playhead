@@ -30,6 +30,7 @@ const ART: f32 = 60.0;
 const UP_NEXT: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub enum Layout {
     /// Under the menu bar icon: adds Up Next and the footer.
     Panel,

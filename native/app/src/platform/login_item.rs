@@ -3,6 +3,7 @@
 
 /// Where Playhead stands with the system's login items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub enum LoginItem {
     Off,
     On,
