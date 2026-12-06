@@ -193,6 +193,15 @@ jobs:
         run: |
           Set-Location native
           cargo build --release -p playhead-app
+      # windows-latest no longer ships NSIS; Chocolatey installs it where the next step looks.
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and
+              -not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Package Windows NSIS installer, zip, and manifest
         shell: pwsh
         env:
