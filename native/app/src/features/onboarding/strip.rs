@@ -89,9 +89,10 @@ pub fn strip(
                 }
             })
             .child(SharedString::from((index + 1).to_string()));
+        // The number sits centred on its cue, so the playhead runs through its middle.
         let marker = div()
             .absolute()
-            .left(px(cue_x(index as f32)))
+            .left(px(cue_x(index as f32) - TAB / 2.0))
             .top_0()
             .flex()
             .items_center()
@@ -108,7 +109,7 @@ pub fn strip(
             );
         let tick = div()
             .absolute()
-            .left(px(cue_x(index as f32)))
+            .left(px(cue_x(index as f32) - 0.5))
             .top(px(28.0))
             .w(px(1.0))
             .h(px(78.0))
@@ -119,7 +120,7 @@ pub fn strip(
     let dot = |top: f32| {
         div()
             .absolute()
-            .left(px(head_x + 1.0 - HEAD_DOT / 2.0))
+            .left(px(head_x - HEAD_DOT / 2.0))
             .top(px(top))
             .size(px(HEAD_DOT))
             .rounded_full()
@@ -137,7 +138,7 @@ pub fn strip(
         .child(
             div()
                 .absolute()
-                .left(px(head_x))
+                .left(px(head_x - 1.0))
                 .top(px(27.0))
                 .w(px(2.0))
                 .h(px(80.0))
