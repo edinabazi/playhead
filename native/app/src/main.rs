@@ -17,6 +17,10 @@ use futures::StreamExt;
 use gpui_kit::{App, AppContext};
 use playhead_model::paths::DataPaths;
 
+/// Playhead's identity on Windows (AppUserModelID), as Electron 0.4 set it and as the installer
+/// writes it on the Start menu and desktop shortcuts (`scripts/packaging/playhead.nsi`).
+const APP_USER_MODEL_ID: &str = "com.playhead.app";
+
 fn main() {
     logging::init();
     let paths = DataPaths::resolve();
@@ -34,6 +38,10 @@ fn main() {
     // Route `playhead://` deep links (e.g. SoundCloud OAuth callbacks) into IntegrationsStore.
     application.on_open_urls(platform::deep_link::push_urls);
     application.run(move |cx: &mut App| {
+        // Before any window: on Windows this is the process's AppUserModelID, the one Electron
+        // 0.4 used, so taskbar pins and Start menu shortcuts group with the window and the
+        // system media controls name the app. Elsewhere it only names the app.
+        cx.set_app_identity(APP_USER_MODEL_ID, "Playhead");
         gpui_kit::init(cx);
         if let Err(error) = theme::register(cx) {
             eprintln!("could not load bundled fonts: {error}");

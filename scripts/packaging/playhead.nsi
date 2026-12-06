@@ -6,6 +6,7 @@ Unicode true
 
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
+!include "LogicLib.nsh"
 
 !ifndef APP_VERSION
   !define APP_VERSION "1.0.0"
@@ -44,6 +45,66 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "English"
 
 Var ForceRun
+Var LnkPath
+
+; The AppUserModelID Electron 0.4 used (`app.setAppUserModelId`) and the app sets for its process
+; (`APP_USER_MODEL_ID` in native/app/src/main.rs). On the shortcuts too, Windows groups the
+; window with its Start menu entry and taskbar pin, and the media controls name the app.
+!define APP_USER_MODEL_ID "com.playhead.app"
+
+; Writes ${APP_USER_MODEL_ID} on the shortcut at $LnkPath through IShellLinkW, IPersistFile and
+; IPropertyStore (NSIS has no command for it). Any step failing leaves the shortcut as it was.
+Function SetShortcutAppId
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  ; CLSID_ShellLink, CLSCTX_INPROC_SERVER, IID_IShellLinkW
+  System::Call 'ole32::CoCreateInstance(g "{00021401-0000-0000-C000-000000000046}", p 0, i 1, g "{000214F9-0000-0000-C000-000000000046}", *p .r1) i .r0'
+  ${If} $0 = 0
+    ; IUnknown::QueryInterface(IID_IPersistFile)
+    System::Call '$1->0(g "{0000010b-0000-0000-C000-000000000046}", *p .r2) i .r0'
+    ${If} $0 = 0
+      ; IPersistFile::Load(path, STGM_READWRITE)
+      System::Call '$2->5(w "$LnkPath", i 2) i .r0'
+      ${If} $0 = 0
+        ; IUnknown::QueryInterface(IID_IPropertyStore)
+        System::Call '$1->0(g "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}", *p .r3) i .r0'
+        ${If} $0 = 0
+          ; PKEY_AppUserModel_ID, and a PROPVARIANT of type VT_LPWSTR pointing at the ID.
+          System::Call '*(&g16 "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}", i 5) p .r4'
+          System::Call '*(&w64 "${APP_USER_MODEL_ID}") p .r5'
+          System::Call '*(&i2 31, &i2 0, &i2 0, &i2 0, p r5, p 0, p 0) p .r6'
+          ; IPropertyStore::SetValue, then Commit
+          System::Call '$3->6(p r4, p r6) i .r0'
+          ${If} $0 = 0
+            System::Call '$3->7() i .r0'
+          ${EndIf}
+          ${If} $0 = 0
+            ; IPersistFile::Save(NULL, TRUE): back to the file it was loaded from.
+            System::Call '$2->6(p 0, i 1) i .r0'
+          ${EndIf}
+          System::Free $6
+          System::Free $5
+          System::Free $4
+          System::Call '$3->2()'
+        ${EndIf}
+      ${EndIf}
+      System::Call '$2->2()'
+    ${EndIf}
+    System::Call '$1->2()'
+  ${EndIf}
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
 
 Function .onInit
   StrCpy $ForceRun "0"
@@ -85,6 +146,10 @@ Section "Install"
   ; Start Menu & Desktop shortcuts
   CreateShortcut "$SMPROGRAMS\Playhead.lnk" "$INSTDIR\Playhead.exe" "" "$INSTDIR\playhead.ico"
   CreateShortcut "$DESKTOP\Playhead.lnk" "$INSTDIR\Playhead.exe" "" "$INSTDIR\playhead.ico"
+  StrCpy $LnkPath "$SMPROGRAMS\Playhead.lnk"
+  Call SetShortcutAppId
+  StrCpy $LnkPath "$DESKTOP\Playhead.lnk"
+  Call SetShortcutAppId
 
   ; Register playhead:// deep link protocol (SoundCloud OAuth callback)
   WriteRegStr HKCU "Software\Classes\playhead" "" "URL:Playhead Protocol"
