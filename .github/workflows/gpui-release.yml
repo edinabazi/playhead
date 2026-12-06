@@ -117,7 +117,9 @@ jobs:
   build-mac:
     needs: [meta, test]
     if: needs.meta.outputs.build_mac == 'true'
-    runs-on: macos-latest
+    # An 8-core M5 Max on Avrea: about twice as fast as GitHub's free macOS runner, billed per
+    # minute. Set the repository variable MAC_RUNNER to macos-latest to build on GitHub again.
+    runs-on: ${{ vars.MAC_RUNNER || 'avrea-macos-latest-8-vcpu' }}
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
