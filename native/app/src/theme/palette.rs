@@ -145,7 +145,12 @@ pub fn appearance() -> Appearance {
 }
 
 pub fn palette() -> &'static Palette {
-    match appearance() {
+    palette_for(appearance())
+}
+
+/// One appearance's palette whatever the app is showing, for previews of the other theme.
+pub fn palette_for(appearance: Appearance) -> &'static Palette {
+    match appearance {
         Appearance::Dark => &DARK,
         Appearance::Light => &LIGHT,
     }

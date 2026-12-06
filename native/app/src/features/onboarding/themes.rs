@@ -2,9 +2,11 @@
 //! the mark on a dark window, on a light one, and on both halves for Auto.
 
 use gpui_kit::{
-    div, prelude::*, px, rgb, App, Div, FontWeight, Hsla, ParentElement,
+    div, prelude::*, px, App, Div, FontWeight, Hsla, ParentElement,
     SharedString, Styled, Window,
 };
+
+use playhead_model::settings::Appearance;
 
 use super::motion::{rise, Clock};
 use crate::theme::{self, TextStyle, TypeStyled};
@@ -23,12 +25,18 @@ struct Look {
     marker: Hsla,
 }
 
+/// A theme's own tokens, whichever theme the app is showing now.
+fn look(appearance: Appearance) -> Look {
+    let palette = theme::palette_for(appearance);
+    Look { ground: palette.ground, bars: palette.ink, marker: palette.brand }
+}
+
 fn dark() -> Look {
-    Look { ground: rgb(0x161616).into(), bars: rgb(0xededed).into(), marker: rgb(0xffff00).into() }
+    look(Appearance::Dark)
 }
 
 fn light() -> Look {
-    Look { ground: rgb(0xf4f4f1).into(), bars: rgb(0x1c1c1c).into(), marker: rgb(0x8f7f00).into() }
+    look(Appearance::Light)
 }
 
 /// A slice of window in `look`, `width` wide, with the mark centred on the whole preview.
