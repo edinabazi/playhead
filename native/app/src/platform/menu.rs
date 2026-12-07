@@ -64,25 +64,39 @@ pub fn close_window(window: Option<&mut Window>, cx: &mut App) {
     }
 }
 
-/// Brings the app and its main window to the front (including when the main window was closed and
-/// ordered off screen).
+fn main_window(cx: &App) -> Option<gpui_kit::AnyWindowHandle> {
+    cx.windows()
+        .into_iter()
+        .find(|window| window.downcast::<crate::app::PlayheadApp>().is_some())
+        .or_else(|| cx.windows().first().copied())
+}
+
+/// Brings the app and its main window to the front (including when hidden, minimized, or ordered
+/// off screen after close).
 pub fn reveal_main_window(cx: &mut App) {
     cx.activate(true);
-    let Some(main) = cx.windows().first().copied() else {
+    let Some(main) = main_window(cx) else {
         return;
     };
     let reveal = |window: &mut Window| {
         #[cfg(target_os = "windows")]
         super::win32::reveal(window);
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "macos")]
+        {
+            crate::window::native::reveal_window(window);
+            window.activate_window();
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         window.activate_window();
     };
-    if main.update(cx, |_, window, _| reveal(window)).is_err() {
-        // When dispatched from inside the main window's own update, defer until it returns.
-        cx.defer(move |cx| {
-            let _ = main.update(cx, |_, window, _| reveal(window));
-        });
-    }
+    let _ = main.update(cx, |_, window, _| reveal(window));
+    // Re-assert after the current update finishes: handles both dispatch from inside the main
+    // window's own update and closing a secondary popup (e.g. the menu bar panel) in the same
+    // turn, which could otherwise resign focus once removed.
+    cx.defer(move |cx| {
+        cx.activate(true);
+        let _ = main.update(cx, |_, window, _| reveal(window));
+    });
 }
 
 #[cfg(target_os = "macos")]
@@ -90,7 +104,7 @@ fn hide_macos_window(window: Option<&mut Window>, cx: &mut App) {
     match window {
         Some(window) => crate::window::native::hide_window(window),
         None => {
-            let main = cx.windows().first().copied();
+            let main = main_window(cx);
             cx.defer(move |cx| {
                 let Some(active) = cx.active_window() else {
                     return;

@@ -29,6 +29,27 @@ pub fn hide_window(window: &gpui_kit::Window) {
     }
 }
 
+/// Brings a window to the front on macOS, restoring it if the app was hidden (`⌘H`), the window
+/// was minimized to the Dock, or it was ordered off screen on close.
+#[cfg(target_os = "macos")]
+pub fn reveal_window(window: &gpui_kit::Window) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+
+    if let Some(mtm) = MainThreadMarker::new() {
+        let app = NSApplication::sharedApplication(mtm);
+        if app.isHidden() {
+            app.unhide(None);
+        }
+    }
+    if let Some(ns) = ns_window(window) {
+        if ns.isMiniaturized() {
+            ns.deminiaturize(None);
+        }
+        ns.makeKeyAndOrderFront(None);
+    }
+}
+
 /// Whether the user can resize the window by its edges (and zoom it with the green button).
 pub fn set_resizable(window: &gpui_kit::Window, resizable: bool) {
     #[cfg(target_os = "macos")]
