@@ -134,6 +134,18 @@ mod tests {
     }
 
     #[test]
+    fn starting_on_last_track_wraps_to_first_with_repeat_all() {
+        let queue = build(&ids(4), "t3", None, &ShuffleKeys::new(), false);
+        assert!(
+            matches!(on_end(&queue, false, RepeatMode::All, &[], "t3"), NextTrack::QueueItem { ref track_id, .. } if track_id == "t0")
+        );
+        assert_eq!(
+            on_end(&queue, false, RepeatMode::Off, &[], "t3"),
+            NextTrack::Stop
+        );
+    }
+
+    #[test]
     fn list_fallback_without_queue() {
         let queue = PlaybackQueue::default();
         assert_eq!(

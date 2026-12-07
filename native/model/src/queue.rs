@@ -95,7 +95,9 @@ pub fn smart_shuffle(
     next
 }
 
-/// A queue that starts at `active_track_id` and runs to the end of `track_ids`.
+/// A queue containing all `track_ids` in order, with `active_track_id` marked active.
+/// Keeping earlier tracks lets Repeat All wrap to the start of the list, lets Previous step
+/// backward into earlier tracks, and includes the full list when shuffle is enabled.
 pub fn build(
     track_ids: &[String],
     active_track_id: &str,
@@ -107,8 +109,8 @@ pub fn build(
         .iter()
         .position(|id| id == active_track_id)
         .unwrap_or(0);
-    let items: Vec<QueueItem> = track_ids[start..].iter().map(|id| new_item(id)).collect();
-    let active_item_id = items.first().map(|item| item.id.clone());
+    let items: Vec<QueueItem> = track_ids.iter().map(|id| new_item(id)).collect();
+    let active_item_id = items.get(start).map(|item| item.id.clone());
     PlaybackQueue {
         shuffled_items: if shuffle {
             smart_shuffle(&items, active_item_id.as_deref(), keys)
@@ -284,11 +286,15 @@ mod tests {
     }
 
     #[test]
-    fn build_starts_at_active_track() {
+    fn build_keeps_full_list_and_marks_active_track() {
         let queue = build(&ids(5), "t2", None, &ShuffleKeys::new(), false);
         let tracks: Vec<_> = queue.items.iter().map(|i| i.track_id.as_str()).collect();
-        assert_eq!(tracks, ["t2", "t3", "t4"]);
-        assert_eq!(queue.active_item_id.as_ref(), Some(&queue.items[0].id));
+        assert_eq!(tracks, ["t0", "t1", "t2", "t3", "t4"]);
+        assert_eq!(queue.active_item_id.as_ref(), Some(&queue.items[2].id));
+        let (current, next) = now_and_next(&queue.items, queue.active_item_id.as_deref()).unwrap();
+        assert_eq!(current.track_id, "t2");
+        let upcoming: Vec<_> = next.iter().map(|i| i.track_id.as_str()).collect();
+        assert_eq!(upcoming, ["t3", "t4"]);
     }
 
     #[test]
