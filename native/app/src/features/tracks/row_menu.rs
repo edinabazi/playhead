@@ -30,25 +30,27 @@ fn item(list: &Entity<TrackList>, icon: Icon, label: &str, action: RowAction) ->
         .on_select(move |_, cx| list.update(cx, |list, cx| list.run(action.clone(), cx)))
 }
 
-/// A playlist or tag submenu: each one, checked when it holds every track, then "Create …".
+/// A playlist or tag submenu: each one, checked when it holds every track (clicking toggles
+/// membership), then "Create …".
 fn collections(
     list: &Entity<TrackList>,
     ids: &[String],
     items: &[LibraryPlaylist],
     icon: Icon,
     add: fn(Vec<String>, String) -> RowAction,
+    remove: fn(Vec<String>, String) -> RowAction,
     create: (&str, RowAction),
 ) -> MenuSpec {
     MenuSpec::new(208.0)
         .items(items.iter().map(|collection| {
-            let holds_all = ids.iter().all(|id| collection.track_ids.contains(id));
-            item(
-                list,
-                icon,
-                &collection.name,
-                add(ids.to_vec(), collection.id.clone()),
-            )
-            .checked(holds_all)
+            let holds_all = !ids.is_empty()
+                && ids.iter().all(|id| collection.track_ids.contains(id));
+            let action = if holds_all {
+                remove(ids.to_vec(), collection.id.clone())
+            } else {
+                add(ids.to_vec(), collection.id.clone())
+            };
+            item(list, icon, &collection.name, action).checked(holds_all)
         }))
         .item(item(list, Icon::Plus, create.0, create.1))
 }
@@ -93,6 +95,7 @@ pub fn spec(list: &Entity<TrackList>, state: &RowMenuState, cx: &App) -> MenuSpe
                 &playlists,
                 Icon::ListMusic,
                 RowAction::AddToPlaylist,
+                RowAction::RemoveFromPlaylist,
                 (
                     "Create Playlist",
                     RowAction::CreatePlaylist(playlist_ids.clone()),
@@ -108,6 +111,7 @@ pub fn spec(list: &Entity<TrackList>, state: &RowMenuState, cx: &App) -> MenuSpe
             &tags,
             Icon::Tag,
             RowAction::AddToTag,
+            RowAction::RemoveFromTag,
             ("Create Tag", RowAction::CreateTag(tag_ids.clone())),
         )
     }));

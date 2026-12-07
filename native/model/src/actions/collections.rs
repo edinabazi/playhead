@@ -245,13 +245,38 @@ pub fn remove_from_collection(
         return Change::none();
     };
     let remove: HashSet<&String> = track_ids.iter().collect();
-    let before = item.track_ids.len();
-    item.track_ids.retain(|track| !remove.contains(track));
-    if item.track_ids.len() == before {
+    let mut removed = Vec::new();
+    item.track_ids.retain(|track| {
+        if remove.contains(track) {
+            removed.push(track.clone());
+            false
+        } else {
+            true
+        }
+    });
+    if removed.is_empty() {
         return Change::none();
     }
     item.updated_at = now_iso();
-    Change::keys(&[kind.key()])
+    let toast = match (kind, removed.len()) {
+        (CollectionKind::Playlist, 1) => Toast::Track {
+            action: "Removed from playlist".into(),
+            track_id: removed[0].clone(),
+            detail: Some(item.name.clone()),
+        },
+        (CollectionKind::Tag, 1) => Toast::Track {
+            action: "Removed tag".into(),
+            track_id: removed[0].clone(),
+            detail: Some(item.name.clone()),
+        },
+        (CollectionKind::Playlist, n) => {
+            Toast::message(format!("{n} tracks removed from {}.", item.name))
+        }
+        (CollectionKind::Tag, n) => {
+            Toast::message(format!("Removed tag {} from {n} tracks.", item.name))
+        }
+    };
+    Change::keys(&[kind.key()]).with_toast(toast)
 }
 
 /// Moves tracks next to `target` inside a playlist (`reorderTrack`), keeping their order.
@@ -339,5 +364,40 @@ mod tests {
         assert!(change.is_empty());
         reorder_in_playlist(&mut shell, &id, &["d".to_string()], "b", DropEdge::Before);
         assert_eq!(shell.playlists[0].track_ids, ["d", "b", "a", "c"]);
+    }
+
+    #[test]
+    fn remove_from_collection_removes_tracks_and_toasts() {
+        let mut shell = LibraryShell::default();
+        create_collection(
+            &mut shell,
+            CollectionKind::Tag,
+            "Warmup",
+            &["a".into(), "b".into(), "c".into()],
+        );
+        let tag_id = shell.tags[0].id.clone();
+
+        let single = remove_from_collection(&mut shell, CollectionKind::Tag, &tag_id, &["a".into()]);
+        assert_eq!(shell.tags[0].track_ids, ["b", "c"]);
+        assert_eq!(
+            single.toast,
+            Some(Toast::Track {
+                action: "Removed tag".into(),
+                track_id: "a".into(),
+                detail: Some("Warmup".into()),
+            })
+        );
+
+        let multi = remove_from_collection(
+            &mut shell,
+            CollectionKind::Tag,
+            &tag_id,
+            &["b".into(), "c".into()],
+        );
+        assert!(shell.tags[0].track_ids.is_empty());
+        assert_eq!(
+            multi.toast,
+            Some(Toast::message("Removed tag Warmup from 2 tracks."))
+        );
     }
 }
