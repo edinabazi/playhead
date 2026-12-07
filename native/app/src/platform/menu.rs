@@ -46,10 +46,11 @@ pub fn set_keep_playing_on_close(keep: bool) {
     KEEP_PLAYING_ON_CLOSE.store(keep, Ordering::Relaxed);
 }
 
-/// Hides the app instead of closing the window, so playback keeps going: on macOS the Dock icon
-/// brings it back, on Windows the tray does. GPUI cannot hide a window on Linux, so there the
-/// window closes and the app quits, as it does everywhere when Settings › General says not to
-/// keep playing.
+/// Hides the main window instead of closing it, so playback keeps going: on macOS the window is
+/// ordered off screen (without hiding the whole app, so the menu bar panel can open without
+/// bringing the main window back), and on Windows it hides into the tray. GPUI cannot hide a
+/// window on Linux, so there the window closes and the app quits, as it does everywhere when
+/// Settings › General says not to keep playing.
 ///
 /// The window's close handler passes the window it was called for, since GPUI is updating that
 /// window when it asks; the Close Window action passes `None` and the active window is used.
@@ -57,11 +58,58 @@ pub fn close_window(window: Option<&mut Window>, cx: &mut App) {
     if !close_keeps_running() {
         cx.quit();
     } else if cfg!(target_os = "macos") {
-        cx.hide();
+        hide_macos_window(window, cx);
     } else {
         hide_into_tray(window, cx);
     }
 }
+
+/// Brings the app and its main window to the front (including when the main window was closed and
+/// ordered off screen).
+pub fn reveal_main_window(cx: &mut App) {
+    cx.activate(true);
+    let Some(main) = cx.windows().first().copied() else {
+        return;
+    };
+    let reveal = |window: &mut Window| {
+        #[cfg(target_os = "windows")]
+        super::win32::reveal(window);
+        #[cfg(not(target_os = "windows"))]
+        window.activate_window();
+    };
+    if main.update(cx, |_, window, _| reveal(window)).is_err() {
+        // When dispatched from inside the main window's own update, defer until it returns.
+        cx.defer(move |cx| {
+            let _ = main.update(cx, |_, window, _| reveal(window));
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn hide_macos_window(window: Option<&mut Window>, cx: &mut App) {
+    match window {
+        Some(window) => crate::window::native::hide_window(window),
+        None => {
+            let main = cx.windows().first().copied();
+            cx.defer(move |cx| {
+                let Some(active) = cx.active_window() else {
+                    return;
+                };
+                if Some(active) == main {
+                    let _ = active.update(cx, |_, window, _| {
+                        crate::window::native::hide_window(window);
+                    });
+                } else {
+                    // Secondary windows (e.g. the menu bar panel) simply close on ⌘W.
+                    let _ = active.update(cx, |_, window, _| window.remove_window());
+                }
+            });
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn hide_macos_window(_: Option<&mut Window>, _: &mut App) {}
 
 /// Whether closing the window keeps the app running (and the window, hidden).
 pub fn close_keeps_running() -> bool {
@@ -89,7 +137,7 @@ pub fn install(cx: &mut App) {
     cx.on_action(|_: &CloseWindow, cx| close_window(None, cx));
     cx.on_action(|_: &Minimize, cx| with_window(cx, |window| window.minimize_window()));
     cx.on_action(|_: &Zoom, cx| with_window(cx, |window| window.zoom_window()));
-    cx.on_action(|_: &BringAllToFront, cx| cx.activate(true));
+    cx.on_action(|_: &BringAllToFront, cx| reveal_main_window(cx));
     cx.on_action(|_: &ReportBug, cx| super::bug_report::open(cx));
     cx.bind_keys([
         KeyBinding::new(primary_key!("q"), Quit, None),

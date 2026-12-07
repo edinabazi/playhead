@@ -110,7 +110,7 @@ impl NowPlaying {
             _ => {}
         });
         if matches!(event, MediaControlEvent::Raise) {
-            cx.activate(true);
+            crate::platform::menu::reveal_main_window(cx);
         }
     }
 

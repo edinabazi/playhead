@@ -41,10 +41,7 @@ fn main() {
     let application = gpui_kit::application().with_assets(assets::Assets);
     // Clicking the Dock icon brings the hidden window back, like Electron's `activate`.
     application.on_reopen(|cx| {
-        cx.activate(true);
-        if let Some(window) = cx.windows().first() {
-            let _ = window.update(cx, |_, window, _| window.activate_window());
-        }
+        platform::menu::reveal_main_window(cx);
     });
     // Route `playhead://` deep links (e.g. SoundCloud OAuth callbacks) into IntegrationsStore.
     application.on_open_urls(platform::deep_link::push_urls);
@@ -88,17 +85,7 @@ fn main() {
         // whenever a second instance forwards a launch or `playhead://` deep link.
         cx.spawn(async move |cx| {
             while instance_guard.reveal_rx.next().await.is_some() {
-                cx.update(|cx| {
-                    cx.activate(true);
-                    if let Some(window) = cx.windows().first() {
-                        let _ = window.update(cx, |_, window, _| {
-                            #[cfg(target_os = "windows")]
-                            platform::win32::reveal(window);
-                            #[cfg(not(target_os = "windows"))]
-                            window.activate_window();
-                        });
-                    }
-                });
+                cx.update(platform::menu::reveal_main_window);
             }
         })
         .detach();

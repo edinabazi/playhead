@@ -20,6 +20,15 @@ pub fn ns_window(window: &gpui_kit::Window) -> Option<Retained<NSWindow>> {
     view.window()
 }
 
+/// Orders a window off screen on macOS without hiding the whole application, so closing the main
+/// window keeps playback running and lets the menu bar panel open without bringing it back.
+#[cfg(target_os = "macos")]
+pub fn hide_window(window: &gpui_kit::Window) {
+    if let Some(ns) = ns_window(window) {
+        ns.orderOut(None);
+    }
+}
+
 /// Whether the user can resize the window by its edges (and zoom it with the green button).
 pub fn set_resizable(window: &gpui_kit::Window, resizable: bool) {
     #[cfg(target_os = "macos")]

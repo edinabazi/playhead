@@ -149,14 +149,14 @@ mod mac {
                 Action::Previous => self
                     .playback
                     .update(cx, |playback, cx| playback.step(-1, cx)),
-                Action::ShowWindow => cx.activate(true),
+                Action::ShowWindow => crate::platform::menu::reveal_main_window(cx),
                 Action::MiniPlayer => self.open_mini(cx),
                 Action::Quit => cx.quit(),
             }
         }
 
         fn open_mini(&mut self, cx: &mut App) {
-            cx.activate(true);
+            crate::platform::menu::reveal_main_window(cx);
             (self.on_toggle_mini)(cx);
         }
 
@@ -185,7 +185,7 @@ mod mac {
                 let _ = controller.update(cx, |this, cx| {
                     this.panel = None;
                     match event {
-                        PocketEvent::OpenApp => cx.activate(true),
+                        PocketEvent::OpenApp => crate::platform::menu::reveal_main_window(cx),
                         PocketEvent::MiniPlayer => this.open_mini(cx),
                     }
                 });
