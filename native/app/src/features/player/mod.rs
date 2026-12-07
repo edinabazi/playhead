@@ -22,7 +22,7 @@ mod track_info;
 mod transport;
 mod view;
 mod volume;
-mod waveform;
+pub(crate) mod waveform;
 mod waveform_motion;
 
 pub use sound::{dock as sound_dock, DockEvent, SoundDock};

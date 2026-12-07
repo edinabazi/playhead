@@ -16,6 +16,7 @@ use playhead_model::settings::RepeatMode;
 use playhead_model::{format, queue};
 
 use crate::features::player::play_button;
+use crate::features::player::waveform::ScrubPreview;
 use crate::stores::{LibraryStore, PlaybackStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::artwork::Artwork;
@@ -52,6 +53,7 @@ pub struct PocketPlayer {
     /// loaded for.
     up_next: Vec<(String, LibraryTrack)>,
     up_next_for: Vec<String>,
+    scrub: Entity<Option<ScrubPreview>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -64,9 +66,11 @@ impl PocketPlayer {
         layout: Layout,
         cx: &mut Context<Self>,
     ) -> Self {
+        let scrub = cx.new(|_| None);
         let subscriptions = vec![
             cx.observe(&playback, |_, _, cx| cx.notify()),
             cx.observe(&library, |_, _, cx| cx.notify()),
+            cx.observe(&scrub, |_, _, cx| cx.notify()),
         ];
         Self {
             library,
@@ -74,6 +78,7 @@ impl PocketPlayer {
             layout,
             up_next: Vec::new(),
             up_next_for: Vec::new(),
+            scrub,
             _subscriptions: subscriptions,
         }
     }
@@ -232,8 +237,19 @@ impl PocketPlayer {
         } else {
             track.map_or(0.0, |track| track.duration)
         };
-        let position = status.position.clamp(0.0, duration.max(0.0));
-        let progress = if duration > 0.0 {
+        let track_id = track.map(|track| track.id.clone());
+        let scrub_fraction = self
+            .scrub
+            .read(cx)
+            .as_ref()
+            .filter(|preview| preview.track_id == track_id)
+            .map(|preview| preview.fraction);
+        let position = scrub_fraction
+            .map_or(status.position, |at| at * duration)
+            .clamp(0.0, duration.max(0.0));
+        let progress = if let Some(at) = scrub_fraction {
+            at.clamp(0.0, 1.0) as f32
+        } else if duration > 0.0 {
             (position / duration) as f32
         } else {
             0.0
@@ -265,6 +281,8 @@ impl PocketPlayer {
                     30.0
                 },
                 enabled: track.is_some() && duration > 0.0,
+                track_id,
+                scrub: self.scrub.clone(),
                 playback: self.playback.clone(),
             })
             .child(

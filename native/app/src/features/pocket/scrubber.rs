@@ -6,11 +6,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    canvas, div, fill, point, prelude::*, px, size, App, Bounds, Entity, IntoElement, MouseButton,
-    ParentElement, Pixels, RenderOnce, Styled, Window,
+    canvas, div, fill, point, prelude::*, px, size, App, Bounds, DispatchPhase, Entity,
+    IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce,
+    Styled, Window,
 };
 use playhead_model::waveform::Waveform;
 
+use crate::features::player::waveform::ScrubPreview;
 use crate::stores::PlaybackStore;
 use crate::theme;
 
@@ -27,6 +29,8 @@ pub struct Scrubber {
     pub progress: f32,
     pub height: f32,
     pub enabled: bool,
+    pub track_id: Option<String>,
+    pub scrub: Entity<Option<ScrubPreview>>,
     pub playback: Entity<PlaybackStore>,
 }
 
@@ -99,8 +103,7 @@ fn paint_line(bounds: Bounds<Pixels>, progress: f32, enabled: bool, window: &mut
     );
 }
 
-fn fraction(bounds: &Cell<Bounds<Pixels>>, x: Pixels) -> f64 {
-    let bounds = bounds.get();
+fn fraction(bounds: Bounds<Pixels>, x: Pixels) -> f64 {
     let width = f32::from(bounds.size.width);
     if width <= 0.0 {
         return 0.0;
@@ -111,10 +114,17 @@ fn fraction(bounds: &Cell<Bounds<Pixels>>, x: Pixels) -> f64 {
 impl RenderOnce for Scrubber {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let bounds = Rc::new(Cell::new(Bounds::default()));
-        let (paint_at, down_at, move_at) = (bounds.clone(), bounds.clone(), bounds);
+        let (paint_at, down_at) = (bounds.clone(), bounds);
         let (progress, enabled) = (self.progress, self.enabled);
         let waveform = self.waveform.filter(|waveform| !waveform.is_empty());
-        let (down, moved) = (self.playback.clone(), self.playback);
+        let (down_scrub, move_scrub, up_scrub) =
+            (self.scrub.clone(), self.scrub.clone(), self.scrub);
+        let (move_playback, up_playback) = (self.playback.clone(), self.playback);
+        let (down_track_id, move_track_id, up_track_id) = (
+            self.track_id.clone(),
+            self.track_id.clone(),
+            self.track_id,
+        );
         div()
             .id("pocket-scrubber")
             .relative()
@@ -123,9 +133,72 @@ impl RenderOnce for Scrubber {
             .child(
                 canvas(
                     move |bounds, _, _| paint_at.set(bounds),
-                    move |bounds, _, window, _| match (&waveform, enabled) {
-                        (Some(waveform), true) => paint_bars(bounds, waveform, progress, window),
-                        _ => paint_line(bounds, progress, enabled, window),
+                    move |bounds, _, window, _| {
+                        match (&waveform, enabled) {
+                            (Some(waveform), true) => {
+                                paint_bars(bounds, waveform, progress, window)
+                            }
+                            _ => paint_line(bounds, progress, enabled, window),
+                        }
+                        if !enabled {
+                            return;
+                        }
+                        let move_scrub = move_scrub.clone();
+                        let move_playback = move_playback.clone();
+                        let move_track_id = move_track_id.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            if phase != DispatchPhase::Capture || move_scrub.read(cx).is_none() {
+                                return;
+                            }
+                            if event.pressed_button != Some(MouseButton::Left) {
+                                let prev = move_scrub.update(cx, |s, cx| {
+                                    let prev = s.take();
+                                    if prev.is_some() {
+                                        cx.notify();
+                                    }
+                                    prev
+                                });
+                                if let Some(preview) = prev {
+                                    if preview.track_id == move_track_id {
+                                        move_playback.update(cx, |playback, cx| {
+                                            playback.seek_fraction(preview.fraction, cx)
+                                        });
+                                    }
+                                }
+                                return;
+                            }
+                            let at = fraction(bounds, event.position.x);
+                            move_scrub.update(cx, |s, cx| {
+                                if let Some(preview) = s.as_mut() {
+                                    preview.fraction = at;
+                                    cx.notify();
+                                }
+                            });
+                        });
+                        let up_scrub = up_scrub.clone();
+                        let up_playback = up_playback.clone();
+                        let up_track_id = up_track_id.clone();
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                            if phase != DispatchPhase::Capture || event.button != MouseButton::Left
+                            {
+                                return;
+                            }
+                            let prev = up_scrub.update(cx, |s, cx| {
+                                let prev = s.take();
+                                if prev.is_some() {
+                                    cx.notify();
+                                }
+                                prev
+                            });
+                            if let Some(preview) = prev {
+                                if preview.track_id == up_track_id {
+                                    let at = fraction(bounds, event.position.x);
+                                    up_playback.update(cx, |playback, cx| {
+                                        playback.seek_fraction(at, cx)
+                                    });
+                                }
+                            }
+                        });
                     },
                 )
                 .size_full(),
@@ -134,14 +207,14 @@ impl RenderOnce for Scrubber {
                 strip
                     .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                        let at = fraction(&down_at, event.position.x);
-                        down.update(cx, |playback, cx| playback.seek_fraction(at, cx));
-                    })
-                    .on_mouse_move(move |event, _, cx| {
-                        if event.pressed_button == Some(MouseButton::Left) {
-                            let at = fraction(&move_at, event.position.x);
-                            moved.update(cx, |playback, cx| playback.seek_fraction(at, cx));
-                        }
+                        let at = fraction(down_at.get(), event.position.x);
+                        down_scrub.update(cx, |s, cx| {
+                            *s = Some(ScrubPreview {
+                                track_id: down_track_id.clone(),
+                                fraction: at,
+                            });
+                            cx.notify();
+                        });
                     })
             })
     }

@@ -27,7 +27,7 @@ use super::signal_path::{SignalPathEvent, SignalPathPopover};
 use super::sleep_button::SleepButton;
 use super::sound::SoundDock;
 use super::transport::Transport;
-use super::waveform::WaveformStrip;
+use super::waveform::{ScrubPreview, WaveformStrip};
 use crate::features::tracks::row_menu::{self, RowMenuState};
 use crate::features::tracks::{RowAction, TrackList};
 use crate::stores::{IntegrationsStore, LibraryStore, LyricsStore, PlaybackStore};
@@ -49,6 +49,7 @@ pub struct Player {
     comment_composer: Entity<CommentComposer>,
     sound: Entity<SoundDock>,
     loop_drag: DragState,
+    scrub: Entity<Option<ScrubPreview>>,
     signal_path: Option<Entity<SignalPathPopover>>,
     signal_path_closed_at: Option<Instant>,
     levels_motion: LevelsMotion,
@@ -78,6 +79,8 @@ impl Player {
         let comment_composer =
             cx.new(|cx| CommentComposer::new(playback.clone(), integrations.clone(), cx));
         let levels_open = library.read(cx).shell().settings.level_meters_shown();
+        let scrub = cx.new(|_| None);
+        cx.observe(&scrub, |_, _, cx| cx.notify()).detach();
         Self {
             library,
             playback,
@@ -90,6 +93,7 @@ impl Player {
             comment_composer,
             sound,
             loop_drag: DragState::default(),
+            scrub,
             signal_path: None,
             signal_path_closed_at: None,
             levels_motion: LevelsMotion::new(levels_open),
@@ -260,7 +264,17 @@ impl Player {
         } else {
             track.as_ref().map_or(0.0, |track| track.duration)
         };
-        let progress = if duration > 0.0 {
+        let track_id = track.as_ref().map(|track| track.id.clone());
+        let scrub_fraction = self
+            .scrub
+            .read(cx)
+            .as_ref()
+            .filter(|preview| preview.track_id == track_id)
+            .map(|preview| preview.fraction);
+        let display_position = scrub_fraction.map_or(status.position, |at| at * duration);
+        let progress = if let Some(at) = scrub_fraction {
+            at.clamp(0.0, 1.0) as f32
+        } else if duration > 0.0 {
             (status.position / duration).clamp(0.0, 1.0) as f32
         } else {
             0.0
@@ -277,7 +291,7 @@ impl Player {
             comments: self.comments.clone(),
             duration,
             loading: status.loading || playback.waveform().is_none(),
-            track_id: track.as_ref().map(|track| track.id.clone()),
+            track_id,
             has_track: track.is_some(),
             section: playback.section(),
             section_bars: playback.section_bars(),
@@ -286,6 +300,7 @@ impl Player {
                 range.is_active().then_some(range)
             },
             drag: self.loop_drag.clone(),
+            scrub: self.scrub.clone(),
             playback: self.playback.clone(),
         };
         let retry = self.playback.clone();
@@ -312,7 +327,7 @@ impl Player {
                     .pt(px(theme::SPACE_2))
                     .text_style(TextStyle::Caption)
                     .text_color(theme::muted())
-                    .child(format::duration(status.position))
+                    .child(format::duration(display_position))
                     .child(format::duration(duration)),
             )
             .into_any_element()

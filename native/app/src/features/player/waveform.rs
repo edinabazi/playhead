@@ -6,8 +6,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    canvas, div, fill, point, prelude::*, px, size, App, Bounds, Entity, IntoElement, MouseButton,
-    ParentElement, Pixels, RenderOnce, Styled, Window,
+    canvas, div, fill, point, prelude::*, px, size, App, Bounds, DispatchPhase, Entity,
+    IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce,
+    Styled, Window,
 };
 use playhead_model::marker_range::MarkerRange;
 use playhead_model::motion::sweep;
@@ -33,6 +34,14 @@ const SKIPPED_BAR_ALPHA: f32 = 0.35;
 
 pub const WAVEFORM_HEIGHT: f32 = 60.0;
 
+/// Pending seek position while the user drags on the waveform; committed on mouse release so
+/// playback does not stutter while scrubbing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScrubPreview {
+    pub track_id: Option<String>,
+    pub fraction: f64,
+}
+
 #[derive(IntoElement)]
 pub struct WaveformStrip {
     pub waveform: Option<Arc<Waveform>>,
@@ -50,6 +59,7 @@ pub struct WaveformStrip {
     /// Active named-marker start/end bounds, if enabled and matched on this track.
     pub marker_range: Option<MarkerRange>,
     pub drag: DragState,
+    pub scrub: Entity<Option<ScrubPreview>>,
     pub playback: Entity<PlaybackStore>,
 }
 
@@ -125,8 +135,7 @@ fn paint_bars(
     );
 }
 
-fn fraction(bounds: &Cell<Bounds<Pixels>>, x: Pixels) -> f64 {
-    let bounds = bounds.get();
+fn fraction(bounds: Bounds<Pixels>, x: Pixels) -> f64 {
     let width = f32::from(bounds.size.width);
     if width <= 0.0 {
         return 0.0;
@@ -160,16 +169,20 @@ impl RenderOnce for WaveformStrip {
             return strip.children(placeholders).into_any_element();
         };
         let front = motion.front;
-        let (down, moved, up) = (
-            self.playback.clone(),
-            self.playback.clone(),
-            self.drag.clone(),
-        );
-        let (down_bounds, drag_bounds) = (bounds.clone(), bounds.clone());
-        let (down_drag, move_drag) = (self.drag.clone(), self.drag.clone());
         let duration = self.duration;
         let section = self.section.filter(|_| duration > 0.0);
         let marker_range = self.marker_range.filter(|r| r.is_active() && duration > 0.0);
+        let (down_bounds, move_drag, up_drag) =
+            (bounds.clone(), self.drag.clone(), self.drag.clone());
+        let down_drag = self.drag.clone();
+        let (down_scrub, move_scrub, up_scrub) =
+            (self.scrub.clone(), self.scrub.clone(), self.scrub.clone());
+        let (move_playback, up_playback) = (self.playback.clone(), self.playback.clone());
+        let (down_track_id, move_track_id, up_track_id) = (
+            self.track_id.clone(),
+            self.track_id.clone(),
+            self.track_id.clone(),
+        );
         strip
             .id("waveform")
             .child(
@@ -184,7 +197,89 @@ impl RenderOnce for WaveformStrip {
                             duration,
                             marker_range,
                             window,
-                        )
+                        );
+                        let move_drag = move_drag.clone();
+                        let move_scrub = move_scrub.clone();
+                        let move_playback = move_playback.clone();
+                        let move_track_id = move_track_id.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            if phase != DispatchPhase::Capture {
+                                return;
+                            }
+                            if let Some((kind, anchor)) = move_drag.get() {
+                                if event.pressed_button != Some(MouseButton::Left) {
+                                    move_drag.set(None);
+                                    return;
+                                }
+                                let at = fraction(bounds, event.position.x);
+                                move_playback.update(cx, |playback, cx| {
+                                    let next = PlaybackLoop::dragged(
+                                        playback.section(),
+                                        kind,
+                                        anchor,
+                                        at * duration,
+                                        duration,
+                                    );
+                                    if next.is_some() {
+                                        playback.set_section(next, cx);
+                                    }
+                                });
+                                return;
+                            }
+                            if move_scrub.read(cx).is_none() {
+                                return;
+                            }
+                            if event.pressed_button != Some(MouseButton::Left) {
+                                let prev = move_scrub.update(cx, |s, cx| {
+                                    let prev = s.take();
+                                    if prev.is_some() {
+                                        cx.notify();
+                                    }
+                                    prev
+                                });
+                                if let Some(preview) = prev {
+                                    if preview.track_id == move_track_id {
+                                        move_playback.update(cx, |playback, cx| {
+                                            playback.seek_fraction(preview.fraction, cx)
+                                        });
+                                    }
+                                }
+                                return;
+                            }
+                            let at = fraction(bounds, event.position.x);
+                            move_scrub.update(cx, |s, cx| {
+                                if let Some(preview) = s.as_mut() {
+                                    preview.fraction = at;
+                                    cx.notify();
+                                }
+                            });
+                        });
+                        let up_drag = up_drag.clone();
+                        let up_scrub = up_scrub.clone();
+                        let up_playback = up_playback.clone();
+                        let up_track_id = up_track_id.clone();
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                            if phase != DispatchPhase::Capture || event.button != MouseButton::Left
+                            {
+                                return;
+                            }
+                            up_drag.set(None);
+                            let prev = up_scrub.update(cx, |s, cx| {
+                                let prev = s.take();
+                                if prev.is_some() {
+                                    cx.notify();
+                                }
+                                prev
+                            });
+                            if let Some(preview) = prev {
+                                if preview.track_id == up_track_id {
+                                    let at = fraction(bounds, event.position.x);
+                                    up_playback.update(cx, |playback, cx| {
+                                        playback.seek_fraction(at, cx)
+                                    });
+                                }
+                            }
+                        });
                     },
                 )
                 .size_full(),
@@ -197,37 +292,20 @@ impl RenderOnce for WaveformStrip {
             .child(self.markers)
             .child(self.comments)
             .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                let at = fraction(&down_bounds, event.position.x);
-                // Shift-drag draws a loop; a plain press seeks.
+                let at = fraction(down_bounds.get(), event.position.x);
+                // Shift-drag draws a loop; a plain press previews and seeks on release.
                 if event.modifiers.shift && duration > 0.0 {
                     down_drag.set(Some((LoopDrag::Create, at * duration)));
                 } else {
-                    down.update(cx, |playback, cx| playback.seek_fraction(at, cx));
+                    down_scrub.update(cx, |s, cx| {
+                        *s = Some(ScrubPreview {
+                            track_id: down_track_id.clone(),
+                            fraction: at,
+                        });
+                        cx.notify();
+                    });
                 }
             })
-            .on_mouse_move(move |event, _, cx| {
-                if event.pressed_button != Some(MouseButton::Left) {
-                    move_drag.set(None);
-                    return;
-                }
-                let at = fraction(&drag_bounds, event.position.x);
-                match move_drag.get() {
-                    Some((kind, anchor)) => moved.update(cx, |playback, cx| {
-                        let next = PlaybackLoop::dragged(
-                            playback.section(),
-                            kind,
-                            anchor,
-                            at * duration,
-                            duration,
-                        );
-                        if next.is_some() {
-                            playback.set_section(next, cx);
-                        }
-                    }),
-                    None => moved.update(cx, |playback, cx| playback.seek_fraction(at, cx)),
-                }
-            })
-            .on_mouse_up(MouseButton::Left, move |_, _, _| up.set(None))
             .into_any_element()
     }
 }
