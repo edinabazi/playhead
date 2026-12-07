@@ -9,6 +9,7 @@ use gpui_kit::{
     canvas, div, fill, point, prelude::*, px, size, App, Bounds, Entity, IntoElement, MouseButton,
     ParentElement, Pixels, RenderOnce, Styled, Window,
 };
+use playhead_model::marker_range::MarkerRange;
 use playhead_model::motion::sweep;
 use playhead_model::waveform::Waveform;
 
@@ -27,6 +28,8 @@ const BAR_WIDTH: f32 = 2.0;
 const BAR_GAP: f32 = 1.0;
 const BAR_STRIDE: f32 = BAR_WIDTH + BAR_GAP;
 const BAR_RADIUS: f32 = 1.0;
+/// Dim bars outside the active named-marker playback range so skipped intros/outros read clearly.
+const SKIPPED_BAR_ALPHA: f32 = 0.35;
 
 pub const WAVEFORM_HEIGHT: f32 = 60.0;
 
@@ -44,6 +47,8 @@ pub struct WaveformStrip {
     pub section: Option<PlaybackLoop>,
     /// The loop's length in bars ("4 bars"), when the track has a BPM.
     pub section_bars: Option<String>,
+    /// Active named-marker start/end bounds, if enabled and matched on this track.
+    pub marker_range: Option<MarkerRange>,
     pub drag: DragState,
     pub playback: Entity<PlaybackStore>,
 }
@@ -55,6 +60,8 @@ fn paint_bars(
     waveform: &Waveform,
     progress: f32,
     front: f32,
+    duration: f64,
+    marker_range: Option<MarkerRange>,
     window: &mut Window,
 ) {
     let width = f32::from(bounds.size.width).max(BAR_WIDTH);
@@ -66,11 +73,20 @@ fn paint_bars(
     for (index, &peak) in columns.iter().enumerate() {
         let offset = index as f32 * BAR_STRIDE;
         let center_x = offset + BAR_WIDTH * 0.5;
-        let passed = sweep::passed(front, (center_x / width).clamp(0.0, 1.0));
+        let fraction = (center_x / width).clamp(0.0, 1.0);
+        let passed = sweep::passed(front, fraction);
         if passed <= 0.0 {
             break;
         }
         let (alpha, share) = sweep::column(passed);
+        let dimmed = marker_range
+            .filter(|_| duration > 0.0)
+            .is_some_and(|range| range.is_skipped(f64::from(fraction) * duration));
+        let alpha = if dimmed {
+            alpha * SKIPPED_BAR_ALPHA
+        } else {
+            alpha
+        };
         let half = (peak * share * (height / 2.0 - 1.0)).max(1.0);
         let x = f32::from(bounds.origin.x) + offset;
         let color = if center_x < played_until {
@@ -153,13 +169,22 @@ impl RenderOnce for WaveformStrip {
         let (down_drag, move_drag) = (self.drag.clone(), self.drag.clone());
         let duration = self.duration;
         let section = self.section.filter(|_| duration > 0.0);
+        let marker_range = self.marker_range.filter(|r| r.is_active() && duration > 0.0);
         strip
             .id("waveform")
             .child(
                 canvas(
                     move |bounds, _, _| paint_bounds.set(bounds),
                     move |bounds, _, window, _| {
-                        paint_bars(bounds, &waveform, progress, front, window)
+                        paint_bars(
+                            bounds,
+                            &waveform,
+                            progress,
+                            front,
+                            duration,
+                            marker_range,
+                            window,
+                        )
                     },
                 )
                 .size_full(),

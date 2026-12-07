@@ -51,6 +51,17 @@ impl PlaybackStore {
             .and_then(|section| section.wrap(self.player.status().position))
         {
             self.player.seek(start);
+        } else if self.section.is_none()
+            && self.player.status().playing
+            && !self.player.status().loading
+            && self
+                .active_marker_range(cx)
+                .reached_end(self.player.status().position, self.marker_end_armed)
+        {
+            if let Some(track_id) = self.track.as_ref().map(|t| t.id.clone()) {
+                self.marker_end_armed = false;
+                self.on_end(&track_id, cx);
+            }
         }
         let limiter_was = self.limiter_active();
         if self.player.status().limiter_reduction_db <= LIMITER_ACTIVE_DB {
@@ -121,6 +132,16 @@ impl PlaybackStore {
         {
             airplay::seek(start);
             self.cast_status.position = start;
+        } else if self.section.is_none()
+            && self.cast_status.playing
+            && self
+                .active_marker_range(cx)
+                .reached_end(self.cast_status.position, self.marker_end_armed)
+        {
+            if let Some(track_id) = self.track.as_ref().map(|t| t.id.clone()) {
+                self.marker_end_armed = false;
+                self.on_end(&track_id, cx);
+            }
         }
         if self.sleep.is_some_and(|timer| timer.is_due(Instant::now())) {
             self.stop_for_sleep(cx);
@@ -175,6 +196,9 @@ impl PlaybackStore {
             })
         });
         self.load_waveform(&track, cx);
+        let range = self.marker_range_for(&track, cx);
+        self.marker_end_seen = range.end;
+        self.marker_end_armed = range.should_arm_end(0.0);
         self.track = Some(track);
         self.sync_gapless_next(cx);
         cx.emit(PlaybackEvent::TrackChanged(id));

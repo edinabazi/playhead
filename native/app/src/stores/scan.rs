@@ -2,14 +2,16 @@
 //! `App.tsx`): one scan at a time, files read off the main thread, and each folder merged into
 //! the library as soon as it finishes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use gpui_kit::{Context, Entity, EventEmitter, Task};
 use playhead_model::records::LibraryTrack;
-use playhead_model::scan::{scan_folder, ScanError, ScanOptions, ScannedFolder};
+use playhead_model::scan::{
+    scan_folder_with_reread, ForceReread, ScanError, ScanOptions, ScannedFolder,
+};
 
 use super::{LibraryStore, SearchDb};
 
@@ -47,6 +49,8 @@ struct Job {
     /// Track ids currently in this folder, loaded from SQLite on the background thread so starting
     /// a scan never blocks the UI thread on 100k-track folders.
     existing_ids: Vec<String>,
+    /// Files to re-read even when their size and timestamps did not change.
+    force: ForceReread,
 }
 
 type FolderResult = Result<(ScannedFolder, HashMap<String, LibraryTrack>), ScanError>;
@@ -75,6 +79,27 @@ impl ScanStore {
     /// Starts a scan of `paths`. Returns false when one is already running, as Electron's
     /// `startScan` does.
     pub fn scan(&mut self, paths: Vec<String>, kind: ScanKind, cx: &mut Context<Self>) -> bool {
+        self.scan_with_changed(paths, HashMap::new(), kind, cx)
+    }
+
+    /// Starts a watch-triggered rescan of `paths`, forcing a re-read of any specific files the
+    /// filesystem watcher reported as modified.
+    pub fn scan_changed(
+        &mut self,
+        paths: Vec<String>,
+        changed_by_folder: HashMap<String, HashSet<String>>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.scan_with_changed(paths, changed_by_folder, ScanKind::Watch, cx)
+    }
+
+    fn scan_with_changed(
+        &mut self,
+        paths: Vec<String>,
+        mut changed_by_folder: HashMap<String, HashSet<String>>,
+        kind: ScanKind,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.running() {
             return false;
         }
@@ -99,7 +124,19 @@ impl ScanStore {
                         .find(|folder| folder.path == path)
                         .map(|folder| folder.track_ids.clone())
                         .unwrap_or_default();
-                    Job { path, existing_ids }
+                    let force = match kind {
+                        ScanKind::Rebuild => ForceReread::All,
+                        ScanKind::Watch => match changed_by_folder.remove(&path) {
+                            Some(files) if !files.is_empty() => ForceReread::Paths(files),
+                            _ => ForceReread::None,
+                        },
+                        ScanKind::Add | ScanKind::Rescan => ForceReread::None,
+                    };
+                    Job {
+                        path,
+                        existing_ids,
+                        force,
+                    }
                 })
                 .collect();
             let options = ScanOptions::from_settings(&library.shell().settings.library);
@@ -196,7 +233,11 @@ async fn read_folder(
 ) -> FolderResult {
     cx.background_executor()
         .spawn(async move {
-            let Job { path, existing_ids } = job;
+            let Job {
+                path,
+                existing_ids,
+                force,
+            } = job;
             let existing: HashMap<String, LibraryTrack> = if existing_ids.is_empty() {
                 HashMap::new()
             } else {
@@ -210,7 +251,7 @@ async fn read_folder(
                     .map(|track| (track.id.clone(), track))
                     .collect()
             };
-            scan_folder(&path, &options, &existing, &artwork, &cancel, |_| {})
+            scan_folder_with_reread(&path, &options, &existing, &force, &artwork, &cancel, |_| {})
                 .map(|scanned| (scanned, existing))
         })
         .await

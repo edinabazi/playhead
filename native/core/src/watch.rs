@@ -5,7 +5,7 @@
 //! keeps the rules of the JavaScript watcher it replaces: the same ignored folders and the same
 //! 650 ms quiet period before a folder is reported.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::Arc;
@@ -43,10 +43,28 @@ pub struct WatchedFolder {
 }
 
 pub type ChangeHandler = Arc<dyn Fn(String) + Send + Sync>;
+pub type DetailedChangeHandler = Arc<dyn Fn(String, Vec<PathBuf>) + Send + Sync>;
 
 enum Message {
-    Changed(String),
+    Changed(String, Option<PathBuf>),
     Stop,
+}
+
+#[derive(Debug, Clone)]
+struct NormalizedFolder {
+    id: String,
+    path: PathBuf,
+    canonical_path: PathBuf,
+}
+
+impl NormalizedFolder {
+    fn from_watched(folder: &WatchedFolder) -> Self {
+        Self {
+            id: folder.id.clone(),
+            path: folder.path.clone(),
+            canonical_path: normalize_watch_path(&folder.path),
+        }
+    }
 }
 
 pub struct LibraryWatcher {
@@ -65,18 +83,37 @@ impl LibraryWatcher {
         quiet_period: Duration,
         on_change: ChangeHandler,
     ) -> Result<Self, String> {
+        Self::start_with_paths(
+            folders,
+            extensions,
+            quiet_period,
+            Arc::new(move |id, _| on_change(id)),
+        )
+    }
+
+    /// Starts watching and reports both the changed folder id and any changed audio file paths
+    /// within it, mapped back onto the folder's configured root path.
+    pub fn start_with_paths(
+        folders: Vec<WatchedFolder>,
+        extensions: Vec<String>,
+        quiet_period: Duration,
+        on_change: DetailedChangeHandler,
+    ) -> Result<Self, String> {
         let (sender, receiver) = mpsc::channel::<Message>();
         let extensions: Vec<String> = extensions
             .iter()
             .map(|extension| extension.to_lowercase())
             .collect();
-        let event_folders = folders.clone();
+        let event_folders: Vec<NormalizedFolder> = folders
+            .iter()
+            .map(NormalizedFolder::from_watched)
+            .collect();
         let event_sender = sender.clone();
         let mut watcher =
             notify::recommended_watcher(move |result: notify::Result<Event>| match result {
                 Ok(event) => {
-                    for id in changed_folders(&event, &event_folders, &extensions) {
-                        let _ = event_sender.send(Message::Changed(id));
+                    for (id, file) in changed_folders(&event, &event_folders, &extensions) {
+                        let _ = event_sender.send(Message::Changed(id, file));
                     }
                 }
                 Err(error) => eprintln!("Music folder watching interrupted: {error}"),
@@ -93,6 +130,7 @@ impl LibraryWatcher {
             .spawn(move || {
                 // Each folder is reported once no event has touched it for the quiet period.
                 let mut deadlines: HashMap<String, Instant> = HashMap::new();
+                let mut paths_by_folder: HashMap<String, HashSet<PathBuf>> = HashMap::new();
                 loop {
                     let timeout = deadlines
                         .values()
@@ -100,8 +138,11 @@ impl LibraryWatcher {
                         .map(|deadline| deadline.saturating_duration_since(Instant::now()))
                         .unwrap_or(Duration::from_secs(3600));
                     match receiver.recv_timeout(timeout) {
-                        Ok(Message::Changed(id)) => {
-                            deadlines.insert(id, Instant::now() + quiet_period);
+                        Ok(Message::Changed(id, file)) => {
+                            deadlines.insert(id.clone(), Instant::now() + quiet_period);
+                            if let Some(file) = file {
+                                paths_by_folder.entry(id).or_default().insert(file);
+                            }
                         }
                         Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                         Err(RecvTimeoutError::Timeout) => {}
@@ -114,7 +155,11 @@ impl LibraryWatcher {
                         .collect();
                     for id in due {
                         deadlines.remove(&id);
-                        on_change(id);
+                        let changed_paths: Vec<PathBuf> = paths_by_folder
+                            .remove(&id)
+                            .map(|set| set.into_iter().collect())
+                            .unwrap_or_default();
+                        on_change(id, changed_paths);
                     }
                 }
             })
@@ -193,7 +238,7 @@ impl FileWatcher {
                         false
                     });
                     if matched {
-                        let _ = event_sender.send(Message::Changed(String::new()));
+                        let _ = event_sender.send(Message::Changed(String::new(), None));
                     }
                 }
                 Err(_) => {
@@ -217,7 +262,7 @@ impl FileWatcher {
                         .map(|d| d.saturating_duration_since(Instant::now()))
                         .unwrap_or(Duration::from_secs(3600));
                     match receiver.recv_timeout(timeout) {
-                        Ok(Message::Changed(_)) => {
+                        Ok(Message::Changed(_, _)) => {
                             deadline = Some(Instant::now() + quiet_period);
                         }
                         Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
@@ -275,8 +320,13 @@ fn has_audio_extension(path: &Path, extensions: &[String]) -> bool {
         .is_some_and(|extension| extensions.contains(&extension))
 }
 
-/// The ids of the watched folders this event should rescan.
-fn changed_folders(event: &Event, folders: &[WatchedFolder], extensions: &[String]) -> Vec<String> {
+/// The watched folders this event should rescan, paired with the specific audio file path when
+/// the event targets an audio file.
+fn changed_folders(
+    event: &Event,
+    folders: &[NormalizedFolder],
+    extensions: &[String],
+) -> Vec<(String, Option<PathBuf>)> {
     let relevant = |path: &Path| -> bool {
         match event.kind {
             EventKind::Access(_) => false,
@@ -293,13 +343,18 @@ fn changed_folders(event: &Event, folders: &[WatchedFolder], extensions: &[Strin
             EventKind::Modify(_) => has_audio_extension(path, extensions),
         }
     };
-    let mut ids = Vec::new();
+    let mut hits = Vec::new();
     for path in &event.paths {
         if !relevant(path) {
             continue;
         }
+        let is_audio = has_audio_extension(path, extensions);
+        let canonical = normalize_watch_path(path);
         for folder in folders {
-            let Ok(relative) = path.strip_prefix(&folder.path) else {
+            let relative = path
+                .strip_prefix(&folder.path)
+                .or_else(|_| canonical.strip_prefix(&folder.canonical_path));
+            let Ok(relative) = relative else {
                 continue;
             };
             let ignored = relative.components().any(|component| match component {
@@ -310,12 +365,16 @@ fn changed_folders(event: &Event, folders: &[WatchedFolder], extensions: &[Strin
                 }),
                 _ => false,
             });
-            if !ignored && !ids.contains(&folder.id) {
-                ids.push(folder.id.clone());
+            if !ignored {
+                let mapped = is_audio.then(|| folder.path.join(relative));
+                let entry = (folder.id.clone(), mapped);
+                if !hits.contains(&entry) {
+                    hits.push(entry);
+                }
             }
         }
     }
-    ids
+    hits
 }
 
 #[cfg(test)]
@@ -325,13 +384,18 @@ mod tests {
 
     #[test]
     fn filters_events_like_the_javascript_watcher() {
-        let folders = vec![WatchedFolder {
+        let folders = vec![NormalizedFolder::from_watched(&WatchedFolder {
             id: "music".into(),
             path: PathBuf::from("/music"),
-        }];
+        })];
         let extensions = vec![".mp3".to_string()];
         let event = |kind: EventKind, path: &str| Event::new(kind).add_path(PathBuf::from(path));
-        let changed = |event: Event| changed_folders(&event, &folders, &extensions);
+        let changed = |event: Event| {
+            changed_folders(&event, &folders, &extensions)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        };
 
         assert_eq!(
             changed(event(EventKind::Create(CreateKind::File), "/music/a.mp3")),

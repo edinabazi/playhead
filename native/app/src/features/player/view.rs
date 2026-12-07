@@ -281,6 +281,10 @@ impl Player {
             has_track: track.is_some(),
             section: playback.section(),
             section_bars: playback.section_bars(),
+            marker_range: {
+                let range = playback.active_marker_range(cx);
+                range.is_active().then_some(range)
+            },
             drag: self.loop_drag.clone(),
             playback: self.playback.clone(),
         };

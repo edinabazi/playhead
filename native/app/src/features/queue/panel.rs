@@ -16,7 +16,7 @@ use super::drag::QueueDrag;
 use super::motion;
 use crate::features::tracks::DraggedTracks;
 use crate::stores::playback::QueuePosition;
-use crate::stores::{LibraryStore, PlaybackStore};
+use crate::stores::{LibraryEvent, LibraryStore, PlaybackStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::now_playing::{bars_time, BarsTicker};
 use crate::widgets::{Icon, IconButton};
@@ -49,6 +49,7 @@ pub struct QueuePanel {
     mounts: u64,
     mounted_at: f64,
     _observe: Subscription,
+    _library_events: Subscription,
 }
 
 impl EventEmitter<QueueEvent> for QueuePanel {}
@@ -66,6 +67,25 @@ impl QueuePanel {
             }
             cx.notify();
         });
+        let library_events = cx.subscribe(&library, |this, _, event, cx| match event {
+            LibraryEvent::TracksChanged => {
+                this.tracks.clear();
+                cx.notify();
+            }
+            LibraryEvent::TrackMetadataUpdated(updated) => {
+                let mut changed = false;
+                for track in updated {
+                    if let Some(slot) = this.tracks.get_mut(&track.id) {
+                        *slot = track.clone();
+                        changed = true;
+                    }
+                }
+                if changed {
+                    cx.notify();
+                }
+            }
+            _ => {}
+        });
         Self {
             library,
             playback,
@@ -79,6 +99,7 @@ impl QueuePanel {
             mounts: 0,
             mounted_at: 0.0,
             _observe: observe,
+            _library_events: library_events,
         }
     }
 

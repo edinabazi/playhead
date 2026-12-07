@@ -13,9 +13,9 @@ mod tools;
 
 pub use advanced::{AdvancedAction, Confirmation};
 pub use app::{
-    AppSettings, AppearanceSettings, DeviceEqProfile, DoubleClick, EqualizerSettings, LastfmSettings,
-    LibraryMode, LibrarySettings, PlaybackSettings, ReplayGainMode, SoundCloudSettings,
-    ToggleSettings, EQ_BAND_COUNT,
+    AppSettings, AppearanceSettings, DeviceEqProfile, DoubleClick, EqualizerSettings,
+    LastfmSettings, LibraryMode, LibrarySettings, MarkerPlaybackSettings, PlaybackSettings,
+    ReplayGainMode, SoundCloudSettings, ToggleSettings, EQ_BAND_COUNT,
 };
 pub use category::SettingsCategory;
 pub use dj::{BpmRange, DjSettings, KeyNotation, JUMP_SIZES, LOOP_LENGTHS};

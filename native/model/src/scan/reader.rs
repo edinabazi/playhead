@@ -1,10 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use playhead_core::scan::{FolderWalker, FoundFile, WalkError};
+use playhead_core::scan::{file_changed_ms, FolderWalker, FoundFile, WalkError};
 use playhead_core::tags::{read_track_tags, TagReadError, TrackTags};
 use thiserror::Error;
 
@@ -48,11 +48,41 @@ pub struct ScannedFolder {
     pub tracks: Vec<LibraryTrack>,
 }
 
-fn is_unchanged(existing: &LibraryTrack, file: &FoundFile) -> bool {
+/// Which files must be re-read from disk even when their size and timestamps match.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ForceReread {
+    /// Only re-read files whose size, timestamps, or scanner version changed.
+    #[default]
+    None,
+    /// Re-read specific paths reported as changed by the filesystem watcher (catches external
+    /// taggers that preserve `mtime` and fit edits inside existing ID3v2 padding).
+    Paths(HashSet<String>),
+    /// Re-read every file in the folder (explicit "Rebuild library index").
+    All,
+}
+
+impl ForceReread {
+    fn includes(&self, path: &str) -> bool {
+        match self {
+            Self::None => false,
+            Self::All => true,
+            Self::Paths(paths) => paths.contains(path),
+        }
+    }
+}
+
+fn is_same_file(existing: &LibraryTrack, file: &FoundFile) -> bool {
     existing.path == file.path
-        && existing.metadata_version == Some(METADATA_VERSION)
         && existing.file_size == Some(file.size as f64)
         && existing.file_modified_at.unwrap_or(0.0).trunc() == file.modified_ms.trunc()
+        && match (existing.file_changed_at, file.changed_ms) {
+            (Some(prev), Some(curr)) => prev.trunc() == curr.trunc(),
+            _ => true,
+        }
+}
+
+fn is_unchanged(existing: &LibraryTrack, file: &FoundFile) -> bool {
+    existing.metadata_version == Some(METADATA_VERSION) && is_same_file(existing, file)
 }
 
 fn extension(path: &str) -> String {
@@ -82,6 +112,7 @@ fn track_from_tags(
         file_name: file_name(&file.path),
         file_size: Some(file.size as f64),
         file_modified_at: Some(file.modified_ms),
+        file_changed_at: file.changed_ms,
         metadata_version: Some(METADATA_VERSION),
         folder_id: folder_id.to_string(),
         ..Default::default()
@@ -267,6 +298,7 @@ pub fn read_track(
             .map_or(0.0, |time| {
                 time.as_secs() as f64 * 1000.0 + f64::from(time.subsec_nanos()) / 1e6
             }),
+        changed_ms: file_changed_ms(&metadata),
     };
     let tags = read_batch(&[&file], &[true], artwork_dir, true)
         .pop()
@@ -279,6 +311,27 @@ pub fn scan_folder(
     folder_path: &str,
     options: &ScanOptions,
     existing: &HashMap<String, LibraryTrack>,
+    artwork_dir: &Path,
+    cancel: &AtomicBool,
+    on_progress: impl FnMut(ScanProgress),
+) -> Result<ScannedFolder, ScanError> {
+    scan_folder_with_reread(
+        folder_path,
+        options,
+        existing,
+        &ForceReread::None,
+        artwork_dir,
+        cancel,
+        on_progress,
+    )
+}
+
+/// Walks `folder_path` and reads changed audio files plus any files named by `force`.
+pub fn scan_folder_with_reread(
+    folder_path: &str,
+    options: &ScanOptions,
+    existing: &HashMap<String, LibraryTrack>,
+    force: &ForceReread,
     artwork_dir: &Path,
     cancel: &AtomicBool,
     mut on_progress: impl FnMut(ScanProgress),
@@ -354,8 +407,9 @@ pub fn scan_folder(
     let mut tracks: Vec<Option<LibraryTrack>> = vec![None; files.len()];
     let mut to_read = Vec::new();
     for (index, file) in files.iter().enumerate() {
+        let forced = force.includes(&file.path);
         match existing.get(&make_id(&file.path)) {
-            Some(track) if is_unchanged(track, file) => {
+            Some(track) if !forced && is_unchanged(track, file) => {
                 tracks[index] = Some(LibraryTrack {
                     folder_id: folder_id.clone(),
                     ..track.clone()
@@ -373,7 +427,17 @@ pub fn scan_folder(
         let batch_files: Vec<&FoundFile> = batch.iter().map(|&i| &files[i]).collect();
         let stored: Vec<Option<LibraryArtwork>> = batch_files
             .iter()
-            .map(|file| available_artwork(existing.get(&make_id(&file.path))))
+            .map(|file| {
+                if force.includes(&file.path) {
+                    return None;
+                }
+                // Only reuse cached artwork when the file on disk did not change (e.g. a scanner
+                // metadata_version bump). Any modified file must re-read its embedded/folder art.
+                existing
+                    .get(&make_id(&file.path))
+                    .filter(|track| is_same_file(track, file))
+                    .and_then(|track| available_artwork(Some(track)))
+            })
             .collect();
         let pictures: Vec<bool> = stored.iter().map(Option::is_none).collect();
         let results = read_batch(&batch_files, &pictures, artwork_dir, options.folder_artwork);
@@ -449,6 +513,7 @@ fn expand_cue_sheets(
                 file_name: backing.file_name.clone(),
                 file_size: backing.file_size,
                 file_modified_at: backing.file_modified_at,
+                file_changed_at: backing.file_changed_at,
                 title: cue.title,
                 artist: cue
                     .artist
@@ -494,4 +559,128 @@ fn expand_cue_sheets(
         }
     }
     expanded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use playhead_core::tags::{write_track_tags, Picture, TagChanges};
+
+    fn minimal_mp3() -> Vec<u8> {
+        // Four valid MPEG1 Layer III frames (128 kbps, 44.1 kHz, 417 bytes each) so the
+        // container prober recognises the stream.
+        let mut frame = vec![0u8; 417];
+        frame[0] = 0xff;
+        frame[1] = 0xfb;
+        frame[2] = 0x90;
+        frame[3] = 0x00;
+        let mut bytes = Vec::with_capacity(frame.len() * 4);
+        for _ in 0..4 {
+            bytes.extend_from_slice(&frame);
+        }
+        bytes
+    }
+
+    #[test]
+    fn rescan_rereads_updated_tags_and_artwork_for_modified_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let music = dir.path().join("music");
+        let artwork = dir.path().join("artwork");
+        std::fs::create_dir_all(&music).unwrap();
+        let song = music.join("track.mp3");
+        std::fs::write(&song, minimal_mp3()).unwrap();
+
+        write_track_tags(
+            &song,
+            &TagChanges {
+                title: Some("Original Title".into()),
+                artists: Some(vec!["Original Artist".into()]),
+                picture: Some(Picture {
+                    mime_type: "image/png".into(),
+                    data: b"cover-bytes-version-1".to_vec(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let options = ScanOptions::formats(&[".mp3".into()]);
+        let cancel = AtomicBool::new(false);
+        let first = scan_folder(
+            music.to_str().unwrap(),
+            &options,
+            &HashMap::new(),
+            &artwork,
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(first.tracks.len(), 1);
+        let original = &first.tracks[0];
+        assert_eq!(original.title, "Original Title");
+        assert_eq!(original.artist, "Original Artist");
+        let original_art = original.artwork.as_ref().and_then(|a| a.src.clone());
+        assert!(original_art.is_some());
+
+        // External tagger updates both text tags and cover art.
+        write_track_tags(
+            &song,
+            &TagChanges {
+                title: Some("Updated Title".into()),
+                artists: Some(vec!["Updated Artist".into()]),
+                picture: Some(Picture {
+                    mime_type: "image/png".into(),
+                    data: b"cover-bytes-version-2-different-art".to_vec(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let existing: HashMap<String, LibraryTrack> = first
+            .tracks
+            .iter()
+            .map(|t| (t.id.clone(), t.clone()))
+            .collect();
+        let second = scan_folder(
+            music.to_str().unwrap(),
+            &options,
+            &existing,
+            &artwork,
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
+        let updated = &second.tracks[0];
+        assert_eq!(updated.title, "Updated Title");
+        assert_eq!(updated.artist, "Updated Artist");
+        let updated_art = updated.artwork.as_ref().and_then(|a| a.src.clone());
+        assert!(updated_art.is_some());
+        assert_ne!(updated_art, original_art);
+
+        // Even if an external tool preserves size, mtime and ctime, ForceReread::Paths re-reads
+        // both text tags and cover art.
+        let mut stale_same_stat = updated.clone();
+        stale_same_stat.title = "Stale Title".into();
+        stale_same_stat.artwork = original.artwork.clone();
+        let mut fake_existing = HashMap::new();
+        fake_existing.insert(stale_same_stat.id.clone(), stale_same_stat);
+        let mut forced_paths = HashSet::new();
+        forced_paths.insert(updated.path.clone());
+        let forced = scan_folder_with_reread(
+            music.to_str().unwrap(),
+            &options,
+            &fake_existing,
+            &ForceReread::Paths(forced_paths),
+            &artwork,
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(forced.tracks[0].title, "Updated Title");
+        assert_eq!(
+            forced.tracks[0].artwork.as_ref().and_then(|a| a.src.clone()),
+            updated_art
+        );
+    }
 }

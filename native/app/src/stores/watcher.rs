@@ -2,7 +2,8 @@
 //! `App.tsx`): the core watcher reports a folder after 650 ms without changes, and that folder is
 //! rescanned once no other scan is running.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use futures::StreamExt;
 use gpui_kit::{AsyncApp, Context, Entity, Subscription, Task, WeakEntity};
 use playhead_core::watch::{LibraryWatcher, WatchedFolder};
 
-use super::{LibraryStore, ScanEvent, ScanKind, ScanStore};
+use super::{LibraryStore, ScanEvent, ScanStore};
 
 /// Electron's `notifyDelayMs`.
 const QUIET_PERIOD: Duration = Duration::from_millis(650);
@@ -28,8 +29,8 @@ pub struct FolderWatcher {
     scan: Entity<ScanStore>,
     watcher: Option<LibraryWatcher>,
     signature: Option<Signature>,
-    /// Folder ids that changed and wait for a rescan.
-    pending: BTreeSet<String>,
+    /// Folder ids that changed and wait for a rescan, with any specific changed audio file paths.
+    pending: BTreeMap<String, HashSet<String>>,
     _events: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -53,7 +54,7 @@ impl FolderWatcher {
             scan,
             watcher: None,
             signature: None,
-            pending: BTreeSet::new(),
+            pending: BTreeMap::new(),
             _events: None,
             _subscriptions: subscriptions,
         };
@@ -92,7 +93,7 @@ impl FolderWatcher {
         self._events = None;
         self.signature = signature.clone();
         let Some(signature) = signature else { return };
-        let (sender, receiver) = unbounded::<String>();
+        let (sender, receiver) = unbounded::<(String, Vec<PathBuf>)>();
         let folders = signature
             .folders
             .iter()
@@ -101,10 +102,15 @@ impl FolderWatcher {
                 path: path.into(),
             })
             .collect();
-        let on_change = Arc::new(move |folder_id: String| {
-            let _ = sender.unbounded_send(folder_id);
+        let on_change = Arc::new(move |folder_id: String, paths: Vec<PathBuf>| {
+            let _ = sender.unbounded_send((folder_id, paths));
         });
-        match LibraryWatcher::start(folders, signature.extensions, QUIET_PERIOD, on_change) {
+        match LibraryWatcher::start_with_paths(
+            folders,
+            signature.extensions,
+            QUIET_PERIOD,
+            on_change,
+        ) {
             Ok(watcher) => {
                 self.watcher = Some(watcher);
                 self._events =
@@ -114,8 +120,11 @@ impl FolderWatcher {
         }
     }
 
-    fn changed(&mut self, folder_id: String, cx: &mut Context<Self>) {
-        self.pending.insert(folder_id);
+    fn changed(&mut self, folder_id: String, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let entry = self.pending.entry(folder_id).or_default();
+        for path in paths {
+            entry.insert(path.to_string_lossy().into_owned());
+        }
         self.rescan_pending(cx);
     }
 
@@ -124,24 +133,32 @@ impl FolderWatcher {
             return;
         }
         let shell = self.library.read(cx).shell();
-        let paths: Vec<String> = std::mem::take(&mut self.pending)
-            .iter()
-            .filter_map(|id| shell.folders.iter().find(|folder| &folder.id == id))
-            .map(|folder| folder.path.clone())
-            .collect();
+        let mut paths = Vec::new();
+        let mut changed_by_folder: HashMap<String, HashSet<String>> = HashMap::new();
+        for (id, files) in std::mem::take(&mut self.pending) {
+            if let Some(folder) = shell.folders.iter().find(|folder| folder.id == id) {
+                paths.push(folder.path.clone());
+                if !files.is_empty() {
+                    changed_by_folder
+                        .entry(folder.path.clone())
+                        .or_default()
+                        .extend(files);
+                }
+            }
+        }
         self.scan
-            .update(cx, |scan, cx| scan.scan(paths, ScanKind::Watch, cx));
+            .update(cx, |scan, cx| scan.scan_changed(paths, changed_by_folder, cx));
     }
 }
 
 async fn listen(
     this: WeakEntity<FolderWatcher>,
-    mut receiver: UnboundedReceiver<String>,
+    mut receiver: UnboundedReceiver<(String, Vec<PathBuf>)>,
     cx: &mut AsyncApp,
 ) {
-    while let Some(folder_id) = receiver.next().await {
+    while let Some((folder_id, paths)) = receiver.next().await {
         if this
-            .update(cx, |this, cx| this.changed(folder_id, cx))
+            .update(cx, |this, cx| this.changed(folder_id, paths, cx))
             .is_err()
         {
             break;

@@ -244,6 +244,24 @@ fn is_default_rg_mode(value: &ReplayGainMode) -> bool {
     *value == ReplayGainMode::default()
 }
 
+/// Start playback at one named marker and/or advance to the next track at another. Native only.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MarkerPlaybackSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub start_marker: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub end_marker: String,
+}
+
+impl MarkerPlaybackSettings {
+    pub fn is_default(&self) -> bool {
+        !self.enabled && self.start_marker.is_empty() && self.end_marker.is_empty()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlaybackSettings {
@@ -294,6 +312,9 @@ pub struct PlaybackSettings {
     /// What double-clicking a track does. Native only.
     #[serde(default, skip_serializing_if = "is_default_double_click")]
     pub double_click: DoubleClick,
+    /// Start playback at one named marker and/or advance to the next track at another. Native only.
+    #[serde(default, skip_serializing_if = "MarkerPlaybackSettings::is_default")]
+    pub marker_playback: MarkerPlaybackSettings,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -321,6 +342,7 @@ impl Default for PlaybackSettings {
             crossfeed_enabled: false,
             auto_pause_on_disconnect: true,
             double_click: DoubleClick::default(),
+            marker_playback: MarkerPlaybackSettings::default(),
             extra: Extra::new(),
         }
     }

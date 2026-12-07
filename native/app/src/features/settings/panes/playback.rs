@@ -1,17 +1,21 @@
 //! Playback: between tracks, loudness, and picking up where you left off.
 
-use gpui_kit::Context;
+use gpui_kit::{div, prelude::*, px, Context, IntoElement, MouseButton, Styled};
 use playhead_model::settings::{
     set_remember_positions, DoubleClick, ReplayGainMode, CROSSFADE_STEPS,
 };
 
 use super::{choose, position, toggle};
 use crate::features::settings::dialog::SettingsDialog;
-use crate::features::settings::rows::{index_of, section, segmented, switch, Section};
+use crate::features::settings::rows::{
+    index_of, row, section, segmented, switch, text, Item, Section,
+};
+use crate::widgets::field::Field;
 
 const CROSSFADE_WIDTH: f32 = 44.0;
 const MODE_WIDTH: f32 = 62.0;
 const DOUBLE_CLICK_WIDTH: f32 = 74.0;
+const MARKER_FIELD_WIDTH: f32 = 180.0;
 
 pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<Section> {
     let playback = this.saved(cx).playback.clone();
@@ -95,9 +99,49 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
             toggle(cx, |s, on| s.playback.restore_last_session = on),
         ),
     ];
+    let mut markers = vec![switch(
+        "marker-playback",
+        "Play between markers",
+        "Start tracks at a named marker and skip to the next at another",
+        playback.marker_playback.enabled,
+        toggle(cx, |s, on| s.playback.marker_playback.enabled = on),
+    )
+    .also("marker intro outro breakdown skip cue start end")];
+    if playback.marker_playback.enabled {
+        markers.push(
+            marker_field(
+                "Start marker",
+                "Jump here when a track starts (optional, case-insensitive)",
+                &this.marker_start_input,
+            )
+            .also("intro breakdown cue skip"),
+        );
+        markers.push(
+            marker_field(
+                "End marker",
+                "Advance to the next track here (optional, case-insensitive)",
+                &this.marker_end_input,
+            )
+            .also("outro cue skip next"),
+        );
+    }
     vec![
         section("Playing", playing),
+        section("Markers", markers),
         section("Loudness", loudness),
         section("Resuming", resuming),
     ]
+}
+
+fn marker_field(
+    title: &str,
+    description: &str,
+    input: &gpui_kit::Entity<gpui_kit::component::input::InputState>,
+) -> Item {
+    let control = div()
+        .w(px(MARKER_FIELD_WIDTH))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(Field::new(input).compact())
+        .into_any_element();
+    Item::new(title, description, row(text(title, description), Some(control)))
 }

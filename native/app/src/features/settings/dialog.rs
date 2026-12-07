@@ -68,6 +68,8 @@ pub struct SettingsDialog {
     pub(super) health: Entity<HealthStore>,
     pub(super) analysis: Entity<AnalysisQueue>,
     pub(super) soundcloud_callback_input: Entity<InputState>,
+    pub(super) marker_start_input: Entity<InputState>,
+    pub(super) marker_end_input: Entity<InputState>,
     pub(super) query: Entity<InputState>,
     pub(super) category: SettingsCategory,
     pub(super) hooks: SettingsHooks,
@@ -132,6 +134,37 @@ impl SettingsDialog {
         let soundcloud_callback_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Paste playhead://soundcloud/callback?code=…")
         });
+        let saved_markers = library
+            .read(cx)
+            .shell()
+            .settings
+            .playback
+            .marker_playback
+            .clone();
+        let marker_start_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("e.g. Breakdown")
+                .default_value(saved_markers.start_marker)
+        });
+        let marker_end_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("e.g. Outro")
+                .default_value(saved_markers.end_marker)
+        });
+        cx.subscribe_in(&marker_start_input, window, |this, input, event, _, cx| {
+            if let InputEvent::Change = event {
+                let value = input.read(cx).value().to_string();
+                this.set(cx, |s| s.playback.marker_playback.start_marker = value);
+            }
+        })
+        .detach();
+        cx.subscribe_in(&marker_end_input, window, |this, input, event, _, cx| {
+            if let InputEvent::Change = event {
+                let value = input.read(cx).value().to_string();
+                this.set(cx, |s| s.playback.marker_playback.end_marker = value);
+            }
+        })
+        .detach();
         let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         cx.subscribe_in(&query, window, |_, _, event, _, cx| {
             if let InputEvent::Change = event {
@@ -150,6 +183,8 @@ impl SettingsDialog {
             health,
             analysis,
             soundcloud_callback_input,
+            marker_start_input,
+            marker_end_input,
             query,
             category: SettingsCategory::General,
             hooks,

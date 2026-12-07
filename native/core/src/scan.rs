@@ -64,6 +64,26 @@ pub struct FoundFile {
     pub size: u64,
     /// Milliseconds since the Unix epoch, with the sub-millisecond part, like Node's `mtimeMs`.
     pub modified_ms: f64,
+    /// Status-change time (`ctime`, milliseconds since the Unix epoch) on Unix platforms, used to
+    /// notice in-place tag edits made by tools that preserve `mtime`.
+    pub changed_ms: Option<f64>,
+}
+
+/// Returns a file's status-change time (`ctime`) in milliseconds since the Unix epoch on Unix
+/// platforms, or `None` elsewhere.
+pub fn file_changed_ms(metadata: &fs::Metadata) -> Option<f64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let secs = metadata.ctime();
+        let nanos = metadata.ctime_nsec();
+        (secs >= 0).then(|| secs as f64 * 1000.0 + nanos as f64 / 1e6)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -368,6 +388,7 @@ fn read_directory(
                 // The same arithmetic as Node's `mtimeMs`, so unchanged files compare equal.
                 .map(|time| time.as_secs() as f64 * 1000.0 + f64::from(time.subsec_nanos()) / 1e6)
                 .unwrap_or(0.0),
+            changed_ms: file_changed_ms(&metadata),
         });
     }
     Ok((files, subdirectories))

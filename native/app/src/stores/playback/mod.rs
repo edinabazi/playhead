@@ -11,6 +11,7 @@ use playhead_core::cast::{CastDevice, CastSession};
 use playhead_core::playback::{OutputDeviceInfo, SignalPath};
 use playhead_core::playback_copy::PlaybackCopies;
 use playhead_core::soundcloud::ResolvedStream;
+use playhead_model::marker_range::MarkerRange;
 use playhead_model::navigation::{self, NextTrack};
 use playhead_model::playback_loop::PlaybackLoop;
 use playhead_model::player::{Player, PlayerStatus};
@@ -23,7 +24,7 @@ use playhead_model::waveform::Waveform;
 use playhead_model::{positions, queue, source};
 
 use super::integrations::IntegrationsStore;
-use super::library::LibraryStore;
+use super::library::{LibraryEvent, LibraryStore};
 
 mod analysis;
 mod controls;
@@ -41,6 +42,16 @@ const POSITION_SAVE: Duration = Duration::from_secs(5);
 /// The LIM badge lights while the limiter takes off more than this, and for a moment after.
 const LIMITER_ACTIVE_DB: f32 = -0.5;
 const LIMITER_HOLD: Duration = Duration::from_millis(300);
+
+#[derive(Clone, Copy, Debug)]
+enum LoadStart {
+    /// Start at the resolved start marker (or `0.0`).
+    Fresh,
+    /// Resume at the remembered position if enabled and non-zero, else the start marker.
+    Resume,
+    /// Load at an exact timestamp (e.g. retrying after an error).
+    Exact(f64),
+}
 
 pub enum PlaybackEvent {
     /// A different track was loaded; the list highlights and selects it.
@@ -61,6 +72,12 @@ pub struct PlaybackStore {
     limiter_at: Option<Instant>,
     /// The repeating section; it belongs to the track it was drawn on.
     section: Option<PlaybackLoop>,
+    /// Armed while playing ahead of the track's named end marker; disarmed if the user seeks
+    /// past it so they can listen to the outro, or once it fires.
+    marker_end_armed: bool,
+    /// Last resolved end-marker timestamp for the active track, so live edits to markers or
+    /// settings re-arm against the current playhead position.
+    marker_end_seen: Option<f64>,
     last_position_save: Instant,
     waveform_cancel: Option<Arc<AtomicBool>>,
     _waveform_task: Option<Task<()>>,
@@ -73,6 +90,7 @@ pub struct PlaybackStore {
     loudness_cancel: Option<Arc<AtomicBool>>,
     _loudness_task: Option<Task<()>>,
     _settings: Subscription,
+    _library_events: Subscription,
     /// Adaptive poll task: 33 ms while active, 250 ms while decaying, stopped completely at rest.
     poll: Option<Task<()>>,
     idle_quiet_ticks: u8,
@@ -142,7 +160,37 @@ impl PlaybackStore {
             let playback = this.shell(cx).settings.sound();
             this.player.set_crossfade(playback.crossfade_seconds);
             this.player.set_audiophile_config(&playback);
+            this.sync_marker_range(cx);
             this.sync_gapless_next(cx);
+        });
+        let library_events = cx.subscribe(&library, |this, library, event, cx| match event {
+            LibraryEvent::TracksChanged => {
+                let Some(current) = this.track.as_ref() else {
+                    return;
+                };
+                if current.is_soundcloud() {
+                    return;
+                }
+                let id = current.id.clone();
+                if let Ok(Some(updated)) = library.read(cx).store().track(&id) {
+                    if this.track.as_ref() != Some(&updated) {
+                        this.track = Some(updated);
+                        cx.notify();
+                    }
+                }
+            }
+            LibraryEvent::TrackMetadataUpdated(updated) => {
+                let Some(current) = this.track.as_ref() else {
+                    return;
+                };
+                if let Some(replacement) = updated.iter().find(|t| t.id == current.id) {
+                    if this.track.as_ref() != Some(replacement) {
+                        this.track = Some(replacement.clone());
+                        cx.notify();
+                    }
+                }
+            }
+            _ => {}
         });
         let integrations_observer = cx.observe(&integrations, |this, integrations, cx| {
             if let Some(track) = this.track.as_mut() {
@@ -167,6 +215,8 @@ impl PlaybackStore {
             sleep: None,
             limiter_at: None,
             section: None,
+            marker_end_armed: false,
+            marker_end_seen: None,
             last_position_save: Instant::now(),
             waveform_cancel: None,
             _waveform_task: None,
@@ -180,6 +230,7 @@ impl PlaybackStore {
             loudness_cancel: None,
             _loudness_task: None,
             _settings: settings_observer,
+            _library_events: library_events,
             poll: None,
             idle_quiet_ticks: 0,
             copies: Arc::new(PlaybackCopies::new(std::env::temp_dir())),
@@ -418,33 +469,77 @@ impl PlaybackStore {
         self.load(track, true, cx);
     }
 
+    /// Resolved named-marker playback range for the currently loaded track, if any.
+    pub fn active_marker_range(&self, cx: &gpui_kit::App) -> MarkerRange {
+        let Some(track) = &self.track else {
+            return MarkerRange::default();
+        };
+        let duration = self.status().duration.max(track.duration);
+        self.marker_range_for_duration(&track.id, duration, cx)
+    }
+
+    pub(super) fn marker_range_for(&self, track: &LibraryTrack, cx: &gpui_kit::App) -> MarkerRange {
+        self.marker_range_for_duration(&track.id, track.duration, cx)
+    }
+
+    fn marker_range_for_duration(
+        &self,
+        track_id: &str,
+        duration: f64,
+        cx: &gpui_kit::App,
+    ) -> MarkerRange {
+        let library = self.library.read(cx);
+        let shell = library.shell();
+        MarkerRange::resolve(
+            shell.markers(track_id),
+            duration,
+            &shell.settings.playback.marker_playback,
+        )
+    }
+
+    /// Re-evaluates end-marker arming when markers or settings change while a track is loaded.
+    fn sync_marker_range(&mut self, cx: &gpui_kit::App) {
+        let range = self.active_marker_range(cx);
+        if range.end != self.marker_end_seen {
+            self.marker_end_seen = range.end;
+            self.marker_end_armed = range.should_arm_end(self.status().position);
+        }
+    }
+
     /// Loads a track at its remembered position; the queue's active item follows it.
     pub fn load(&mut self, track: LibraryTrack, autoplay: bool, cx: &mut Context<Self>) {
-        self.load_at(track, autoplay, None, cx);
+        self.load_at(track, autoplay, LoadStart::Resume, cx);
     }
 
     fn load_at(
         &mut self,
         track: LibraryTrack,
         autoplay: bool,
-        start: Option<f64>,
+        start: LoadStart,
         cx: &mut Context<Self>,
     ) {
         self.remember_position(cx);
-        let remember = self.shell(cx).settings.playback.remember_track_positions;
-        let saved = self
-            .shell(cx)
-            .settings
-            .session
-            .track_positions
-            .get(&track.id)
-            .copied();
-        let resume = if remember {
-            positions::resume_position(saved, Some(track.duration))
-        } else {
-            0.0
+        let range = self.marker_range_for(&track, cx);
+        let start = match start {
+            LoadStart::Fresh => range.initial_position(None),
+            LoadStart::Resume => {
+                let remember = self.shell(cx).settings.playback.remember_track_positions;
+                let saved = remember.then(|| {
+                    let saved = self
+                        .shell(cx)
+                        .settings
+                        .session
+                        .track_positions
+                        .get(&track.id)
+                        .copied();
+                    positions::resume_position(saved, Some(track.duration))
+                });
+                range.initial_position(saved)
+            }
+            LoadStart::Exact(pos) => pos,
         };
-        let start = start.unwrap_or(resume);
+        self.marker_end_seen = range.end;
+        self.marker_end_armed = range.should_arm_end(start);
         self.error = None;
         self.sc_preview = false;
         self.section = None;
@@ -648,6 +743,7 @@ impl PlaybackStore {
         if self.is_casting()
             || self.section.is_some()
             || self.sleep == Some(SleepTimer::EndOfTrack)
+            || (self.marker_end_armed && self.active_marker_range(cx).end.is_some())
         {
             self.player.clear_next();
             return;
@@ -671,6 +767,11 @@ impl PlaybackStore {
         };
         if let Some(next_id) = next_id {
             if let Some(next_track) = self.lookup_track(&next_id, cx) {
+                if self.marker_range_for(&next_track, cx).start.is_some() {
+                    self._sc_preload_task = None;
+                    self.player.clear_next();
+                    return;
+                }
                 if !next_track.is_soundcloud() {
                     self._sc_preload_task = None;
                     self.player.prepare_next(&next_track);
@@ -737,6 +838,8 @@ impl PlaybackStore {
         self.error = None;
         self.sc_preview = false;
         self.section = None;
+        self.marker_end_armed = false;
+        self.marker_end_seen = None;
         cx.notify();
     }
 
@@ -744,7 +847,7 @@ impl PlaybackStore {
         if let Some(track) = self.track.clone() {
             let resume = self.status().position;
             let autoplay = self.player.is_autoplay() || !self.is_playing();
-            self.load_at(track, autoplay, Some(resume), cx);
+            self.load_at(track, autoplay, LoadStart::Exact(resume), cx);
         }
     }
 
@@ -779,6 +882,9 @@ impl PlaybackStore {
             .max(self.track.as_ref().map_or(0.0, |t| t.duration));
         if duration > 0.0 {
             let target = fraction.clamp(0.0, 1.0) * duration;
+            let range = self.active_marker_range(cx);
+            self.marker_end_seen = range.end;
+            self.marker_end_armed = range.should_arm_end(target);
             if self.is_casting() {
                 self.cast_seek(target, cx);
             } else {
@@ -794,6 +900,9 @@ impl PlaybackStore {
     pub fn seek_to(&mut self, seconds: f64, cx: &mut Context<Self>) {
         if self.track.is_some() {
             let target = seconds.max(0.0);
+            let range = self.active_marker_range(cx);
+            self.marker_end_seen = range.end;
+            self.marker_end_armed = range.should_arm_end(target);
             if self.is_casting() {
                 self.cast_seek(target, cx);
             } else {
@@ -817,10 +926,14 @@ impl PlaybackStore {
 
     pub fn seek_by(&mut self, seconds: f64, cx: &mut Context<Self>) {
         let target = (self.status().position + seconds).max(0.0);
+        let range = self.active_marker_range(cx);
+        self.marker_end_seen = range.end;
+        self.marker_end_armed = range.should_arm_end(target);
         if self.is_casting() {
             self.cast_seek(target, cx);
         } else {
             self.player.seek(target);
+            self.sync_gapless_next(cx);
         }
         self.wake_poll(cx);
         cx.notify();
@@ -853,27 +966,37 @@ impl PlaybackStore {
             }
             NextTrack::ListTrack(track_id) => track_id,
             NextTrack::Restart => {
+                let range = self.active_marker_range(cx);
+                let at = range.restart_position();
+                self.marker_end_seen = range.end;
+                self.marker_end_armed = range.should_arm_end(at);
                 if self.is_casting() {
-                    self.cast_seek(0.0, cx);
+                    self.cast_seek(at, cx);
                     if !self.cast_playing {
                         self.cast_toggle(cx);
                     }
                 } else {
-                    self.player.seek(0.0);
+                    self.player.seek(at);
                     self.player.play();
+                    self.sync_gapless_next(cx);
                 }
                 self.wake_poll(cx);
                 return;
             }
             NextTrack::Stop => {
+                let range = self.active_marker_range(cx);
+                let at = range.restart_position();
+                self.marker_end_seen = range.end;
+                self.marker_end_armed = range.should_arm_end(at);
                 if self.is_casting() {
                     if self.cast_playing {
                         self.cast_toggle(cx);
                     }
-                    self.cast_seek(0.0, cx);
+                    self.cast_seek(at, cx);
                 } else {
                     self.player.pause();
-                    self.player.seek(0.0);
+                    self.player.seek(at);
+                    self.sync_gapless_next(cx);
                 }
                 self.wake_poll(cx);
                 cx.notify();
@@ -881,7 +1004,7 @@ impl PlaybackStore {
             }
         };
         if let Some(track) = self.lookup_track(&track_id, cx) {
-            self.load_at(track, autoplay, Some(0.0), cx);
+            self.load_at(track, autoplay, LoadStart::Fresh, cx);
         }
     }
 

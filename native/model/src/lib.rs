@@ -19,6 +19,7 @@ pub mod levels;
 pub mod library_runtime;
 pub mod list;
 pub mod lyrics;
+pub mod marker_range;
 pub mod menu_position;
 pub mod metadata;
 pub mod motion;
