@@ -11,6 +11,7 @@ pub enum SmartPlaylistField {
     Genre,
     Composer,
     Format,
+    Disc,
     Year,
     Bpm,
     Duration,
@@ -29,13 +30,14 @@ pub enum FieldKind {
 }
 
 impl SmartPlaylistField {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Title,
         Self::Artist,
         Self::Album,
         Self::Genre,
         Self::Composer,
         Self::Format,
+        Self::Disc,
         Self::Year,
         Self::Bpm,
         Self::Duration,
@@ -52,6 +54,7 @@ impl SmartPlaylistField {
             Self::Genre => "Genre",
             Self::Composer => "Composer",
             Self::Format => "Format",
+            Self::Disc => "Disc",
             Self::Year => "Year",
             Self::Bpm => "BPM",
             Self::Duration => "Length (minutes)",
@@ -69,7 +72,7 @@ impl SmartPlaylistField {
             | Self::Genre
             | Self::Composer
             | Self::Format => FieldKind::Text,
-            Self::Year | Self::Bpm | Self::Duration => FieldKind::Number,
+            Self::Disc | Self::Year | Self::Bpm | Self::Duration => FieldKind::Number,
             Self::Modified => FieldKind::Date,
             Self::Loved => FieldKind::Boolean,
             Self::Tag => FieldKind::Tag,
@@ -82,6 +85,8 @@ impl SmartPlaylistField {
 pub enum SmartPlaylistOperator {
     Contains,
     NotContains,
+    ContainsExact,
+    NotContainsExact,
     Is,
     IsNot,
     StartsWith,
@@ -96,6 +101,8 @@ impl SmartPlaylistOperator {
         match self {
             Self::Contains => "contains",
             Self::NotContains => "doesn't contain",
+            Self::ContainsExact => "contains exact",
+            Self::NotContainsExact => "doesn't contain exact",
             Self::Is => "is",
             Self::IsNot => "is not",
             Self::StartsWith => "starts with",
@@ -112,8 +119,16 @@ impl FieldKind {
     pub fn operators(self) -> &'static [SmartPlaylistOperator] {
         use SmartPlaylistOperator::*;
         match self {
-            Self::Text => &[Contains, NotContains, Is, IsNot, StartsWith],
-            Self::Number => &[Is, GreaterThan, LessThan, Between],
+            Self::Text => &[
+                Contains,
+                NotContains,
+                ContainsExact,
+                NotContainsExact,
+                Is,
+                IsNot,
+                StartsWith,
+            ],
+            Self::Number => &[Is, IsNot, GreaterThan, LessThan, Between],
             Self::Date => &[InLastDays],
             Self::Boolean | Self::Tag => &[Is, IsNot],
         }

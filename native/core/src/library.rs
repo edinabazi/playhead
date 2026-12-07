@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use rusqlite::functions::FunctionFlags;
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
@@ -363,6 +364,16 @@ impl LibraryDb {
             std::fs::create_dir_all(parent)?;
         }
         let mut connection = Connection::open(path)?;
+        connection.create_scalar_function(
+            "contains_exact",
+            2,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            |ctx| {
+                let haystack = ctx.get::<String>(0)?;
+                let needle = ctx.get::<String>(1)?;
+                Ok(contains_exact_value(&haystack, &needle))
+            },
+        )?;
         connection.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
@@ -1644,13 +1655,21 @@ fn smart_rule_sql(rule: &SmartPlaylistRule, now_ms: i64, params: &mut Vec<SqlVal
             match rule.operator.as_str() {
                 "contains" => format!("instr(lower({col}), ?{idx}) > 0"),
                 "notContains" => format!("instr(lower({col}), ?{idx}) = 0"),
+                "containsExact" => {
+                    format!("(instr(lower({col}), ?{idx}) > 0 AND contains_exact({col}, ?{idx}))")
+                }
+                "notContainsExact" => {
+                    format!(
+                        "(instr(lower({col}), ?{idx}) = 0 OR NOT contains_exact({col}, ?{idx}))"
+                    )
+                }
                 "is" => format!("lower({col}) = ?{idx}"),
                 "isNot" => format!("lower({col}) != ?{idx}"),
                 "startsWith" => format!("substr(lower({col}), 1, length(?{idx})) = ?{idx}"),
                 _ => "0".to_string(),
             }
         }
-        "year" | "bpm" | "duration" => {
+        "disc" | "year" | "bpm" | "duration" => {
             let Ok(expected) = rule.value.trim().parse::<f64>() else {
                 return "0".to_string();
             };
@@ -1658,6 +1677,10 @@ fn smart_rule_sql(rule: &SmartPlaylistRule, now_ms: i64, params: &mut Vec<SqlVal
                 return "0".to_string();
             }
             let (expr, present) = match rule.field.as_str() {
+                "disc" => (
+                    "CAST(COALESCE(t.disk_number, CASE WHEN t.disc GLOB '[0-9]*' THEN CAST(t.disc AS INTEGER) END) AS REAL)",
+                    "(t.disk_number IS NOT NULL OR t.disc GLOB '[0-9]*')",
+                ),
                 "year" => ("CAST(t.year AS REAL)", "t.year IS NOT NULL"),
                 "bpm" => ("t.bpm", "t.bpm IS NOT NULL"),
                 _ => ("(t.duration / 60.0)", "t.duration > 0"),
@@ -1667,6 +1690,11 @@ fn smart_rule_sql(rule: &SmartPlaylistRule, now_ms: i64, params: &mut Vec<SqlVal
                     params.push(SqlValue::Real(expected));
                     let idx = params.len();
                     format!("({present} AND abs({expr} - ?{idx}) < 0.5)")
+                }
+                "isNot" => {
+                    params.push(SqlValue::Real(expected));
+                    let idx = params.len();
+                    format!("(NOT ({present}) OR abs({expr} - ?{idx}) >= 0.5)")
                 }
                 "greaterThan" => {
                     params.push(SqlValue::Real(expected));
@@ -1732,6 +1760,28 @@ fn smart_rule_sql(rule: &SmartPlaylistRule, now_ms: i64, params: &mut Vec<SqlVal
         }
         _ => "0".to_string(),
     }
+}
+
+/// Matches `needle` against whole delimited entries in `haystack` (case-insensitively, ignoring
+/// surrounding whitespace). Common multi-value tag separators (`/`, `,`, `;`, `|`) split entries
+/// unless the separator itself appears in `needle` (so `"AC/DC"` matches `"Rock, AC/DC"`), while
+/// spaces stay inside an entry (so `"House"` matches `"House / Tech House"` but not `"Afro House"`).
+fn contains_exact_value(haystack: &str, needle: &str) -> bool {
+    const DELIMITERS: [char; 4] = ['/', ',', ';', '|'];
+    let needle = needle.trim();
+    if needle.is_empty() {
+        return false;
+    }
+    let needle_lower = needle.to_lowercase();
+    let is_sep = |ch: char| DELIMITERS.contains(&ch) && !needle.contains(ch);
+    haystack.split(is_sep).any(|part| {
+        let part = part.trim();
+        if part.is_ascii() && needle_lower.is_ascii() {
+            part.eq_ignore_ascii_case(&needle_lower)
+        } else {
+            part.to_lowercase() == needle_lower
+        }
+    })
 }
 
 fn ensure_track_columns(connection: &Connection) -> Result<()> {
@@ -2351,6 +2401,165 @@ mod tests {
         assert_eq!(fetched.len(), 2);
         assert!(fetched[0].contains("\"Beta\""));
         assert!(fetched[1].contains("\"Alpha\""));
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn smart_playlist_filters_by_disc_number_and_disc_text() {
+        let dir = std::env::temp_dir().join(format!(
+            "playhead-db-disc-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut db = LibraryDb::open(&dir.join("library.sqlite")).unwrap();
+
+        let t1 = r#"{"id":"d1","path":"/m/1.mp3","fileName":"1.mp3","title":"One","artist":"A","diskNumber":1,"duration":100,"folderId":"f"}"#;
+        let t2 = r#"{"id":"d2","path":"/m/2.mp3","fileName":"2.mp3","title":"Two","artist":"A","disc":"2/3","diskNumber":2,"duration":100,"folderId":"f"}"#;
+        let t3 = r#"{"id":"d3","path":"/m/3.mp3","fileName":"3.mp3","title":"Three","artist":"A","disc":"3/4","duration":100,"folderId":"f"}"#;
+        let t4 = r#"{"id":"d4","path":"/m/4.mp3","fileName":"4.mp3","title":"None","artist":"A","duration":100,"folderId":"f"}"#;
+
+        db.apply(&LibraryPatch {
+            upserts: vec![
+                ("d1".into(), t1.into()),
+                ("d2".into(), t2.into()),
+                ("d3".into(), t3.into()),
+                ("d4".into(), t4.into()),
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+
+        assert_eq!(
+            db.count_smart_playlist_draft(
+                "all",
+                r#"[{"field":"disc","operator":"is","value":"2"}]"#,
+                None
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.count_smart_playlist_draft(
+                "all",
+                r#"[{"field":"disc","operator":"is","value":"3"}]"#,
+                None
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.count_smart_playlist_draft(
+                "all",
+                r#"[{"field":"disc","operator":"isNot","value":"2"}]"#,
+                None
+            )
+            .unwrap(),
+            3
+        );
+        assert_eq!(
+            db.count_smart_playlist_draft(
+                "all",
+                r#"[{"field":"disc","operator":"between","value":"1","value2":"2"}]"#,
+                None
+            )
+            .unwrap(),
+            2
+        );
+        assert_eq!(
+            db.count_smart_playlist_draft(
+                "all",
+                r#"[{"field":"disc","operator":"greaterThan","value":"1"}]"#,
+                None
+            )
+            .unwrap(),
+            2
+        );
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn smart_playlist_contains_exact_matches_whole_entries_only() {
+        let dir = std::env::temp_dir().join(format!(
+            "playhead-db-exact-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut db = LibraryDb::open(&dir.join("library.sqlite")).unwrap();
+
+        let tracks = [
+            ("g1", r#"{"id":"g1","path":"/m/1.mp3","fileName":"1.mp3","title":"A","artist":"AC/DC","genre":"House","duration":100,"folderId":"f"}"#),
+            ("g2", r#"{"id":"g2","path":"/m/2.mp3","fileName":"2.mp3","title":"B","artist":"Rock, AC/DC","genre":"House / Tech House","duration":100,"folderId":"f"}"#),
+            ("g3", r#"{"id":"g3","path":"/m/3.mp3","fileName":"3.mp3","title":"C","artist":"DJ","genre":"Dance Pop / Afro House","duration":100,"folderId":"f"}"#),
+            ("g4", r#"{"id":"g4","path":"/m/4.mp3","fileName":"4.mp3","title":"D","artist":"DJ","genre":"Tech House; Electro House","duration":100,"folderId":"f"}"#),
+            ("g5", r#"{"id":"g5","path":"/m/5.mp3","fileName":"5.mp3","title":"E","artist":"DJ","genre":"Deep House, House","duration":100,"folderId":"f"}"#),
+        ];
+
+        db.apply(&LibraryPatch {
+            upserts: tracks
+                .iter()
+                .map(|(id, json)| ((*id).into(), (*json).into()))
+                .collect(),
+            ..Default::default()
+        })
+        .unwrap();
+
+        // "House" matches g1 ("House"), g2 ("House / Tech House"), g5 ("Deep House, House"),
+        // and excludes g3 ("Dance Pop / Afro House") and g4 ("Tech House; Electro House").
+        assert_eq!(
+            db.count_smart_playlist_draft(
+                "all",
+                r#"[{"field":"genre","operator":"containsExact","value":"House"}]"#,
+                None
+            )
+            .unwrap(),
+            3
+        );
+        assert_eq!(
+            db.count_smart_playlist_draft(
+                "all",
+                r#"[{"field":"genre","operator":"notContainsExact","value":"House"}]"#,
+                None
+            )
+            .unwrap(),
+            2
+        );
+        // Multi-word exact entries still match cleanly.
+        assert_eq!(
+            db.count_smart_playlist_draft(
+                "all",
+                r#"[{"field":"genre","operator":"containsExact","value":"Afro House"}]"#,
+                None
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.count_smart_playlist_draft(
+                "all",
+                r#"[{"field":"genre","operator":"containsExact","value":"Tech House"}]"#,
+                None
+            )
+            .unwrap(),
+            2
+        );
+        // Delimiters present in the needle itself (like `/` in "AC/DC") are preserved.
+        assert_eq!(
+            db.count_smart_playlist_draft(
+                "all",
+                r#"[{"field":"artist","operator":"containsExact","value":"AC/DC"}]"#,
+                None
+            )
+            .unwrap(),
+            2
+        );
 
         std::fs::remove_dir_all(dir).unwrap();
     }
