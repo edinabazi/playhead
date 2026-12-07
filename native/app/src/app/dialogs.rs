@@ -112,7 +112,10 @@ impl PlayheadApp {
         };
         let description = match tracks.as_slice() {
             [] => format!("Name the {noun} before adding it to Playhead."),
-            [(_, title)] => format!("Name the {noun}. {title} will be added to it."),
+            [(_, title)] if !title.is_empty() => {
+                format!("Name the {noun}. {title} will be added to it.")
+            }
+            [_] => format!("Name the {noun}. 1 track will be added to it."),
             many => format!(
                 "Name the {noun}. {} tracks will be added to it.",
                 many.len()

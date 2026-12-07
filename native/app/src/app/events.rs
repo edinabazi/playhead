@@ -100,21 +100,7 @@ impl PlayheadApp {
                 self.create_collection_dialog(CollectionKind::Playlist, Vec::new(), window, cx)
             }
             SidebarEvent::SaveQueueAsPlaylist(ids) => {
-                let tracks: Vec<(String, String)> = ids
-                    .iter()
-                    .map(|id| {
-                        let title = views
-                            .library
-                            .read(cx)
-                            .store()
-                            .track(id)
-                            .ok()
-                            .flatten()
-                            .map(|t| t.display_title().to_string())
-                            .unwrap_or_default();
-                        (id.clone(), title)
-                    })
-                    .collect();
+                let tracks = self.tracks_with_titles(ids, cx);
                 self.create_collection_dialog(CollectionKind::Playlist, tracks, window, cx)
             }
             SidebarEvent::CreateTag => {
@@ -208,9 +194,38 @@ impl PlayheadApp {
             TrackListEvent::RemoveFromPlaylist { ids, playlist_id } => {
                 self.remove_tracks_dialog(ids.clone(), playlist_id.clone(), window, cx)
             }
+            TrackListEvent::CreateCollection { kind, ids } => {
+                let tracks = self.tracks_with_titles(ids, cx);
+                self.create_collection_dialog(*kind, tracks, window, cx)
+            }
             TrackListEvent::CreateSoundCloudPlaylist(ids) => {
                 self.create_soundcloud_playlist_dialog(ids.clone(), window, cx)
             }
         }
+    }
+
+    fn tracks_with_titles(&self, ids: &[String], cx: &Context<Self>) -> Vec<(String, String)> {
+        let Ok(views) = &self.views else {
+            return Vec::new();
+        };
+        let library = views.library.read(cx);
+        let integrations = views.integrations.read(cx);
+        ids.iter()
+            .map(|id| {
+                let title = library
+                    .store()
+                    .track(id)
+                    .ok()
+                    .flatten()
+                    .map(|t| t.display_title().to_string())
+                    .or_else(|| {
+                        integrations
+                            .soundcloud_track(id)
+                            .map(|t| t.display_title().to_string())
+                    })
+                    .unwrap_or_default();
+                (id.clone(), title)
+            })
+            .collect()
     }
 }

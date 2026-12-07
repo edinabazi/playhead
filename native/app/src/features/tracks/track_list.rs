@@ -8,7 +8,7 @@ use gpui_kit::{
     ParentElement, Render, Styled, Subscription, UniformListScrollHandle, Window,
 };
 use playhead_model::actions::{
-    add_to_collection, create_collection, remove_from_collection, toggle_favorite, CollectionKind,
+    add_to_collection, remove_from_collection, toggle_favorite, CollectionKind,
 };
 use playhead_model::harmonic::{HarmonicMatchMode, HarmonicTarget, MatchStrength};
 use playhead_model::list::DropEdge;
@@ -70,6 +70,11 @@ pub enum TrackListEvent {
     RemoveFromPlaylist {
         ids: Vec<String>,
         playlist_id: String,
+    },
+    /// Open the dialog to create a new playlist or tag containing `ids`.
+    CreateCollection {
+        kind: CollectionKind,
+        ids: Vec<String>,
     },
     /// Open the dialog to create a new SoundCloud playlist containing `ids`.
     CreateSoundCloudPlaylist(Vec<String>),
@@ -307,18 +312,18 @@ impl TrackList {
                     add_to_collection(shell, CollectionKind::Playlist, &id, &ids)
                 }),
             ),
-            RowAction::CreatePlaylist(ids) => edit(
-                cx,
-                Box::new(move |shell| create_collection(shell, CollectionKind::Playlist, "", &ids)),
-            ),
+            RowAction::CreatePlaylist(ids) => cx.emit(TrackListEvent::CreateCollection {
+                kind: CollectionKind::Playlist,
+                ids,
+            }),
             RowAction::AddToTag(ids, id) => edit(
                 cx,
                 Box::new(move |shell| add_to_collection(shell, CollectionKind::Tag, &id, &ids)),
             ),
-            RowAction::CreateTag(ids) => edit(
-                cx,
-                Box::new(move |shell| create_collection(shell, CollectionKind::Tag, "", &ids)),
-            ),
+            RowAction::CreateTag(ids) => cx.emit(TrackListEvent::CreateCollection {
+                kind: CollectionKind::Tag,
+                ids,
+            }),
             // Several tracks ask first, as in Electron; the root shows the confirmation.
             RowAction::RemoveFromPlaylist(ids, id) if ids.len() > 1 => {
                 cx.emit(TrackListEvent::RemoveFromPlaylist {
