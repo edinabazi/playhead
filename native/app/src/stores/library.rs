@@ -303,6 +303,12 @@ impl LibraryStore {
         match source.kind {
             SourceType::Playlist => keys.contains(&ShellKey::Playlists),
             SourceType::Tag => keys.contains(&ShellKey::Tags),
+            SourceType::SmartPlaylist => keys.iter().any(|key| {
+                matches!(
+                    key,
+                    ShellKey::SmartPlaylists | ShellKey::Tags | ShellKey::FavoriteTrackIds
+                )
+            }),
             _ => false,
         }
     }
