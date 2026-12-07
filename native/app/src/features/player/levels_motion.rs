@@ -1,11 +1,14 @@
-//! `LevelsPanel.tsx`'s presence: the meter strip opens from height 0 and opacity 0, its −10 px
-//! bottom margin cancelling the player's row gap, on spring 420/40/0.7. Nothing animates on
-//! first paint. With Reduce motion the height jumps; opacity and margin still spring.
+//! `LevelsPanel.tsx`'s presence: the meter strip opens from height 0 and opacity 0, its negative
+//! bottom margin cancelling the player's row gap (`PLAYER_GAP`), on spring 420/40/0.7. Nothing
+//! animates on first paint. With Reduce motion the height jumps; opacity and margin still spring.
 
 use playhead_model::levels::METER_HEIGHT;
 use playhead_model::motion::{Animated, Transition};
 
+use super::view::PLAYER_GAP;
 use crate::widgets::motion;
+
+const CLOSED_MARGIN: f64 = -(PLAYER_GAP as f64);
 
 fn spring() -> Transition {
     Transition::physics(420.0, 40.0, 0.7)
@@ -36,7 +39,7 @@ impl LevelsMotion {
             open,
             height: Animated::new(value, spring()),
             opacity: Animated::new(value, spring()),
-            margin: Animated::new(if open { 0.0 } else { -10.0 }, spring()),
+            margin: Animated::new(if open { 0.0 } else { CLOSED_MARGIN }, spring()),
         }
     }
 
@@ -51,7 +54,8 @@ impl LevelsMotion {
                 self.height.animate_to(target, now);
             }
             self.opacity.animate_to(target, now);
-            self.margin.animate_to(if open { 0.0 } else { -10.0 }, now);
+            self.margin
+                .animate_to(if open { 0.0 } else { CLOSED_MARGIN }, now);
         }
         let animating =
             !(self.height.is_done(now) && self.opacity.is_done(now) && self.margin.is_done(now));
