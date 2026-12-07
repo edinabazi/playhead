@@ -69,7 +69,11 @@ pub fn play_button(
         window.request_animation_frame();
     }
     let at = |index| read.press.value(index, now) as f32;
-    let (scale, shadow) = (at(value::SCALE), at(value::SHADOW).clamp(0.0, 1.0));
+    let (scale, y, shadow) = (
+        at(value::SCALE),
+        at(value::Y),
+        at(value::SHADOW).clamp(0.0, 1.0),
+    );
     let icon_scale = at(value::ICON_SCALE);
     let morph = read.morph.value(now);
     let diameter = SIZE * scale;
@@ -78,7 +82,6 @@ pub fn play_button(
     let mut button = div()
         .id("play")
         .relative()
-        .top(px(at(value::Y)))
         .flex_none()
         .size(px(SIZE))
         .when(!enabled, |button| button.opacity(DISABLED_OPACITY))
@@ -106,13 +109,13 @@ pub fn play_button(
             div()
                 .absolute()
                 .left(px((SIZE - diameter) / 2.0))
-                .top(px((SIZE - diameter) / 2.0))
+                .top(px((SIZE - diameter) / 2.0 + y))
                 .size(px(diameter))
                 .rounded_full()
                 .bg(theme::ink())
                 .shadow(glow(shadow, scale)),
         )
-        .child(icon(&state, morph, icon_scale, !playing, enabled))
+        .child(icon(&state, morph, icon_scale, y, !playing, enabled))
         .tooltip(move |window, cx| {
             gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
         });
@@ -130,12 +133,17 @@ pub fn play_button(
             set(|s| s.press.hovered = true),
             set(|s| {
                 s.press.hovered = false;
-                s.icon_hovered = false;
+                if !s.press.pressed {
+                    s.icon_hovered = false;
+                }
             }),
         );
         let (down, up) = (
             set(|s| s.press.pressed = true),
-            set(|s| s.press.pressed = false),
+            set(|s| {
+                s.press.pressed = false;
+                s.press.hovered = true;
+            }),
         );
         let up_out = set(|s| {
             s.press.pressed = false;
@@ -145,7 +153,14 @@ pub fn play_button(
         button = button
             .on_hover(move |hovered, _, cx| if *hovered { enter(cx) } else { leave(cx) })
             .on_mouse_down(MouseButton::Left, move |_, _, cx| down(cx))
-            .on_mouse_up(MouseButton::Left, move |_, _, cx| up(cx))
+            // `on_click` stops propagation in the bubble phase, which runs before a bubble-phase
+            // `on_mouse_up` on the same element; clear `pressed` in capture so the button springs
+            // back to its hover size instead of staying stuck in its pressed pose.
+            .capture_any_mouse_up(move |event, _, cx| {
+                if event.button == MouseButton::Left {
+                    up(cx);
+                }
+            })
             .on_mouse_up_out(MouseButton::Left, move |_, _, cx| up_out(cx))
             .on_click(move |event, window, cx| {
                 cx.stop_propagation();
@@ -174,6 +189,7 @@ fn icon(
     state: &Entity<PlayState>,
     morph: f64,
     scale: f32,
+    y: f32,
     nudge: bool,
     enabled: bool,
 ) -> impl IntoElement {
@@ -183,7 +199,7 @@ fn icon(
         .id("play-icon")
         .absolute()
         .left(px((SIZE - ICON) / 2.0 + if nudge { NUDGE } else { 0.0 }))
-        .top(px((SIZE - ICON) / 2.0))
+        .top(px((SIZE - ICON) / 2.0 + y))
         .size(px(ICON))
         .when(enabled, |icon| {
             icon.on_hover(move |hovered, _, cx| {

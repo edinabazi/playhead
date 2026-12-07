@@ -143,7 +143,10 @@ fn gestures(
         set(state, |p| p.hovered = false),
     );
     let down = set(state, |p| p.pressed = true);
-    let up = set(state, |p| p.pressed = false);
+    let up = set(state, |p| {
+        p.pressed = false;
+        p.hovered = true;
+    });
     let up_out = set(state, |p| {
         p.pressed = false;
         p.hovered = false;
@@ -151,6 +154,12 @@ fn gestures(
     element
         .on_hover(move |hovered, _, cx| if *hovered { enter(cx) } else { leave(cx) })
         .on_mouse_down(MouseButton::Left, move |_, _, cx| down(cx))
-        .on_mouse_up(MouseButton::Left, move |_, _, cx| up(cx))
+        // `on_click` stops propagation in the bubble phase before bubble-phase `on_mouse_up`
+        // runs; clear `pressed` in capture so the button returns to hover after a click.
+        .capture_any_mouse_up(move |event, _, cx| {
+            if event.button == MouseButton::Left {
+                up(cx);
+            }
+        })
         .on_mouse_up_out(MouseButton::Left, move |_, _, cx| up_out(cx))
 }
