@@ -11,6 +11,7 @@ use gpui_kit::{
     IntoElement, KeyDownEvent, ParentElement, Render, Styled, Subscription, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
+use objc2_app_kit::NSWindow;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use crate::features::pocket::{Layout, PocketEvent, PocketPlayer};
@@ -29,9 +30,8 @@ pub struct Panel {
     focus: FocusHandle,
     /// The icon's frame, in AppKit screen coordinates.
     anchor: NSRect,
-    /// The card's height last frame, and the height the window was last fitted to.
-    measured: Rc<Cell<f32>>,
-    fitted: f32,
+    /// The height the window was last fitted to (shared with the card's measurement canvas).
+    fitted: Rc<Cell<f32>>,
     /// When focus loss closed the panel, so the click on the icon that caused it doesn't reopen it.
     closed_at: Rc<Cell<Option<Instant>>>,
     _subscriptions: Vec<Subscription>,
@@ -83,8 +83,7 @@ pub fn open(
                 pocket,
                 focus,
                 anchor,
-                measured: Rc::default(),
-                fitted: FIRST_HEIGHT,
+                fitted: Rc::new(Cell::new(FIRST_HEIGHT)),
                 closed_at,
                 _subscriptions: vec![event_sub, activation, refit],
             }
@@ -95,9 +94,12 @@ pub fn open(
 
 /// Hangs the window below `anchor`, centred on it, within its screen's visible frame.
 fn place(window: &Window, anchor: NSRect, height: f32) {
-    let Some(ns) = crate::window::native::ns_window(window) else {
-        return;
-    };
+    if let Some(ns) = crate::window::native::ns_window(window) {
+        place_ns(&ns, anchor, height);
+    }
+}
+
+fn place_ns(ns: &NSWindow, anchor: NSRect, height: f32) {
     let (width, height) = (f64::from(WIDTH), f64::from(height));
     let mut x = anchor.origin.x + anchor.size.width / 2.0 - width / 2.0;
     if let Some(screen) = ns.screen() {
@@ -116,18 +118,9 @@ fn place(window: &Window, anchor: NSRect, height: f32) {
 }
 
 impl Render for Panel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The card is measured as it paints, so a change shows up a frame later: fit the
-        // window to it then, and draw once more at the new size.
-        let measured = self.measured.get();
-        if measured <= 0.0 {
-            window.request_animation_frame();
-        } else if (measured - self.fitted).abs() > 0.5 {
-            self.fitted = measured;
-            place(window, self.anchor, measured);
-            window.refresh();
-        }
-        let measure = self.measured.clone();
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let anchor = self.anchor;
+        let fitted = self.fitted.clone();
         div()
             .size_full()
             .flex()
@@ -142,18 +135,58 @@ impl Render for Panel {
             .text_style(TextStyle::Body)
             .text_color(theme::ink())
             .child(
+                // `flex_none` stops flexbox from shrinking the card to the initial window height
+                // before the window grows to match it, and measuring this borderless wrapper
+                // includes the card's top and bottom borders.
                 div()
                     .relative()
+                    .flex_none()
                     .w(px(WIDTH))
-                    .rounded(px(theme::RADIUS_LG))
-                    .border_1()
-                    .border_color(theme::hairline())
-                    .bg(theme::card())
-                    .p(px(theme::SPACE_7))
-                    .child(self.pocket.clone())
+                    .child(
+                        div()
+                            .w_full()
+                            .rounded(px(theme::RADIUS_LG))
+                            .border_1()
+                            .border_color(theme::hairline())
+                            .bg(theme::card())
+                            .p(px(theme::SPACE_7))
+                            .child(self.pocket.clone()),
+                    )
                     .child(
                         canvas(
-                            move |bounds, _, _| measure.set(f32::from(bounds.size.height)),
+                            move |bounds, window, cx| {
+                                let height = f32::from(bounds.size.height).ceil();
+                                if height <= 0.0 || (height - fitted.get()).abs() <= 0.5 {
+                                    return;
+                                }
+                                fitted.set(height);
+                                // Resize outside `draw()` and outside any `App` borrow so AppKit's
+                                // synchronous `setFrameSize:` resize callback can update GPUI's
+                                // viewport and redraw cleanly at the new height.
+                                window
+                                    .spawn(cx, async move |cx| {
+                                        let ns = cx
+                                            .update(|window, _| {
+                                                crate::window::native::ns_window(window)
+                                            })
+                                            .ok()
+                                            .flatten();
+                                        if let Some(ns) = ns {
+                                            place_ns(&ns, anchor, height);
+                                        }
+                                        let _ = cx.update(|window, _| {
+                                            window.refresh();
+                                            window.on_next_frame(|window, _| {
+                                                if let Some(ns) =
+                                                    crate::window::native::ns_window(window)
+                                                {
+                                                    ns.invalidateShadow();
+                                                }
+                                            });
+                                        });
+                                    })
+                                    .detach();
+                            },
                             |_, _, _, _| {},
                         )
                         .absolute()
