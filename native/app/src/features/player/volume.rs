@@ -7,8 +7,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    canvas, div, prelude::*, px, App, Bounds, ElementId, Entity, Hsla, IntoElement, MouseButton,
-    ParentElement, Pixels, RenderOnce, Styled, Window,
+    canvas, div, prelude::*, px, App, Bounds, DispatchPhase, ElementId, Entity, Hsla, IntoElement,
+    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce, Styled, Window,
 };
 use playhead_model::motion::scrub::Scrub;
 
@@ -37,12 +37,11 @@ pub struct VolumeScrubber {
 }
 
 /// The value under `x`, in whole percent steps.
-fn value_at(bounds: &Cell<Bounds<Pixels>>, x: Pixels, max: f64) -> f64 {
+fn value_at(bounds: Bounds<Pixels>, x: Pixels, max: f64) -> f64 {
     (local_fraction(bounds, x) * max * 100.0).round() / 100.0
 }
 
-fn local_fraction(bounds: &Cell<Bounds<Pixels>>, x: Pixels) -> f64 {
-    let bounds = bounds.get();
+fn local_fraction(bounds: Bounds<Pixels>, x: Pixels) -> f64 {
     let width = f32::from(bounds.size.width).max(1.0);
     (f32::from(x - bounds.origin.x) / width).clamp(0.0, 1.0) as f64
 }
@@ -94,7 +93,51 @@ impl RenderOnce for VolumeScrubber {
             .child(
                 canvas(
                     move |bounds, _, _| paint_bounds.set(bounds),
-                    |_, _, _, _| {},
+                    {
+                        let move_state = state.clone();
+                        let up_state = state.clone();
+                        let drag_playback = self.playback.clone();
+                        move |bounds, _, window, _| {
+                            let move_state = move_state.clone();
+                            let drag_playback = drag_playback.clone();
+                            window.on_mouse_event(
+                                move |event: &MouseMoveEvent, phase, _, cx| {
+                                    if phase != DispatchPhase::Capture
+                                        || !move_state.read(cx).is_pressed()
+                                    {
+                                        return;
+                                    }
+                                    if event.pressed_button != Some(MouseButton::Left) {
+                                        move_state.update(cx, |scrub, cx| {
+                                            scrub.release();
+                                            cx.notify();
+                                        });
+                                        return;
+                                    }
+                                    let at = local_fraction(bounds, event.position.x);
+                                    let value = value_at(bounds, event.position.x, max);
+                                    move_state.update(cx, |scrub, cx| {
+                                        scrub.pointer_at(at, true);
+                                        cx.notify();
+                                    });
+                                    drag_playback
+                                        .update(cx, |playback, cx| playback.set_volume(value, cx));
+                                },
+                            );
+                            let up_state = up_state.clone();
+                            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                                if phase == DispatchPhase::Capture
+                                    && event.button == MouseButton::Left
+                                    && up_state.read(cx).is_pressed()
+                                {
+                                    up_state.update(cx, |scrub, cx| {
+                                        scrub.release();
+                                        cx.notify();
+                                    });
+                                }
+                            });
+                        }
+                    },
                 )
                 .absolute()
                 .inset_0(),
@@ -177,7 +220,7 @@ fn band(left: f32, width: f32, pill: f32, color: Hsla) -> gpui_kit::Div {
         )
 }
 
-/// Hover, press and drag feed the scrubber's state and set the volume.
+/// Hover and press feed the scrubber's state; active drags track across the whole window.
 fn pointer(
     scrubber: gpui_kit::Stateful<gpui_kit::Div>,
     state: &Entity<Scrub>,
@@ -185,15 +228,9 @@ fn pointer(
     playback: &Entity<PlaybackStore>,
     max: f64,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let (hover, down, moved, up, up_out) = (
-        state.clone(),
-        state.clone(),
-        state.clone(),
-        state.clone(),
-        state.clone(),
-    );
+    let (hover, down, moved) = (state.clone(), state.clone(), state.clone());
     let (down_bounds, move_bounds) = (bounds.clone(), bounds.clone());
-    let (set, drag) = (playback.clone(), playback.clone());
+    let set = playback.clone();
     scrubber
         .on_hover(move |hovered, _, cx| {
             hover.update(cx, |scrub, cx| {
@@ -202,7 +239,7 @@ fn pointer(
             })
         })
         .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-            let value = value_at(&down_bounds, event.position.x, max);
+            let value = value_at(down_bounds.get(), event.position.x, max);
             down.update(cx, |scrub, cx| {
                 scrub.press(motion::now());
                 cx.notify();
@@ -210,27 +247,13 @@ fn pointer(
             set.update(cx, |playback, cx| playback.set_volume(value, cx));
         })
         .on_mouse_move(move |event, _, cx| {
-            let at = local_fraction(&move_bounds, event.position.x);
-            let dragging = event.pressed_button == Some(MouseButton::Left);
+            if moved.read(cx).is_pressed() {
+                return;
+            }
+            let at = local_fraction(move_bounds.get(), event.position.x);
             moved.update(cx, |scrub, cx| {
-                scrub.pointer_at(at, dragging);
+                scrub.pointer_at(at, false);
                 cx.notify();
             });
-            if dragging {
-                let value = value_at(&move_bounds, event.position.x, max);
-                drag.update(cx, |playback, cx| playback.set_volume(value, cx));
-            }
-        })
-        .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-            up.update(cx, |scrub, cx| {
-                scrub.release();
-                cx.notify();
-            })
-        })
-        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-            up_out.update(cx, |scrub, cx| {
-                scrub.release();
-                cx.notify();
-            })
         })
 }

@@ -68,6 +68,10 @@ impl Scrub {
         }
     }
 
+    pub fn is_pressed(&self) -> bool {
+        self.pressed
+    }
+
     pub fn press(&mut self, _now: f64) {
         self.pressed = true;
     }
@@ -89,7 +93,8 @@ impl Scrub {
         } else {
             self.fill.animate_to(fill, now);
         }
-        self.lit.animate_to(f64::from(u8::from(self.hovered)), now);
+        self.lit
+            .animate_to(f64::from(u8::from(self.hovered || self.pressed)), now);
         let pointing = self.hovered && !self.pressed;
         self.preview
             .animate_to(f64::from(u8::from(pointing && self.pointer.is_some())), now);

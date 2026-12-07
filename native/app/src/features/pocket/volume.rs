@@ -5,8 +5,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    canvas, div, fill, point, prelude::*, px, size, App, Bounds, Entity, IntoElement, MouseButton,
-    ParentElement, Pixels, RenderOnce, Styled, Window,
+    canvas, div, fill, point, prelude::*, px, size, App, Bounds, DispatchPhase, ElementId, Entity,
+    IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce,
+    Styled, Window,
 };
 
 use crate::stores::PlaybackStore;
@@ -27,8 +28,7 @@ pub struct VolumeLine {
     pub playback: Entity<PlaybackStore>,
 }
 
-fn value_at(bounds: &Cell<Bounds<Pixels>>, x: Pixels, max: f64) -> f64 {
-    let bounds = bounds.get();
+fn value_at(bounds: Bounds<Pixels>, x: Pixels, max: f64) -> f64 {
     let width = f32::from(bounds.size.width) - KNOB;
     if width <= 0.0 {
         return 0.0;
@@ -65,7 +65,7 @@ fn paint(bounds: Bounds<Pixels>, share: f32, muted: bool, window: &mut Window) {
 }
 
 impl RenderOnce for VolumeLine {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let shown = if self.muted { 0.0 } else { self.volume };
         let share = (shown / self.max).clamp(0.0, 1.0) as f32;
         let speaker = match shown {
@@ -73,9 +73,14 @@ impl RenderOnce for VolumeLine {
             v if v < 0.5 => Icon::Volume1,
             _ => Icon::Volume2,
         };
+        let dragging =
+            window.use_keyed_state(ElementId::Name("pocket-volume-drag".into()), cx, |_, _| {
+                false
+            });
         let bounds = Rc::new(Cell::new(Bounds::default()));
-        let (paint_at, down_at, move_at) = (bounds.clone(), bounds.clone(), bounds);
+        let (paint_at, down_at) = (bounds.clone(), bounds);
         let (mute, down, moved) = (self.playback.clone(), self.playback.clone(), self.playback);
+        let (down_drag, move_drag, up_drag) = (dragging.clone(), dragging.clone(), dragging);
         let (max, muted) = (self.max, self.muted);
         div()
             .flex()
@@ -99,12 +104,43 @@ impl RenderOnce for VolumeLine {
                     .child(
                         canvas(
                             move |bounds, _, _| paint_at.set(bounds),
-                            move |bounds, _, window, _| paint(bounds, share, muted, window),
+                            move |bounds, _, window, _| {
+                                paint(bounds, share, muted, window);
+                                let move_drag = move_drag.clone();
+                                let moved = moved.clone();
+                                window.on_mouse_event(
+                                    move |event: &MouseMoveEvent, phase, _, cx| {
+                                        if phase != DispatchPhase::Capture || !*move_drag.read(cx) {
+                                            return;
+                                        }
+                                        if event.pressed_button != Some(MouseButton::Left) {
+                                            move_drag.update(cx, |dragging, _| *dragging = false);
+                                            return;
+                                        }
+                                        let value = value_at(bounds, event.position.x, max);
+                                        moved.update(cx, |playback, cx| {
+                                            playback.set_volume(value, cx)
+                                        });
+                                    },
+                                );
+                                let up_drag = up_drag.clone();
+                                window.on_mouse_event(
+                                    move |event: &MouseUpEvent, phase, _, cx| {
+                                        if phase == DispatchPhase::Capture
+                                            && event.button == MouseButton::Left
+                                            && *up_drag.read(cx)
+                                        {
+                                            up_drag.update(cx, |dragging, _| *dragging = false);
+                                        }
+                                    },
+                                );
+                            },
                         )
                         .size_full(),
                     )
                     .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                        let value = value_at(&down_at, event.position.x, max);
+                        down_drag.update(cx, |dragging, _| *dragging = true);
+                        let value = value_at(down_at.get(), event.position.x, max);
                         down.update(cx, |playback, cx| {
                             // Grabbing the line while muted means "play at this level".
                             if playback.is_muted() {
@@ -112,12 +148,6 @@ impl RenderOnce for VolumeLine {
                             }
                             playback.set_volume(value, cx);
                         });
-                    })
-                    .on_mouse_move(move |event, _, cx| {
-                        if event.pressed_button == Some(MouseButton::Left) {
-                            let value = value_at(&move_at, event.position.x, max);
-                            moved.update(cx, |playback, cx| playback.set_volume(value, cx));
-                        }
                     }),
             )
             .child(
