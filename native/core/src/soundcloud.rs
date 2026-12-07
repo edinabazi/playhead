@@ -92,6 +92,9 @@ pub enum ResolvedStream {
     Url {
         url: String,
         headers: Vec<(String, String)>,
+        /// SoundCloud's 30-second preview, played only when it offers this account nothing more
+        /// (Go+ and region-locked tracks).
+        preview: bool,
     },
     /// Assembled local audio file (used when SoundCloud only provides an HLS `.m3u8` stream).
     LocalFile(PathBuf),
@@ -864,6 +867,7 @@ pub fn resolve_stream(
     let mut seen = HashSet::new();
     let mut hls_fallback: Option<String> = None;
     let mut last_err = None;
+    let mut preview: Option<String> = None;
     let mut saw_preview = false;
 
     for endpoint in candidates {
@@ -876,6 +880,9 @@ pub fn resolve_stream(
                 // (usually HLS now that SoundCloud serves few full progressive MP3s).
                 if is_preview_url(&resolved_url) {
                     saw_preview = true;
+                    if preview.is_none() && !is_hls_url(&resolved_url) {
+                        preview = Some(resolved_url);
+                    }
                     continue;
                 }
                 if is_hls_url(&resolved_url) {
@@ -884,15 +891,7 @@ pub fn resolve_stream(
                     }
                     continue;
                 }
-                let headers = if is_soundcloud_api_url(&resolved_url) {
-                    vec![("Authorization".into(), format!("OAuth {token}"))]
-                } else {
-                    Vec::new()
-                };
-                return Ok(ResolvedStream::Url {
-                    url: resolved_url,
-                    headers,
-                });
+                return Ok(url_stream(resolved_url, &token, false));
             }
             Ok(None) => {}
             Err(err) => last_err = Some(err),
@@ -904,6 +903,11 @@ pub fn resolve_stream(
         return Ok(ResolvedStream::LocalFile(local_path));
     }
 
+    // SoundCloud offers this account only the 30-second preview: play it, marked as one, the way
+    // SoundCloud's own player does.
+    if let Some(url) = preview {
+        return Ok(url_stream(url, &token, true));
+    }
     if saw_preview {
         return Err(CoreError::Other(
             "SoundCloud only offers a 30-second preview of this track.".into(),
@@ -913,6 +917,20 @@ pub fn resolve_stream(
     Err(last_err.unwrap_or_else(|| {
         CoreError::Other("SoundCloud did not provide a playable stream for this track.".into())
     }))
+}
+
+/// A progressive stream, with the OAuth token when the URL is SoundCloud's API.
+fn url_stream(url: String, access_token: &str, preview: bool) -> ResolvedStream {
+    let headers = if is_soundcloud_api_url(&url) {
+        vec![("Authorization".into(), format!("OAuth {access_token}"))]
+    } else {
+        Vec::new()
+    };
+    ResolvedStream::Url {
+        url,
+        headers,
+        preview,
+    }
 }
 
 /// The endpoints to try for a track's stream, best first: the `/streams` API, then the track's

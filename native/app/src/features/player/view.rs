@@ -323,7 +323,13 @@ impl Player {
         Transport {
             info: playback
                 .track()
-                .map(|track| format::track_info(track, shell.settings.dj.bpm_range))
+                .map(|track| {
+                    let mut info = format::track_info(track, shell.settings.dj.bpm_range);
+                    if playback.is_preview() {
+                        preview_info(&mut info);
+                    }
+                    info
+                })
                 .unwrap_or_default(),
             has_track: playback.track().is_some(),
             playing: playback.is_playing(),
@@ -401,3 +407,16 @@ impl Render for Player {
 
 /// The space between the player's rows, and from the player to the page below it.
 pub const PLAYER_GAP: f32 = theme::SPACE_6;
+
+/// SoundCloud gives this account only a 30-second preview of the track: the info line says so
+/// first, in place of "Sourced from SoundCloud", and keeps it when the line runs short.
+fn preview_info(info: &mut Vec<format::InfoPart>) {
+    info.retain(|part| part.kind != format::InfoKind::Format);
+    info.insert(
+        0,
+        format::InfoPart {
+            kind: format::InfoKind::Format,
+            text: "30-second SoundCloud preview".into(),
+        },
+    );
+}

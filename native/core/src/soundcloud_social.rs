@@ -607,7 +607,7 @@ pub fn analyze_stream_bpm(
                 .and_then(|r| r.bpm)
                 .map(f64::from)
         }
-        ResolvedStream::Url { url, headers } => {
+        ResolvedStream::Url { url, headers, .. } => {
             let mut req = HttpRequest::get(url).timeout(Duration::from_secs(20));
             for (k, v) in headers {
                 req = req.header(k, v);

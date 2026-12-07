@@ -108,6 +108,8 @@ pub struct PlaybackStore {
     /// Pre-resolved stream for the upcoming SoundCloud track (instant / gapless transition).
     sc_preloaded: Option<(String, ResolvedStream)>,
     _sc_preload_task: Option<Task<()>>,
+    /// The SoundCloud track playing is only SoundCloud's 30-second preview.
+    sc_preview: bool,
     /// The loaded track and whether it has been added to Recently Played yet.
     play_recorded: Option<(String, bool)>,
     _integrations_sub: Subscription,
@@ -205,6 +207,7 @@ impl PlaybackStore {
             _sc_bpm_task: None,
             sc_preloaded: None,
             _sc_preload_task: None,
+            sc_preview: false,
             play_recorded: None,
             _integrations_sub: integrations_observer,
         };
@@ -284,6 +287,11 @@ impl PlaybackStore {
 
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    /// Whether the track playing is only SoundCloud's 30-second preview of it.
+    pub fn is_preview(&self) -> bool {
+        self.sc_preview
     }
 
     pub fn volume(&self) -> f64 {
@@ -438,6 +446,7 @@ impl PlaybackStore {
         };
         let start = start.unwrap_or(resume);
         self.error = None;
+        self.sc_preview = false;
         self.section = None;
         self.copy_attempted = false;
         if let Some(prev) = self.copy_cancel.take() {
@@ -531,8 +540,13 @@ impl PlaybackStore {
                             let resolved_for_bpm = resolved.clone();
                             let mut playable = track.clone();
                             let headers = match resolved {
-                                ResolvedStream::Url { url, headers } => {
+                                ResolvedStream::Url {
+                                    url,
+                                    headers,
+                                    preview,
+                                } => {
                                     playable.path = url;
+                                    this.sc_preview = preview;
                                     headers
                                 }
                                 ResolvedStream::LocalFile(path) => {
@@ -721,6 +735,7 @@ impl PlaybackStore {
         self.track = None;
         self.waveform = None;
         self.error = None;
+        self.sc_preview = false;
         self.section = None;
         cx.notify();
     }
