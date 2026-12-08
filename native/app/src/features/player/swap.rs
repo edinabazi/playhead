@@ -49,13 +49,19 @@ pub fn frame(shown: Shown, window: &mut Window, cx: &mut App) -> Frame {
     let reduced = motion::reduced(cx);
     let state = state.update(cx, |state, _| {
         if state.current.key() != shown.key() {
-            let old = std::mem::replace(&mut state.current, shown);
-            state.previous = Some(old);
-            state.swap = Some(TrackSwap::start(now, reduced));
+            if reduced {
+                state.current = shown;
+                state.previous = None;
+                state.swap = None;
+            } else {
+                let old = std::mem::replace(&mut state.current, shown);
+                state.previous = Some(old);
+                state.swap = Some(TrackSwap::start(now, false));
+            }
         } else {
             state.current = shown;
         }
-        if state.swap.as_ref().is_some_and(|swap| swap.is_done(now)) {
+        if reduced || state.swap.as_ref().is_some_and(|swap| swap.is_done(now)) {
             state.swap = None;
             state.previous = None;
         }

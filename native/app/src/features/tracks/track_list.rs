@@ -507,7 +507,7 @@ impl Render for TrackList {
             };
             empty::empty_state(&message).into_any_element()
         } else {
-            uniform_list(
+            let rows = uniform_list(
                 "track-rows",
                 count,
                 cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
@@ -587,13 +587,17 @@ impl Render for TrackList {
             .flex_1()
             .mt(px(theme::SPACE_2))
             .mx(px(-theme::ROW_INSET))
-            .pb(px(theme::SIDEBAR_INSET))
-            .with_animation(
-                rows_key,
-                motion::animation(Transition::duration(0.14)),
-                |rows, p| rows.opacity(p),
-            )
-            .into_any_element()
+            .pb(px(theme::SIDEBAR_INSET));
+            if motion::reduced(cx) {
+                rows.into_any_element()
+            } else {
+                rows.with_animation(
+                    rows_key,
+                    motion::animation(Transition::duration(0.14)),
+                    |rows, p| rows.opacity(p),
+                )
+                .into_any_element()
+            }
         };
         div()
             .flex()

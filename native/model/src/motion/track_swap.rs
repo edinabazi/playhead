@@ -31,17 +31,17 @@ struct Leg {
 
 impl Layer {
     fn run(leg: Leg, now: f64, delay: f64, reduced: bool) -> Self {
-        let moving = |from: f64, to: f64| {
-            if reduced {
-                Animated::new(to, leg.moves)
-            } else {
-                Animated::enter(from, to, now, leg.moves).with_delay(delay)
-            }
-        };
+        if reduced {
+            return Self {
+                opacity: Animated::new(leg.to.0, leg.fades),
+                y: Animated::new(leg.to.1, leg.moves),
+                scale: Animated::new(leg.to.2, leg.moves),
+            };
+        }
         Self {
             opacity: Animated::enter(leg.from.0, leg.to.0, now, leg.fades).with_delay(delay),
-            y: moving(leg.from.1, leg.to.1),
-            scale: moving(leg.from.2, leg.to.2),
+            y: Animated::enter(leg.from.1, leg.to.1, now, leg.moves).with_delay(delay),
+            scale: Animated::enter(leg.from.2, leg.to.2, now, leg.moves).with_delay(delay),
         }
     }
 
@@ -117,8 +117,12 @@ impl TrackSwap {
             0.0,
             reduced,
         );
-        // The exit's filter runs 0.2 s, so the block waits at least that long.
-        let title_swap_at = title_out.end(now).max(now + 0.2);
+        // The exit's filter runs 0.2 s, so the block waits at least that long (instant under Reduce motion).
+        let title_swap_at = if reduced {
+            now
+        } else {
+            title_out.end(now).max(now + 0.2)
+        };
         let wait = title_swap_at - now;
         let enter = |from_y: f64, moves: Transition, fades: Transition, delay: f64| {
             Layer::run(
@@ -185,10 +189,12 @@ mod tests {
     }
 
     #[test]
-    fn reduced_motion_only_fades() {
-        let swap = TrackSwap::start(0.0, true);
-        assert_eq!(swap.art_in.at(0.0).scale, 1.0);
-        assert_eq!(swap.art_in.at(0.0).opacity, 0.0);
-        assert!((swap.title_swap_at - 0.2).abs() < 1e-9);
+    fn reduced_motion_swaps_instantly() {
+        let swap = TrackSwap::start(10.0, true);
+        assert_eq!(swap.art_in.at(10.0), Pose { opacity: 1.0, y: 0.0, scale: 1.0 });
+        assert_eq!(swap.title_in.at(10.0), Pose { opacity: 1.0, y: 0.0, scale: 1.0 });
+        assert_eq!(swap.artist_in.at(10.0), Pose { opacity: 1.0, y: 0.0, scale: 1.0 });
+        assert_eq!(swap.title_swap_at, 10.0);
+        assert!(swap.is_done(10.0));
     }
 }

@@ -57,8 +57,23 @@ impl Selection {
         }
     }
 
-    /// The selected row is `row` (its key and where it is), or there is none.
-    pub fn track(&mut self, row: Option<(&str, Rect)>, now: f64) {
+    /// The selected row is `row` (its key and where it is), or there is none. Under Reduce
+    /// motion the pill snaps straight to the row without gliding or fading.
+    pub fn track(&mut self, row: Option<(&str, Rect)>, now: f64, reduced: bool) {
+        if reduced {
+            match row {
+                None => {
+                    self.key = None;
+                    self.opacity.set(0.0);
+                }
+                Some((key, rect)) => {
+                    self.place(rect);
+                    self.opacity.set(1.0);
+                    self.key = Some(key.to_string());
+                }
+            }
+            return;
+        }
         let (fade, travel) = (self.fade, self.travel);
         match row {
             None => {
@@ -141,7 +156,7 @@ mod tests {
     #[test]
     fn fades_in_at_the_first_row() {
         let mut pill = selection();
-        pill.track(Some(("tracks", row(80.0))), 0.0);
+        pill.track(Some(("tracks", row(80.0))), 0.0, false);
         assert_eq!(pill.frame(0.0), None);
         assert_eq!(pill.frame(0.2), Some((row(80.0), 1.0)));
     }
@@ -149,10 +164,10 @@ mod tests {
     #[test]
     fn travels_to_another_row() {
         let mut pill = selection();
-        pill.track(Some(("tracks", row(80.0))), 0.0);
-        pill.track(Some(("albums", row(40.0))), 1.0);
+        pill.track(Some(("tracks", row(80.0))), 0.0, false);
+        pill.track(Some(("albums", row(40.0))), 1.0, false);
         // Each frame reports the row again; the pill keeps travelling.
-        pill.track(Some(("albums", row(40.0))), 1.05);
+        pill.track(Some(("albums", row(40.0))), 1.05, false);
         let (midway, _) = pill.frame(1.1).unwrap_or_default();
         assert!(midway.top < 80.0 && midway.top > 40.0);
         assert_eq!(pill.frame(1.4), Some((row(40.0), 1.0)));
@@ -161,8 +176,8 @@ mod tests {
     #[test]
     fn follows_its_row_without_animating() {
         let mut pill = selection();
-        pill.track(Some(("tracks", row(80.0))), 0.0);
-        pill.track(Some(("tracks", row(120.0))), 1.0);
+        pill.track(Some(("tracks", row(80.0))), 0.0, false);
+        pill.track(Some(("tracks", row(120.0))), 1.0, false);
         assert_eq!(pill.frame(1.0), Some((row(120.0), 1.0)));
         assert!(!pill.is_animating(1.0));
     }
@@ -170,14 +185,28 @@ mod tests {
     #[test]
     fn fades_out_where_it_is() {
         let mut pill = selection();
-        pill.track(Some(("tracks", row(80.0))), 0.0);
-        pill.track(None, 1.0);
+        pill.track(Some(("tracks", row(80.0))), 0.0, false);
+        pill.track(None, 1.0, false);
         let (rect, opacity) = pill.frame(1.05).unwrap_or_default();
         assert_eq!(rect, row(80.0));
         assert!(opacity < 1.0);
         assert_eq!(pill.frame(1.2), None);
         // Selecting again brings it back at the new row, without travelling.
-        pill.track(Some(("albums", row(40.0))), 2.0);
+        pill.track(Some(("albums", row(40.0))), 2.0, false);
         assert_eq!(pill.frame(2.2), Some((row(40.0), 1.0)));
+    }
+
+    #[test]
+    fn reduced_motion_snaps_without_gliding_or_fading() {
+        let mut pill = selection();
+        pill.track(Some(("tracks", row(80.0))), 0.0, true);
+        assert_eq!(pill.frame(0.0), Some((row(80.0), 1.0)));
+        assert!(!pill.is_animating(0.0));
+        pill.track(Some(("albums", row(40.0))), 1.0, true);
+        assert_eq!(pill.frame(1.0), Some((row(40.0), 1.0)));
+        assert!(!pill.is_animating(1.0));
+        pill.track(None, 2.0, true);
+        assert_eq!(pill.frame(2.0), None);
+        assert!(!pill.is_animating(2.0));
     }
 }

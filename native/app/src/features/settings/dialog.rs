@@ -353,26 +353,26 @@ impl SettingsDialog {
                 search::results(self, &words, window, cx),
             )
         };
+        let pane = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(content);
+        if motion::reduced(cx) {
+            return pane.into_any_element();
+        }
         let tracks = vec![
             motion::Track::fade(theme::curves::smooth()).delayed(SWAP_DELAY),
             motion::Track::movement(theme::curves::smooth()).delayed(SWAP_DELAY),
         ];
-        motion::together(
-            div()
-                .relative()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(content),
-            SharedString::from(key),
-            tracks,
-            cx,
-            |pane, index, p| match index {
+        motion::together(pane, SharedString::from(key), tracks, cx, |pane, index, p| {
+            match index {
                 0 => pane.opacity(p),
                 _ => pane.top(px(SWAP_RISE * (1.0 - p))),
-            },
-        )
+            }
+        })
         .into_any_element()
     }
 }

@@ -199,7 +199,7 @@ impl Render for Sidebar {
             .map(|id| groups::render(id, self.is_collapsed(id), &context, cx))
             .collect::<Vec<_>>();
         let probe = context.pill.container();
-        let pill = self.pill.render(now(), window);
+        let pill = self.pill.render(now(), window, cx);
         let update_footer = match self.updater.read(cx).status().clone() {
             UpdateStatus::Downloading { version, progress } => Some(
                 no_drag(div())

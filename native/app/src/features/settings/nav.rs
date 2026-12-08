@@ -67,7 +67,7 @@ pub fn nav(
                 this.clear_query(window, cx);
             }))
     });
-    let pill = this.pill.render(motion::now(), window);
+    let pill = this.pill.render(motion::now(), window, cx);
     let search = div()
         .px(px(theme::SPACE_1))
         .pb(px(theme::SPACE_5))
