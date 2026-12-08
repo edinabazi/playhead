@@ -61,10 +61,10 @@ fn initial_bounds(paths: &DataPaths, cx: &App) -> WindowBounds {
 }
 
 fn background() -> WindowBackgroundAppearance {
-    if cfg!(target_os = "windows") {
-        WindowBackgroundAppearance::MicaBackdrop
-    } else {
+    if cfg!(target_os = "macos") {
         WindowBackgroundAppearance::Blurred
+    } else {
+        WindowBackgroundAppearance::Opaque
     }
 }
 

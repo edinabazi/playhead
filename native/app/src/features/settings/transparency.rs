@@ -66,7 +66,8 @@ pub fn slider(
     let (min, max) = TRANSPARENCY_RANGE;
     let value = this
         .dragging_transparency
-        .unwrap_or(this.saved(cx).appearance.app_transparency);
+        .unwrap_or(this.saved(cx).appearance.app_transparency)
+        .clamp(min, max);
     let fraction = ((value - min) / (max - min)).clamp(0.0, 1.0) as f32;
     let held = this.previewing();
     let scale = glide(

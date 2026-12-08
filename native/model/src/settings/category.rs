@@ -51,7 +51,13 @@ impl SettingsCategory {
             Self::Playback => "What happens between, during and after tracks.",
             Self::Sound => "How audio reaches your output.",
             Self::Dj => "Hot cues, loops and jumps, and how keys and BPM read.",
-            Self::Appearance => "Theme, transparency, motion and the player's buttons.",
+            Self::Appearance => {
+                if cfg!(target_os = "macos") {
+                    "Theme, transparency, motion and the player's buttons."
+                } else {
+                    "Theme, motion and the player's buttons."
+                }
+            }
             Self::Shortcuts => "The keyboard, and how far each key moves.",
             Self::Accounts => "Last.fm, SoundCloud and Discord.",
             Self::Data => "Backups, caches and starting over.",

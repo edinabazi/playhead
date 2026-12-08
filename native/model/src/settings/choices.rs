@@ -25,7 +25,7 @@ pub const CROSSFADE_STEPS: [(&str, f64); 5] = [
     ("6s", 6.0),
     ("8s", 8.0),
 ];
-pub const TRANSPARENCY_RANGE: (f64, f64) = (45.0, 100.0);
+pub const TRANSPARENCY_RANGE: (f64, f64) = (75.0, 100.0);
 
 /// Turns a format on or off, keeping the card's order; the last one stays on.
 pub fn toggle_extension(library: &mut LibrarySettings, extension: &str) {

@@ -32,18 +32,20 @@ pub fn sections(
     )
     .also("opacity translucent vibrancy")
     .keeps_while_previewing();
-    let window_items = vec![
-        segmented(
-            "theme",
-            "Theme",
-            "Auto follows your computer",
-            ThemePreference::ALL.map(ThemePreference::label),
-            position(&themes, &appearance.theme),
-            THEME_WIDTH,
-            choose(cx, themes.clone(), |s, theme| s.appearance.theme = theme),
-        )
-        .also("dark light mode"),
-        transparency,
+    let mut window_items = vec![segmented(
+        "theme",
+        "Theme",
+        "Auto follows your computer",
+        ThemePreference::ALL.map(ThemePreference::label),
+        position(&themes, &appearance.theme),
+        THEME_WIDTH,
+        choose(cx, themes.clone(), |s, theme| s.appearance.theme = theme),
+    )
+    .also("dark light mode")];
+    if cfg!(target_os = "macos") {
+        window_items.push(transparency);
+    }
+    window_items.push(
         switch(
             "reduce-motion",
             "Reduce motion",
@@ -52,7 +54,7 @@ pub fn sections(
             toggle(cx, |s, on| s.appearance.reduce_motion = on),
         )
         .also("animation accessibility"),
-    ];
+    );
     let tools = appearance.tools;
     let player = vec![
         tool(
