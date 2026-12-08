@@ -97,14 +97,14 @@ impl PlayheadApp {
         let Ok(views) = &self.views else { return };
         match event {
             SidebarEvent::CreatePlaylist => {
-                self.create_collection_dialog(CollectionKind::Playlist, Vec::new(), window, cx)
+                self.create_collection_dialog(CollectionKind::Playlist, Vec::new(), true, window, cx)
             }
             SidebarEvent::SaveQueueAsPlaylist(ids) => {
                 let tracks = self.tracks_with_titles(ids, cx);
-                self.create_collection_dialog(CollectionKind::Playlist, tracks, window, cx)
+                self.create_collection_dialog(CollectionKind::Playlist, tracks, true, window, cx)
             }
             SidebarEvent::CreateTag => {
-                self.create_collection_dialog(CollectionKind::Tag, Vec::new(), window, cx)
+                self.create_collection_dialog(CollectionKind::Tag, Vec::new(), true, window, cx)
             }
             SidebarEvent::RenamePlaylist(id) => {
                 self.rename_collection_dialog(CollectionKind::Playlist, id, window, cx)
@@ -196,7 +196,7 @@ impl PlayheadApp {
             }
             TrackListEvent::CreateCollection { kind, ids } => {
                 let tracks = self.tracks_with_titles(ids, cx);
-                self.create_collection_dialog(*kind, tracks, window, cx)
+                self.create_collection_dialog(*kind, tracks, false, window, cx)
             }
             TrackListEvent::CreateSoundCloudPlaylist(ids) => {
                 self.create_soundcloud_playlist_dialog(ids.clone(), window, cx)

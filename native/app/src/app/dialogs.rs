@@ -176,6 +176,7 @@ impl PlayheadApp {
         &mut self,
         kind: CollectionKind,
         tracks: Vec<(String, String)>,
+        select: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -204,7 +205,9 @@ impl PlayheadApp {
         let accept = Rc::new(move |name: String, _: &mut Window, cx: &mut App| {
             let count = ids.len();
             library.update(cx, |library, cx| {
-                library.update(cx, |shell| create_collection(shell, kind, &name, &ids))
+                library.update(cx, |shell| {
+                    create_collection(shell, kind, &name, &ids, select)
+                })
             });
             match kind {
                 CollectionKind::Playlist => crate::telemetry::track(

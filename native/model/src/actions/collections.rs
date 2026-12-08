@@ -59,13 +59,13 @@ fn name_taken(list: &[LibraryPlaylist], name: &str, except: Option<&str>) -> boo
         .any(|item| Some(item.id.as_str()) != except && item.name.trim().to_lowercase() == wanted)
 }
 
-/// Creates a playlist or tag holding `track_ids` and selects it. `first_track_title` names the
-/// track in the toast when exactly one track is added.
+/// Creates a playlist or tag holding `track_ids`, optionally selecting it.
 pub fn create_collection(
     shell: &mut LibraryShell,
     kind: CollectionKind,
     name: &str,
     track_ids: &[String],
+    select: bool,
 ) -> Change {
     let trimmed = name.trim();
     if kind == CollectionKind::Tag {
@@ -120,9 +120,14 @@ pub fn create_collection(
             item.name
         )),
     };
-    shell.selected_source = Some(SelectedSource::new(kind.source(), Some(item.id.clone())));
+    let id = item.id.clone();
     kind.list(shell).push(item);
-    Change::keys(&[kind.key(), ShellKey::SelectedSource]).with_toast(toast)
+    if select {
+        shell.selected_source = Some(SelectedSource::new(kind.source(), Some(id)));
+        Change::keys(&[kind.key(), ShellKey::SelectedSource]).with_toast(toast)
+    } else {
+        Change::keys(&[kind.key()]).with_toast(toast)
+    }
 }
 
 pub fn rename_collection(
@@ -306,12 +311,13 @@ mod tests {
     #[test]
     fn creates_numbered_playlists_and_selects_them() {
         let mut shell = LibraryShell::default();
-        create_collection(&mut shell, CollectionKind::Playlist, "", &[]);
+        create_collection(&mut shell, CollectionKind::Playlist, "", &[], true);
         let change = create_collection(
             &mut shell,
             CollectionKind::Playlist,
             " ",
             &["a".into(), "a".into()],
+            true,
         );
         assert_eq!(shell.playlists[1].name, "New Playlist 2");
         assert_eq!(shell.playlists[1].track_ids, ["a"]);
@@ -325,10 +331,30 @@ mod tests {
     }
 
     #[test]
+    fn creating_without_select_preserves_current_source() {
+        let mut shell = LibraryShell::default();
+        let original = SelectedSource::new(SourceType::Folder, Some("f1".into()));
+        shell.selected_source = Some(original.clone());
+        let change = create_collection(
+            &mut shell,
+            CollectionKind::Playlist,
+            "Night Drive",
+            &["t1".into()],
+            false,
+        );
+        assert_eq!(shell.playlists.len(), 1);
+        assert_eq!(shell.playlists[0].name, "Night Drive");
+        assert_eq!(shell.playlists[0].track_ids, ["t1"]);
+        assert_eq!(shell.selected_source, Some(original));
+        assert_eq!(change.keys, [ShellKey::Playlists]);
+        assert!(matches!(change.toast, Some(Toast::Track { .. })));
+    }
+
+    #[test]
     fn rejects_duplicate_tag_names() {
         let mut shell = LibraryShell::default();
-        create_collection(&mut shell, CollectionKind::Tag, "Warmup", &[]);
-        let change = create_collection(&mut shell, CollectionKind::Tag, "warmup", &[]);
+        create_collection(&mut shell, CollectionKind::Tag, "Warmup", &[], true);
+        let change = create_collection(&mut shell, CollectionKind::Tag, "warmup", &[], true);
         assert!(change.is_empty());
         assert_eq!(shell.tags.len(), 1);
     }
@@ -336,7 +362,7 @@ mod tests {
     #[test]
     fn add_skips_existing_and_delete_moves_selection() {
         let mut shell = LibraryShell::default();
-        create_collection(&mut shell, CollectionKind::Playlist, "P", &["a".into()]);
+        create_collection(&mut shell, CollectionKind::Playlist, "P", &["a".into()], true);
         let id = shell.playlists[0].id.clone();
         let change = add_to_collection(
             &mut shell,
@@ -355,7 +381,7 @@ mod tests {
     fn reorders_inside_a_playlist() {
         let mut shell = LibraryShell::default();
         let ids: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
-        create_collection(&mut shell, CollectionKind::Playlist, "P", &ids);
+        create_collection(&mut shell, CollectionKind::Playlist, "P", &ids, true);
         let id = shell.playlists[0].id.clone();
         let moving = ["a".to_string(), "c".to_string()];
         reorder_in_playlist(&mut shell, &id, &moving, "d", DropEdge::After);
@@ -374,6 +400,7 @@ mod tests {
             CollectionKind::Tag,
             "Warmup",
             &["a".into(), "b".into(), "c".into()],
+            true,
         );
         let tag_id = shell.tags[0].id.clone();
 

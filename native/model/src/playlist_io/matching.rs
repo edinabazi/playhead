@@ -173,7 +173,7 @@ pub fn import_playlists(
         if ids.is_empty() {
             continue;
         }
-        let created = create_collection(shell, CollectionKind::Playlist, &playlist.name, &ids);
+        let created = create_collection(shell, CollectionKind::Playlist, &playlist.name, &ids, true);
         for key in created.keys {
             if !change.keys.contains(&key) {
                 change.keys.push(key);
