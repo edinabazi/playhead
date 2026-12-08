@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.0-beta.4
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### New
+
+- Import saved hot cues (with labels and colors) read-only from djay Pro's `MediaLibrary.db` via **Settings › DJ › Imports** or **Import playlist** ([#59](https://github.com/edinabazi/playhead/issues/59), thanks @wex288)
+
+### Fixes
+
+- Restoring a minimized or hidden window no longer replays the waveform appear sweep or track swap animation for a song that started while the app was hidden ([#70](https://github.com/edinabazi/playhead/issues/70), thanks @wex288)
+- Selecting an intermediate subfolder (e.g. `Music > Year > Month`) now lists all tracks in its nested subfolders, matching the root folder and sidebar track counts ([#71](https://github.com/edinabazi/playhead/issues/71), thanks @wex288)
+- Creating a playlist or tag from a track's right-click menu now keeps you on your current folder or list instead of switching away ([#72](https://github.com/edinabazi/playhead/issues/72), thanks @wex288)
+- **Reduce Motion** is now completely instant across the app, skipping sidebar pill glides, Settings pane fades, track change fades, Cmd+K and modal open/close animations, menus, panels, toasts, and tooltips
+
 ## 1.0.0-beta.3
 
 > **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
