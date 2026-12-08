@@ -39,7 +39,7 @@ use crate::features::sidebar::Sidebar;
 use crate::features::toasts::Toasts;
 use crate::features::tracks::TrackList;
 use crate::platform::discord::DiscordPresence;
-use crate::platform::menu::{CheckForUpdates, ToggleMiniPlayer};
+use crate::platform::menu::{CheckForUpdates, ShowChangelog, ToggleMiniPlayer};
 use crate::platform::menubar::MenuBarController;
 use crate::platform::now_playing::NowPlaying;
 use crate::stores::{
@@ -361,7 +361,7 @@ impl PlayheadApp {
         if let Ok(views) = &views {
             crate::telemetry::track_launch(views.library.clone(), views.integrations.clone(), cx);
         }
-        Self {
+        let mut app = Self {
             paths,
             focus,
             views,
@@ -380,7 +380,9 @@ impl PlayheadApp {
             applied_general: None,
             onboarding,
             _subscriptions: subscriptions,
-        }
+        };
+        app.maybe_show_post_update_changelog(window, cx);
+        app
     }
 
     fn save_sidebar_width(&self) {
@@ -684,6 +686,9 @@ impl Render for PlayheadApp {
             }))
             .on_action(cx.listener(|this, _: &CheckForUpdates, _, cx| {
                 this.check_for_updates(cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowChangelog, window, cx| {
+                this.open_changelog(window, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleMiniPlayer, window, cx| {
                 this.toggle_mini_player(window, cx)

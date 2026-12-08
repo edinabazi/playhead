@@ -8,6 +8,7 @@ pub mod analysis;
 pub mod audio;
 pub mod backup;
 pub mod bars;
+pub mod changelog;
 pub mod error;
 pub mod failure;
 pub mod format;

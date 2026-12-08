@@ -23,6 +23,7 @@ actions!(
         Zoom,
         ToggleMiniPlayer,
         BringAllToFront,
+        ShowChangelog,
         ReportBug,
     ]
 );
@@ -201,6 +202,9 @@ pub fn install(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Bring All to Front", BringAllToFront),
         ]),
-        Menu::new("Help").items([MenuItem::action("Report a Bug…", ReportBug)]),
+        Menu::new("Help").items([
+            MenuItem::action("What's New…", ShowChangelog),
+            MenuItem::action("Report a Bug…", ReportBug),
+        ]),
     ]);
 }

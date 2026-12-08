@@ -13,9 +13,11 @@ use playhead_model::actions::{
 };
 
 use super::PlayheadApp;
-use crate::features::dialogs::{ConfirmDialog, NameDialog};
+use crate::features::dialogs::{ChangelogDialog, ConfirmDialog, NameDialog};
 use crate::stores::{LibraryStore, PlaybackStore};
 use crate::widgets::dialog_motion;
+
+const CHANGELOG_MD: &str = include_str!("../../../../CHANGELOG.md");
 
 /// A dialog on the stack and what it needs to close.
 pub(super) struct OpenDialog {
@@ -91,6 +93,72 @@ impl PlayheadApp {
             _subscription: subscription,
         });
         cx.notify();
+    }
+
+    /// Shows the current version's changelog once right after an update (skipped while onboarding
+    /// is open). `PLAYHEAD_SHOW_CHANGELOG=1` (or a version string) previews it on demand.
+    pub(super) fn maybe_show_post_update_changelog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = crate::stores::updater::CURRENT_VERSION;
+        if let Ok(preview) = std::env::var("PLAYHEAD_SHOW_CHANGELOG") {
+            let trimmed = preview.trim();
+            if !trimmed.is_empty() && trimmed != "0" {
+                let version = if trimmed == "1" { current } else { trimmed };
+                self.open_changelog_for(version, None, window, cx);
+                return;
+            }
+        }
+        let runtime_path = self.paths.native_runtime();
+        if self.onboarding.is_some() {
+            let _ = playhead_model::runtime::RuntimeState::update(&runtime_path, |rt| {
+                rt.last_seen_version = Some(current.to_string());
+            });
+            return;
+        }
+        let runtime = playhead_model::runtime::RuntimeState::load(&runtime_path);
+        if playhead_model::changelog::should_show_post_update(
+            current,
+            runtime.last_seen_version.as_deref(),
+            runtime.onboarded.as_deref(),
+        ) {
+            let mark_seen = Rc::new(move || {
+                let _ = playhead_model::runtime::RuntimeState::update(&runtime_path, |rt| {
+                    rt.last_seen_version = Some(current.to_string());
+                });
+            });
+            if !self.open_changelog_for(current, Some(mark_seen.clone()), window, cx) {
+                mark_seen();
+            }
+        } else if runtime.last_seen_version.as_deref() != Some(current) {
+            let _ = playhead_model::runtime::RuntimeState::update(&runtime_path, |rt| {
+                rt.last_seen_version = Some(current.to_string());
+            });
+        }
+    }
+
+    pub(super) fn open_changelog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_changelog_for(crate::stores::updater::CURRENT_VERSION, None, window, cx);
+    }
+
+    fn open_changelog_for(
+        &mut self,
+        version: &str,
+        on_dismiss: Option<Rc<dyn Fn()>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.dialog_open::<ChangelogDialog>() {
+            return true;
+        }
+        let Some(notes) = playhead_model::changelog::for_version(CHANGELOG_MD, version) else {
+            return false;
+        };
+        let dialog = cx.new(|cx| ChangelogDialog::new(notes, on_dismiss, window, cx));
+        self.show_dialog(dialog, window, cx);
+        true
     }
 
     /// Create Playlist / Create Tag, naming the tracks that will go in.

@@ -17,6 +17,9 @@ pub struct RuntimeState {
     /// The version whose onboarding was finished or skipped (`onboarding::ONBOARDING_VERSION`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub onboarded: Option<String>,
+    /// The app version last seen on launch, used to show the post-update changelog once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen_version: Option<String>,
 }
 
 impl Default for RuntimeState {
@@ -27,6 +30,7 @@ impl Default for RuntimeState {
             sidebar_width: None,
             output_device: None,
             onboarded: None,
+            last_seen_version: None,
         }
     }
 }
@@ -70,6 +74,7 @@ mod tests {
             sidebar_width: Some(280.0),
             output_device: Some("USB DAC".into()),
             onboarded: Some("1.0".into()),
+            last_seen_version: Some("1.0.0-beta.2".into()),
         };
         state.save(&path).unwrap();
         assert_eq!(RuntimeState::load(&path), state);
