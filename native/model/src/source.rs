@@ -32,7 +32,17 @@ pub fn normalize_for_mode(shell: &mut LibraryShell) -> bool {
                 .first()
                 .map(|folder| SelectedSource::new(SourceType::Folder, Some(folder.id.clone())))
         }
-        _ => return false,
+        _ => {
+            if !shell.settings.library.show_subfolders {
+                if let Some(source) = shell.selected_source.as_mut() {
+                    if source.kind == SourceType::Folder && source.path.is_some() {
+                        source.path = None;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
     };
     shell.selected_source = next;
     true
@@ -40,11 +50,7 @@ pub fn normalize_for_mode(shell: &mut LibraryShell) -> bool {
 
 /// The paged query for a source, or `None` for sources that are not track lists (artist and
 /// album grids, SoundCloud).
-pub fn track_query(
-    source: &SelectedSource,
-    sort: Option<&TrackListSort>,
-    show_subfolders: bool,
-) -> Option<TrackQuery> {
+pub fn track_query(source: &SelectedSource, sort: Option<&TrackListSort>) -> Option<TrackQuery> {
     if matches!(
         source.kind,
         SourceType::Soundcloud | SourceType::LibraryArtists | SourceType::LibraryAlbums
@@ -66,7 +72,7 @@ pub fn track_query(
     if source.kind == SourceType::Folder {
         if let Some(path) = &source.path {
             query.subfolder_path = Some(path.clone());
-            query.include_subfolders = Some(!show_subfolders);
+            query.include_subfolders = Some(true);
         }
     }
     Some(query)
@@ -123,17 +129,29 @@ mod tests {
     }
 
     #[test]
-    fn subfolder_query_includes_nested_tracks_when_tree_is_hidden() {
+    fn subfolder_query_always_includes_nested_tracks() {
         let mut source = SelectedSource::new(SourceType::Folder, Some("f".into()));
-        source.path = Some("/m/a".into());
-        let query = track_query(&source, None, false).unwrap();
+        source.path = Some("/m/year".into());
+        let query = track_query(&source, None).unwrap();
+        assert_eq!(query.subfolder_path.as_deref(), Some("/m/year"));
         assert_eq!(query.include_subfolders, Some(true));
         assert!(track_query(
             &SelectedSource::new(SourceType::LibraryAlbums, None),
             None,
-            false
         )
         .is_none());
+    }
+
+    #[test]
+    fn hiding_subfolders_clears_selected_subfolder_path() {
+        let mut shell = LibraryShell::default();
+        shell.settings.library.mode = LibraryMode::Folder;
+        shell.settings.library.show_subfolders = false;
+        let mut source = SelectedSource::new(SourceType::Folder, Some("f".into()));
+        source.path = Some("/m/year".into());
+        shell.selected_source = Some(source);
+        assert!(normalize_for_mode(&mut shell));
+        assert_eq!(shell.selected_source.unwrap().path, None);
     }
 }
 

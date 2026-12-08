@@ -22,11 +22,7 @@ fn track_query(shell: &LibraryShell, mode: SearchMode, search: Option<String>) -
     let scoped = (mode == SearchMode::Scope)
         .then(|| {
             let selected = shell.selected_source.as_ref()?;
-            source::track_query(
-                selected,
-                shell.settings.session.track_list.sort.as_ref(),
-                shell.settings.library.show_subfolders,
-            )
+            source::track_query(selected, shell.settings.session.track_list.sort.as_ref())
         })
         .flatten();
     let base = scoped.unwrap_or_else(|| TrackQuery {

@@ -2563,4 +2563,60 @@ mod tests {
 
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn nested_subfolder_query_matches_folder_tree_counts() {
+        let dir = std::env::temp_dir().join(format!(
+            "playhead-db-nested-subfolder-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut db = LibraryDb::open(&dir.join("library.sqlite")).unwrap();
+        let folder = serde_json::json!([{
+            "id": "music",
+            "name": "Music",
+            "path": "/Music",
+            "trackIds": ["t1", "t2", "t3"]
+        }]);
+        let tracks = [
+            ("t1", r#"{"id":"t1","folderId":"music","path":"/Music/2025/01/a.mp3","fileName":"a.mp3","title":"A","artist":"DJ","duration":180.0}"#),
+            ("t2", r#"{"id":"t2","folderId":"music","path":"/Music/2025/02/b.mp3","fileName":"b.mp3","title":"B","artist":"DJ","duration":180.0}"#),
+            ("t3", r#"{"id":"t3","folderId":"music","path":"/Music/2025-bonus/c.mp3","fileName":"c.mp3","title":"C","artist":"DJ","duration":180.0}"#),
+        ];
+        db.apply(&LibraryPatch {
+            upserts: tracks
+                .iter()
+                .map(|(id, json)| ((*id).into(), (*json).into()))
+                .collect(),
+            state: vec![("folders".into(), folder.to_string())],
+            ..Default::default()
+        })
+        .unwrap();
+
+        let year_tracks = db
+            .query_track_ids(&TrackQuery {
+                source_type: "folder".into(),
+                source_id: Some("music".into()),
+                subfolder_path: Some("/Music/2025".into()),
+                include_subfolders: Some(true),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(year_tracks, vec!["t1", "t2"]);
+
+        let trees: serde_json::Value =
+            serde_json::from_str(&db.get_folder_trees_json().unwrap()).unwrap();
+        let year_node = trees[0]["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["path"] == "/Music/2025")
+            .unwrap();
+        assert_eq!(year_node["trackCount"].as_u64(), Some(year_tracks.len() as u64));
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

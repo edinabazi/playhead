@@ -24,7 +24,7 @@ fn scope_title(library: &LibraryStore) -> Option<String> {
     if !search::can_scope(selected.kind) {
         return None;
     }
-    let query = source::track_query(selected, None, shell.settings.library.show_subfolders)?;
+    let query = source::track_query(selected, None)?;
     let page = library
         .store()
         .query_tracks(&TrackQuery {
@@ -41,11 +41,7 @@ fn source_ids(library: &LibraryStore) -> Vec<String> {
         .selected_source
         .as_ref()
         .and_then(|selected| {
-            source::track_query(
-                selected,
-                shell.settings.session.track_list.sort.as_ref(),
-                shell.settings.library.show_subfolders,
-            )
+            source::track_query(selected, shell.settings.session.track_list.sort.as_ref())
         })
         .and_then(|query| library.store().query_track_ids(&query).ok())
         .unwrap_or_default()
@@ -251,7 +247,7 @@ fn queued_source_for(
             .is_none_or(|tracks| tracks.iter().any(|t| t.id == id));
         return holds.then_some(candidate);
     }
-    let query = source::track_query(&candidate, None, show_subfolders)?;
+    let query = source::track_query(&candidate, None)?;
     let holds = library
         .store()
         .query_track_ids(&query)

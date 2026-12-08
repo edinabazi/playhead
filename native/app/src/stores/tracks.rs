@@ -171,13 +171,12 @@ impl TrackListStore {
 
     /// Re-runs the query for the selected source and sort.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let (selected_source, sort, show_subfolders) = {
+        let (selected_source, sort) = {
             let library = self.library.read(cx);
             let shell = library.shell();
             (
                 shell.selected_source.clone(),
                 shell.settings.session.track_list.sort.clone(),
-                shell.settings.library.show_subfolders,
             )
         };
         self.pages.clear();
@@ -226,7 +225,7 @@ impl TrackListStore {
 
         self.query = selected_source
             .as_ref()
-            .and_then(|source| source::track_query(source, sort.as_ref(), show_subfolders))
+            .and_then(|source| source::track_query(source, sort.as_ref()))
             .map(|mut query| {
                 if let Some(target) = filter_target.as_ref() {
                     query.match_keys = target.compatible_sql_keys();
