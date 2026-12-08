@@ -24,7 +24,7 @@ impl MenuBarState {
         Self {
             title: track.map(|track| track.display_title().to_string()),
             artist: track.map(|track| track.display_artist().to_string()),
-            playing: playback.is_playing(),
+            playing: playback.is_playing_or_loading(),
             has_track: track.is_some(),
         }
     }

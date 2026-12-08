@@ -119,6 +119,7 @@ pub struct StatusItem {
     play_pause: Retained<NSMenuItem>,
     next: Retained<NSMenuItem>,
     previous: Retained<NSMenuItem>,
+    last: RefCell<Option<super::MenuBarState>>,
 }
 
 fn menu_item(
@@ -203,6 +204,7 @@ impl StatusItem {
                 play_pause,
                 next,
                 previous,
+                last: RefCell::new(None),
             },
             rx,
         ))
@@ -212,22 +214,34 @@ impl StatusItem {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
-        self.play_pause
-            .setTitle(&NSString::from_str(if state.playing {
-                "Pause"
-            } else {
-                "Play"
-            }));
-        for item in [&self.play_pause, &self.next, &self.previous] {
-            item.setEnabled(state.has_track);
+        let mut last = self.last.borrow_mut();
+        let prev = last.as_ref();
+        if prev.is_none_or(|prev| prev.playing != state.playing) {
+            self.play_pause
+                .setTitle(&NSString::from_str(if state.playing {
+                    "Pause"
+                } else {
+                    "Play"
+                }));
         }
-        if let Some(button) = self.item.button(mtm) {
-            button.setToolTip(Some(&NSString::from_str(&state.tooltip())));
-            // SAFETY: NSStatusBarButton's own property: the icon greys out while nothing plays.
-            unsafe {
-                let _: () = msg_send![&*button, setAppearsDisabled: !state.playing];
+        if prev.is_none_or(|prev| prev.has_track != state.has_track) {
+            for item in [&self.play_pause, &self.next, &self.previous] {
+                item.setEnabled(state.has_track);
             }
         }
+        if let Some(button) = self.item.button(mtm) {
+            let tooltip = state.tooltip();
+            if prev.is_none_or(|prev| prev.tooltip() != tooltip) {
+                button.setToolTip(Some(&NSString::from_str(&tooltip)));
+            }
+            if prev.is_none_or(|prev| prev.playing != state.playing) {
+                // SAFETY: NSStatusBarButton's own property: the icon greys out while nothing plays.
+                unsafe {
+                    let _: () = msg_send![&*button, setAppearsDisabled: !state.playing];
+                }
+            }
+        }
+        *last = Some(state.clone());
     }
 }
 

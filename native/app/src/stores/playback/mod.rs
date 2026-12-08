@@ -132,6 +132,8 @@ pub struct PlaybackStore {
     _sc_preload_task: Option<Task<()>>,
     /// The SoundCloud track playing is only SoundCloud's 30-second preview.
     sc_preview: bool,
+    /// True while resolving a SoundCloud stream that will start playing once resolved.
+    sc_resolving_autoplay: bool,
     /// The loaded track and whether it has been added to Recently Played yet.
     play_recorded: Option<(String, bool)>,
     _integrations_sub: Subscription,
@@ -265,6 +267,7 @@ impl PlaybackStore {
             sc_preloaded: None,
             _sc_preload_task: None,
             sc_preview: false,
+            sc_resolving_autoplay: false,
             play_recorded: None,
             _integrations_sub: integrations_observer,
         };
@@ -570,6 +573,7 @@ impl PlaybackStore {
         self.marker_end_armed = range.should_arm_end(start);
         self.error = None;
         self.sc_preview = false;
+        self.sc_resolving_autoplay = false;
         self.section = None;
         self.copy_attempted = false;
         if let Some(prev) = self.copy_cancel.take() {
@@ -651,6 +655,7 @@ impl PlaybackStore {
                     .resolve_soundcloud_stream(&track, cx),
             };
             self.set_track(Some(track.clone()));
+            self.sc_resolving_autoplay = autoplay;
             self.player.clear_next();
             self._sc_resolve_task = Some(cx.spawn(async move |this, cx| {
                 let result = resolve_task.await;
@@ -658,6 +663,7 @@ impl PlaybackStore {
                     if this.sc_resolve_gen != gen {
                         return;
                     }
+                    this.sc_resolving_autoplay = false;
                     match result {
                         Ok(resolved) => {
                             let resolved_for_bpm = resolved.clone();
@@ -865,6 +871,7 @@ impl PlaybackStore {
         self.set_waveform(None);
         self.error = None;
         self.sc_preview = false;
+        self.sc_resolving_autoplay = false;
         self.section = None;
         self.marker_end_armed = false;
         self.marker_end_seen = None;
@@ -887,10 +894,28 @@ impl PlaybackStore {
         }
     }
 
+    /// Whether playback is active or loading a track that will start playing immediately
+    /// (`autoplay`). Keeps the menu bar icon and system Now Playing state from flashing to
+    /// paused during the brief load between tracks.
+    pub fn is_playing_or_loading(&self) -> bool {
+        if self.error.is_some() {
+            return false;
+        }
+        if self.is_casting() {
+            self.cast_playing
+        } else {
+            let status = self.player.status();
+            status.playing
+                || (status.loading && self.player.is_autoplay())
+                || self.sc_resolving_autoplay
+        }
+    }
+
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
         if self.track.is_none() {
             return;
         }
+        self.sc_resolving_autoplay = false;
         if self.is_casting() {
             self.cast_toggle(cx);
             self.remember_position(cx);

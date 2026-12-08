@@ -92,7 +92,7 @@ impl NowPlaying {
     }
 
     fn handle(&mut self, event: MediaControlEvent, cx: &mut Context<Self>) {
-        let playing = self.playback.read(cx).status().playing;
+        let playing = self.playback.read(cx).is_playing_or_loading();
         let step = self.playback.read(cx).seek_step(cx).max(1.0);
         self.playback.update(cx, |playback, cx| match event {
             MediaControlEvent::Toggle => playback.toggle(cx),
@@ -117,8 +117,11 @@ impl NowPlaying {
     fn sync(&mut self, cx: &mut Context<Self>) {
         let playback = self.playback.read(cx);
         let status = playback.status();
-        let (track_id, playing, position) =
-            (status.track_id.clone(), status.playing, status.position);
+        let (track_id, playing, position) = (
+            status.track_id.clone(),
+            playback.is_playing_or_loading(),
+            status.position,
+        );
         let changed_track = track_id != self.shown.track_id;
         if changed_track {
             let track = playback.track();
