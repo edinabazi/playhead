@@ -175,11 +175,18 @@ impl SoundPanel {
                     .child("Sound"),
             )
             .child(
-                IconButton::new("sound-close", Icon::X)
-                    .size(26.0)
-                    .icon_size(14.0)
-                    .tooltip("Hide sound")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SoundEvent::Close))),
+                IconButton::new(
+                    "sound-close",
+                    if cfg!(target_os = "windows") {
+                        Icon::ChevronRight
+                    } else {
+                        Icon::X
+                    },
+                )
+                .size(26.0)
+                .icon_size(14.0)
+                .tooltip("Hide sound")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(SoundEvent::Close))),
             )
     }
 }

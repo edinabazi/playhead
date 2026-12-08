@@ -155,7 +155,12 @@ fn card(panel: Entity<SoundPanel>, floating: bool) -> gpui_kit::Div {
         .flex_none()
         .justify_end()
         .h_full()
-        .py(px(theme::SIDEBAR_INSET))
+        .pt(px(if cfg!(target_os = "windows") {
+            frame::CAPTION_HEIGHT
+        } else {
+            theme::SIDEBAR_INSET
+        }))
+        .pb(px(theme::SIDEBAR_INSET))
         // Floating, the shadow needs room past the card's left edge.
         .when(floating, |column| column.pl(px(theme::SPACE_8)))
         .when(!floating, |column| column.overflow_hidden())
