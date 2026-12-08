@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0-beta.5
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### Fixes
+
+- Menu bar icon and system Now Playing state no longer flash to paused while skipping to the next or previous track ([#73](https://github.com/edinabazi/playhead/issues/73), thanks @wex288)
+- Raised the minimum macOS window transparency to 75% (linear opacity) so muted text stays legible over bright wallpapers ([#74](https://github.com/edinabazi/playhead/issues/74), thanks @wex288)
+- Made Windows and Linux windows cleanly opaque and hid the macOS-only Transparency slider in Settings
+- On Windows, the Sound panel now starts below the native window controls and uses a collapse chevron instead of stacking a second close button beneath the window's close button
+
 ## 1.0.0-beta.4
 
 > **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
