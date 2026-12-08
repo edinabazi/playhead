@@ -83,7 +83,38 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
         section("Keys", keys),
         section("Reading", reading),
         section("Exports", vec![export_folder(dj.export_folder, cx)]),
+        section("Imports", vec![djay_pro_cues(this)]),
     ]
+}
+
+fn djay_pro_cues(this: &SettingsDialog) -> crate::features::settings::rows::Item {
+    let detected = playhead_core::djay::default_database_path();
+    let (description, label) = match &detected {
+        Some(path) => {
+            let shown = path
+                .parent()
+                .map(|p| shorten_home(&p.to_string_lossy()))
+                .unwrap_or_else(|| shorten_home(&path.to_string_lossy()));
+            (
+                format!("Import saved hot cues from {shown}"),
+                "Import",
+            )
+        }
+        None => (
+            "Import saved hot cues from a djay Pro MediaLibrary.db file".to_string(),
+            "Choose…",
+        ),
+    };
+    let import = this.hooks.import_djay.clone();
+    button(
+        "dj-import-djay-cues",
+        "djay Pro cue points",
+        &description,
+        label,
+        ButtonVariant::Secondary,
+        Box::new(move |_, window, cx| import(detected.clone(), window, cx)),
+    )
+    .also("djay pro cue points hot cues markers import")
 }
 
 /// Where rekordbox and Traktor exports start: a folder, or Documents.

@@ -46,6 +46,8 @@ pub struct SettingsHooks {
     pub advanced: Accept<AdvancedAction>,
     /// Opens a Library health window (duplicates, missing files, the lossless check).
     pub care: Accept<CareTool>,
+    /// Imports saved hot cues from a djay Pro `MediaLibrary.db` (or prompts if `None`).
+    pub import_djay: Accept<Option<std::path::PathBuf>>,
 }
 
 /// The stores the panes read and change.

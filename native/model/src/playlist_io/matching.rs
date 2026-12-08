@@ -215,7 +215,13 @@ pub fn import_playlists(
     let toast = if outcome.playlists == 0 && cue_note.is_some() {
         Toast::message(cue_note.clone().unwrap_or_default())
     } else if outcome.playlists == 0 {
-        let text = if outcome.unmatched > 0 {
+        let text = if parsed.format == crate::playlist_format::PlaylistFormat::DjayPro {
+            if parsed.cued.is_empty() {
+                "No saved cue points found in that djay Pro library."
+            } else {
+                "No new djay Pro cue points matched your Playhead library."
+            }
+        } else if outcome.unmatched > 0 {
             "No imported tracks matched your Playhead library."
         } else {
             "No playlists found in that file."

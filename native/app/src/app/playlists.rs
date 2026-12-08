@@ -4,11 +4,15 @@
 use std::path::PathBuf;
 
 use gpui_kit::{Context, PathPromptOptions, Window};
+use playhead_core::djay;
 use playhead_core::library::TrackQuery;
 use playhead_model::actions::Tone;
 use playhead_model::paths::documents_dir;
 use playhead_model::playlist_format::PlaylistFormat;
-use playhead_model::playlist_io::{build_export, export_file_name, import_playlists, parse_import};
+use playhead_model::playlist_io::{
+    build_export, export_file_name, import_playlists, parse_djay_library, parse_import,
+    ParsedImport,
+};
 
 use super::PlayheadApp;
 
@@ -35,11 +39,60 @@ impl PlayheadApp {
                 return;
             };
             let read_path = path.clone();
-            let bytes = cx
+            let parsed = cx
                 .background_executor()
-                .spawn(async move { std::fs::read(read_path) })
+                .spawn(async move {
+                    if djay::is_djay_library_path(&read_path) {
+                        parse_djay_library(&read_path)
+                    } else {
+                        match std::fs::read(&read_path) {
+                            Ok(bytes) => {
+                                parse_import(&read_path, &bytes).map_err(|error| error.to_string())
+                            }
+                            Err(error) => Err(format!("Failed to import playlist: {error}")),
+                        }
+                    }
+                })
                 .await;
-            let _ = this.update(cx, |this, cx| this.finish_import(path, bytes, cx));
+            let _ = this.update(cx, |this, cx| this.finish_import(path, parsed, cx));
+        })
+        .detach();
+    }
+
+    /// Imports saved hot cues from a djay Pro `MediaLibrary.db` (or `.djayMediaLibrary` package).
+    /// When `path` is `None`, prompts the user to choose one.
+    pub(super) fn import_djay_library(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        if let Some(path) = path {
+            let read_path = path.clone();
+            cx.spawn(async move |this, cx| {
+                let parsed = cx
+                    .background_executor()
+                    .spawn(async move { parse_djay_library(&read_path) })
+                    .await;
+                let _ = this.update(cx, |this, cx| this.finish_import(path, parsed, cx));
+            })
+            .detach();
+            return;
+        }
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let read_path = path.clone();
+            let parsed = cx
+                .background_executor()
+                .spawn(async move { parse_djay_library(&read_path) })
+                .await;
+            let _ = this.update(cx, |this, cx| this.finish_import(path, parsed, cx));
         })
         .detach();
     }
@@ -47,14 +100,10 @@ impl PlayheadApp {
     fn finish_import(
         &mut self,
         path: PathBuf,
-        bytes: std::io::Result<Vec<u8>>,
+        parsed: Result<ParsedImport, String>,
         cx: &mut Context<Self>,
     ) {
         let Ok(views) = &self.views else { return };
-        let parsed = match bytes {
-            Ok(bytes) => parse_import(&path, &bytes).map_err(|error| error.to_string()),
-            Err(error) => Err(format!("Failed to import playlist: {error}")),
-        };
         let parsed = match parsed {
             Ok(parsed) => parsed,
             Err(message) => return self.playlist_toast(message, Tone::Error, cx),
@@ -72,24 +121,29 @@ impl PlayheadApp {
                 return self.playlist_toast(text, Tone::Error, cx);
             }
         };
-        let format_label = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("unknown")
-            .to_lowercase();
+        let format_label = if parsed.format == PlaylistFormat::DjayPro {
+            parsed.format.id().to_string()
+        } else {
+            path.extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("unknown")
+                .to_lowercase()
+        };
         let mut imported_playlists = 0usize;
         let mut imported_tracks = 0usize;
         let mut unmatched_tracks = 0usize;
+        let mut imported_cues = 0usize;
         views.library.update(cx, |library, cx| {
             library.update(cx, |shell| {
                 let (change, summary) = import_playlists(shell, &parsed, &tracks);
                 imported_playlists = summary.playlists;
                 imported_tracks = summary.tracks;
                 unmatched_tracks = summary.unmatched;
+                imported_cues = summary.cues;
                 change
             })
         });
-        if imported_playlists > 0 {
+        if imported_playlists > 0 || imported_cues > 0 {
             crate::telemetry::track(
                 &views.library,
                 "playlist_imported",
@@ -98,6 +152,7 @@ impl PlayheadApp {
                     ("playlists", serde_json::Value::from(imported_playlists)),
                     ("tracks", serde_json::Value::from(imported_tracks)),
                     ("unmatched_tracks", serde_json::Value::from(unmatched_tracks)),
+                    ("cues", serde_json::Value::from(imported_cues)),
                 ]),
                 cx,
             );

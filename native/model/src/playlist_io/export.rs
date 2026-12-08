@@ -371,7 +371,9 @@ pub fn build_export(
         PlaylistFormat::Rekordbox => rekordbox(playlist, tracks, markers),
         PlaylistFormat::Traktor => traktor(playlist, tracks),
         PlaylistFormat::M3u | PlaylistFormat::M3u8 => m3u(playlist, tracks),
-        PlaylistFormat::SeratoCrate => return Err(PlaylistFileError::Unsupported),
+        PlaylistFormat::SeratoCrate | PlaylistFormat::DjayPro => {
+            return Err(PlaylistFileError::Unsupported)
+        }
     };
     if result.exported == 0 && format != PlaylistFormat::Playhead {
         return Err(PlaylistFileError::NoLocalTracks);

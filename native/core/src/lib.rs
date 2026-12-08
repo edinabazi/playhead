@@ -9,6 +9,7 @@ pub mod coreaudio_hal;
 pub mod cue;
 pub mod decode;
 pub mod discord;
+pub mod djay;
 pub mod dsd;
 pub mod dsp;
 pub mod error;

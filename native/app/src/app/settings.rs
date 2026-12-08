@@ -94,8 +94,15 @@ impl PlayheadApp {
                         .ok();
                 }
             }),
-            care: Rc::new(move |tool, window, cx| {
-                app.update(cx, |this, cx| this.open_care_tool(tool, window, cx))
+            care: Rc::new({
+                let app = app.clone();
+                move |tool, window, cx| {
+                    app.update(cx, |this, cx| this.open_care_tool(tool, window, cx))
+                        .ok();
+                }
+            }),
+            import_djay: Rc::new(move |path, _, cx| {
+                app.update(cx, |this, cx| this.import_djay_library(path, cx))
                     .ok();
             }),
         };

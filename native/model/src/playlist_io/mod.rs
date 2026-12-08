@@ -3,6 +3,7 @@
 
 mod cues;
 mod dj;
+mod djay;
 mod export;
 mod import;
 mod matching;
@@ -10,6 +11,7 @@ mod paths;
 mod xml;
 
 pub use cues::ImportCue;
+pub use djay::parse_djay_library;
 pub use export::{build_export, export_file_name, ExportResult, Markers};
 pub use import::parse_import;
 pub use matching::{import_playlists, ImportOutcome};
@@ -25,7 +27,7 @@ pub struct ImportTrack {
     pub album: Option<String>,
     pub duration: Option<f64>,
     pub bpm: Option<f64>,
-    /// Hot cues the file stores for this track (rekordbox only).
+    /// Hot cues the file stores for this track (rekordbox XML, djay Pro).
     pub cues: Vec<ImportCue>,
 }
 

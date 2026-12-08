@@ -9,6 +9,8 @@ pub enum PlaylistFormat {
     Traktor,
     /// Import only.
     SeratoCrate,
+    /// Import only (hot cues from `MediaLibrary.db`).
+    DjayPro,
 }
 
 impl PlaylistFormat {
@@ -29,6 +31,7 @@ impl PlaylistFormat {
             Self::Rekordbox => "rekordbox",
             Self::Traktor => "traktor",
             Self::SeratoCrate => "serato-crate",
+            Self::DjayPro => "djay-pro",
         }
     }
 
@@ -40,6 +43,7 @@ impl PlaylistFormat {
             Self::Rekordbox => "rekordbox XML",
             Self::Traktor => "Traktor NML",
             Self::SeratoCrate => "Serato crate",
+            Self::DjayPro => "djay Pro",
         }
     }
 
@@ -51,6 +55,7 @@ impl PlaylistFormat {
             Self::Rekordbox => "xml",
             Self::Traktor => "nml",
             Self::SeratoCrate => "crate",
+            Self::DjayPro => "db",
         }
     }
 }
