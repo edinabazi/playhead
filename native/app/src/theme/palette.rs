@@ -78,7 +78,9 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
     muted: hex(0x949494),
     faint: hex(0x525252),
     line_strong: hex(0x6b6b6b),
-    hairline: hex(0x333333),
+    // Translucent white (~10%) so borders match #333333 on opaque #1c1c1c and blend cleanly
+    // over bright wallpapers on translucent macOS windows.
+    hairline: hexa(0xffff_ff1a),
     wash: hex(0x2d2d2d),
     hover: hex(0x262626),
     wash_tint: hexa(0xffff_ff17),
@@ -109,7 +111,9 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     muted: hex(0x6b6b6b),
     faint: hex(0xd4d4d4),
     line_strong: hex(0x9e9e9e),
-    hairline: hex(0xe8e8e8),
+    // Translucent black (~9%) so borders match #e8e8e8 on opaque #ffffff and blend cleanly
+    // on translucent light windows.
+    hairline: hexa(0x0000_0017),
     wash: hex(0xefefef),
     hover: hex(0xf6f6f6),
     wash_tint: hexa(0x0000_0012),
