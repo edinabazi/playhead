@@ -153,7 +153,7 @@ impl PlayheadApp {
                         "smart_playlist_created",
                         crate::telemetry::props([(
                             "rule_count",
-                            serde_json::Value::from(draft.rules.len()),
+                            serde_json::Value::from(draft.leaf_rules().len()),
                         )]),
                         cx,
                     );

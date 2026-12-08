@@ -204,11 +204,18 @@ struct SmartPlaylist {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SmartPlaylistRule {
+    #[serde(default)]
     field: String,
+    #[serde(default)]
     operator: String,
     #[serde(default)]
     value: String,
     value2: Option<String>,
+    /// Nested rule group (`match: "all" | "any"` + child `rules`).
+    #[serde(rename = "match")]
+    match_mode: Option<String>,
+    #[serde(default)]
+    rules: Option<Vec<SmartPlaylistRule>>,
 }
 
 struct TrackColumns {
@@ -1637,8 +1644,32 @@ fn sort_column_sql(column: &str, dir: &str) -> Option<String> {
     }
 }
 
-/// Translates one `SmartPlaylistRule` into SQL matching `src/shared/smart-playlist.ts` 1:1.
+/// Translates one `SmartPlaylistRule` (leaf rule or nested `all`/`any` group) into SQL.
 fn smart_rule_sql(rule: &SmartPlaylistRule, now_ms: i64, params: &mut Vec<SqlValue>) -> String {
+    smart_rule_sql_depth(rule, now_ms, params, 0)
+}
+
+fn smart_rule_sql_depth(
+    rule: &SmartPlaylistRule,
+    now_ms: i64,
+    params: &mut Vec<SqlValue>,
+    depth: usize,
+) -> String {
+    if let Some(children) = rule.rules.as_deref() {
+        if children.is_empty() || depth >= 8 {
+            return "0".to_string();
+        }
+        let joiner = if rule.match_mode.as_deref() == Some("any") {
+            " OR "
+        } else {
+            " AND "
+        };
+        let parts: Vec<String> = children
+            .iter()
+            .map(|child| smart_rule_sql_depth(child, now_ms, params, depth + 1))
+            .collect();
+        return format!("({})", parts.join(joiner));
+    }
     match rule.field.as_str() {
         "title" | "artist" | "album" | "genre" | "composer" | "format" => {
             let col = match rule.field.as_str() {
@@ -2616,6 +2647,61 @@ mod tests {
             .find(|n| n["path"] == "/Music/2025")
             .unwrap();
         assert_eq!(year_node["trackCount"].as_u64(), Some(year_tracks.len() as u64));
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn smart_playlist_nested_groups_combine_any_and_all() {
+        let dir = std::env::temp_dir().join(format!(
+            "playhead-db-nested-smart-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut db = LibraryDb::open(&dir.join("library.sqlite")).unwrap();
+
+        let tracks = [
+            ("t1", r#"{"id":"t1","path":"/m/1.mp3","fileName":"1.mp3","title":"A","artist":"DJ","genre":"House","diskNumber":1,"duration":100,"folderId":"f"}"#),
+            ("t2", r#"{"id":"t2","path":"/m/2.mp3","fileName":"2.mp3","title":"B","artist":"DJ","genre":"Techno","diskNumber":1,"duration":100,"folderId":"f"}"#),
+            ("t3", r#"{"id":"t3","path":"/m/3.mp3","fileName":"3.mp3","title":"C","artist":"DJ","genre":"House","diskNumber":2,"duration":100,"folderId":"f"}"#),
+            ("t4", r#"{"id":"t4","path":"/m/4.mp3","fileName":"4.mp3","title":"D","artist":"DJ","genre":"Jazz","diskNumber":1,"duration":100,"folderId":"f"}"#),
+            ("t5", r#"{"id":"t5","path":"/m/5.mp3","fileName":"5.mp3","title":"E","artist":"DJ","genre":"Afro House","diskNumber":1,"duration":100,"folderId":"f"}"#),
+        ];
+        let rules_json = r#"[
+            {"id":"r1","field":"disc","operator":"is","value":"1"},
+            {"id":"g1","match":"any","rules":[
+                {"id":"r2","field":"genre","operator":"containsExact","value":"House"},
+                {"id":"r3","field":"genre","operator":"containsExact","value":"Techno"}
+            ]}
+        ]"#;
+        let smart_playlists = format!(
+            r#"[{{"id":"sp-nested","name":"Disc 1 Club","match":"all","rules":{rules_json}}}]"#
+        );
+
+        db.apply(&LibraryPatch {
+            upserts: tracks
+                .iter()
+                .map(|(id, json)| ((*id).into(), (*json).into()))
+                .collect(),
+            state: vec![("smartPlaylists".into(), smart_playlists)],
+            ..Default::default()
+        })
+        .unwrap();
+
+        // Only t1 (House, Disc 1) and t2 (Techno, Disc 1) match:
+        // t3 is Disc 2, t4 is Jazz, t5 is Afro House (not exact "House").
+        assert_eq!(db.count_smart_playlist_draft("all", rules_json, None).unwrap(), 2);
+        let ids = db
+            .query_track_ids(&TrackQuery {
+                source_type: "smart-playlist".into(),
+                source_id: Some("sp-nested".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(ids, vec!["t1", "t2"]);
 
         std::fs::remove_dir_all(dir).unwrap();
     }

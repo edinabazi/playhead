@@ -11,7 +11,7 @@ use gpui_kit::{
     Window,
 };
 use playhead_model::actions::SmartPlaylistDraft;
-use playhead_model::records::MatchMode;
+use playhead_model::records::{MatchMode, SmartPlaylistEntry};
 
 use super::Accept;
 use crate::stores::LibraryStore;
@@ -23,9 +23,9 @@ use crate::widgets::{button, Button, ButtonVariant};
 
 mod rule;
 
-const WIDTH: f32 = 600.0;
+const WIDTH: f32 = 640.0;
 /// The rules scroll past this.
-const RULES_HEIGHT: f32 = 300.0;
+const RULES_HEIGHT: f32 = 340.0;
 
 struct RuleInputs {
     value: Entity<InputState>,
@@ -100,14 +100,10 @@ impl SmartPlaylistDialog {
 
     /// Makes value inputs for new rules, drops those of removed rules and recounts.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self
-            .draft
-            .rules
-            .iter()
-            .map(|rule| rule.id.clone())
-            .collect();
+        let leaf_rules: Vec<_> = self.draft.leaf_rules().into_iter().cloned().collect();
+        let ids: Vec<String> = leaf_rules.iter().map(|rule| rule.id.clone()).collect();
         self.inputs.retain(|id, _| ids.contains(id));
-        for rule in self.draft.rules.clone() {
+        for rule in leaf_rules {
             if self.inputs.contains_key(&rule.id) {
                 continue;
             }
@@ -186,8 +182,15 @@ impl Render for SmartPlaylistDialog {
             "New Smart Playlist"
         };
         let match_mode = self.draft.match_mode;
-        let rows: Vec<AnyElement> = (0..self.draft.rules.len())
-            .map(|index| self.rule_row(index, cx))
+        let can_remove_top = self.draft.rules.len() > 1;
+        let rows: Vec<AnyElement> = self
+            .draft
+            .rules
+            .iter()
+            .map(|entry| match entry {
+                SmartPlaylistEntry::Rule(rule) => self.rule_row(rule, can_remove_top, cx),
+                SmartPlaylistEntry::Group(group) => self.group_box(group, can_remove_top, cx),
+            })
             .collect();
         let entity = cx.entity();
         let count = self.count;
@@ -248,14 +251,26 @@ impl Render for SmartPlaylistDialog {
                             .children(rows),
                     )
                     .child(
-                        div().flex().ml(px(-button::PADDING)).child(
-                            Button::new("add-rule", "Add rule")
-                                .variant(ButtonVariant::Ghost)
-                                .on_click(cx.listener(|dialog, _, window, cx| {
-                                    dialog.draft.add_rule();
-                                    dialog.sync(window, cx);
-                                })),
-                        ),
+                        div()
+                            .flex()
+                            .gap(px(theme::SPACE_2))
+                            .ml(px(-button::PADDING))
+                            .child(
+                                Button::new("add-rule", "Add rule")
+                                    .variant(ButtonVariant::Ghost)
+                                    .on_click(cx.listener(|dialog, _, window, cx| {
+                                        dialog.draft.add_rule();
+                                        dialog.sync(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("add-group", "Add group")
+                                    .variant(ButtonVariant::Ghost)
+                                    .on_click(cx.listener(|dialog, _, window, cx| {
+                                        dialog.draft.add_group();
+                                        dialog.sync(window, cx);
+                                    })),
+                            ),
                     ),
             )
             .child(

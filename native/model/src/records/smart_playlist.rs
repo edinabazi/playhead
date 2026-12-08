@@ -149,12 +149,50 @@ pub struct SmartPlaylistRule {
     pub extra: Extra,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SmartPlaylistRuleGroup {
+    pub id: String,
+    #[serde(rename = "match", default)]
+    pub match_mode: MatchMode,
+    pub rules: Vec<SmartPlaylistRule>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+/// One entry in a smart playlist's rule list: either a single rule or a nested `all`/`any` group.
+/// Single rules serialize identically to flat 0.4 rules.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SmartPlaylistEntry {
+    Rule(SmartPlaylistRule),
+    Group(SmartPlaylistRuleGroup),
+}
+
+impl SmartPlaylistEntry {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Rule(rule) => &rule.id,
+            Self::Group(group) => &group.id,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MatchMode {
     #[default]
     All,
     Any,
+}
+
+impl MatchMode {
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::All => Self::Any,
+            Self::Any => Self::All,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -165,11 +203,54 @@ pub struct SmartPlaylist {
     #[serde(rename = "match", default)]
     pub match_mode: MatchMode,
     #[serde(default)]
-    pub rules: Vec<SmartPlaylistRule>,
+    pub rules: Vec<SmartPlaylistEntry>,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]
     pub updated_at: String,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_flat_rules_and_nested_groups() {
+        let playlist = SmartPlaylist {
+            id: "sp1".into(),
+            name: "Club Disc 1".into(),
+            match_mode: MatchMode::All,
+            rules: vec![
+                SmartPlaylistEntry::Rule(SmartPlaylistRule {
+                    id: "r1".into(),
+                    field: SmartPlaylistField::Disc,
+                    operator: SmartPlaylistOperator::Is,
+                    value: "1".into(),
+                    value2: None,
+                    extra: Default::default(),
+                }),
+                SmartPlaylistEntry::Group(SmartPlaylistRuleGroup {
+                    id: "g1".into(),
+                    match_mode: MatchMode::Any,
+                    rules: vec![SmartPlaylistRule {
+                        id: "r2".into(),
+                        field: SmartPlaylistField::Genre,
+                        operator: SmartPlaylistOperator::ContainsExact,
+                        value: "House".into(),
+                        value2: None,
+                        extra: Default::default(),
+                    }],
+                    extra: Default::default(),
+                }),
+            ],
+            created_at: String::new(),
+            updated_at: String::new(),
+            extra: Default::default(),
+        };
+        let json = serde_json::to_string(&playlist).unwrap();
+        let parsed: SmartPlaylist = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, playlist);
+    }
 }

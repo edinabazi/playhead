@@ -5,21 +5,115 @@ use gpui_kit::{
     div, prelude::*, px, AnyElement, Context, Entity, IntoElement, ParentElement, SharedString,
     Styled, Window,
 };
-use playhead_model::records::{FieldKind, SmartPlaylistField, SmartPlaylistOperator};
+use playhead_model::records::{
+    FieldKind, MatchMode, SmartPlaylistField, SmartPlaylistOperator, SmartPlaylistRule,
+    SmartPlaylistRuleGroup,
+};
 
 use super::SmartPlaylistDialog;
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::field::Field;
 use crate::widgets::select::select;
-use crate::widgets::{Icon, IconButton};
+use crate::widgets::{button, Button, ButtonVariant, Icon, IconButton};
 
 /// A between rule's upper bound.
 const UPPER_WIDTH: f32 = 80.0;
 const REMOVE_ICON: f32 = 14.0;
 
 impl SmartPlaylistDialog {
-    pub(super) fn rule_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let rule = &self.draft.rules[index];
+    pub(super) fn group_box(
+        &self,
+        group: &SmartPlaylistRuleGroup,
+        can_remove_group: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let group_id = group.id.clone();
+        let match_mode = group.match_mode;
+        let entity = cx.entity();
+        let mode_select = {
+            let group_id = group_id.clone();
+            select(
+                SharedString::from(format!("group-match-{group_id}")),
+                vec!["all".into(), "any".into()],
+                Some(if match_mode == MatchMode::All { 0 } else { 1 }),
+                "any",
+                move |index, _, cx| {
+                    entity.update(cx, |dialog, cx| {
+                        if let Some(group) = dialog.draft.group_mut(&group_id) {
+                            group.match_mode = if index == 0 {
+                                MatchMode::All
+                            } else {
+                                MatchMode::Any
+                            };
+                        }
+                        dialog.recount(cx);
+                    });
+                },
+            )
+        };
+        let remove_id = group_id.clone();
+        let add_id = group_id.clone();
+        let can_remove_rule = group.rules.len() > 1 || can_remove_group;
+        let children: Vec<AnyElement> = group
+            .rules
+            .iter()
+            .map(|rule| self.rule_row(rule, can_remove_rule, cx))
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_3))
+            .p(px(theme::SPACE_4))
+            .rounded(px(theme::RADIUS_SM))
+            .border_1()
+            .border_color(theme::hairline())
+            .bg(theme::hover_tint())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(theme::SPACE_3))
+                            .text_style(TextStyle::Footnote)
+                            .text_color(theme::muted())
+                            .child("Match")
+                            .child(mode_select)
+                            .child("of these rules"),
+                    )
+                    .child(
+                        IconButton::new(SharedString::from(format!("remove-{group_id}")), Icon::X)
+                            .icon_size(REMOVE_ICON)
+                            .disabled(!can_remove_group)
+                            .on_click(cx.listener(move |dialog, _, window, cx| {
+                                dialog.draft.remove_rule(&remove_id);
+                                dialog.sync(window, cx);
+                            })),
+                    ),
+            )
+            .children(children)
+            .child(
+                div().flex().ml(px(-button::PADDING)).child(
+                    Button::new(SharedString::from(format!("add-in-{group_id}")), "Add rule")
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(cx.listener(move |dialog, _, window, cx| {
+                            dialog.draft.add_rule_in_group(&add_id);
+                            dialog.sync(window, cx);
+                        })),
+                ),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn rule_row(
+        &self,
+        rule: &SmartPlaylistRule,
+        can_remove: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = rule.id.clone();
         let kind = rule.field.kind();
         let fields: Vec<SharedString> = SmartPlaylistField::ALL
@@ -104,7 +198,6 @@ impl SmartPlaylistDialog {
                 None => div().flex_1().into_any_element(),
             },
         };
-        let can_remove = self.draft.rules.len() > 1;
         div()
             .flex()
             .items_center()

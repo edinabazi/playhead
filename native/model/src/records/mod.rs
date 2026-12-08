@@ -13,8 +13,8 @@ pub use collections::{
     SelectedSource, SourceType, TrackMarker,
 };
 pub use smart_playlist::{
-    FieldKind, MatchMode, SmartPlaylist, SmartPlaylistField, SmartPlaylistOperator,
-    SmartPlaylistRule,
+    FieldKind, MatchMode, SmartPlaylist, SmartPlaylistEntry, SmartPlaylistField,
+    SmartPlaylistOperator, SmartPlaylistRule, SmartPlaylistRuleGroup,
 };
 pub use track::{LibraryArtwork, LibraryTrack, SoundCloudInfo};
 

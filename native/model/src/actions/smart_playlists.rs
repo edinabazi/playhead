@@ -1,8 +1,8 @@
 use super::collections::fallback_source;
 use super::{now_iso, Change};
 use crate::records::{
-    FieldKind, MatchMode, SelectedSource, SmartPlaylist, SmartPlaylistField, SmartPlaylistRule,
-    SourceType,
+    FieldKind, MatchMode, SelectedSource, SmartPlaylist, SmartPlaylistEntry, SmartPlaylistField,
+    SmartPlaylistRule, SmartPlaylistRuleGroup, SourceType,
 };
 use crate::shell::{LibraryShell, ShellKey};
 
@@ -10,7 +10,7 @@ use crate::shell::{LibraryShell, ShellKey};
 pub struct SmartPlaylistDraft {
     pub name: String,
     pub match_mode: MatchMode,
-    pub rules: Vec<SmartPlaylistRule>,
+    pub rules: Vec<SmartPlaylistEntry>,
 }
 
 impl SmartPlaylistDraft {
@@ -19,7 +19,7 @@ impl SmartPlaylistDraft {
         Self {
             name: String::new(),
             match_mode: MatchMode::All,
-            rules: vec![new_rule(SmartPlaylistField::Genre)],
+            rules: vec![SmartPlaylistEntry::Rule(new_rule(SmartPlaylistField::Genre))],
         }
     }
 
@@ -36,9 +36,21 @@ impl SmartPlaylistDraft {
         !self.name.trim().is_empty() && !self.rules.is_empty()
     }
 
+    /// Every leaf rule across top-level entries and nested groups.
+    pub fn leaf_rules(&self) -> Vec<&SmartPlaylistRule> {
+        let mut out = Vec::new();
+        for entry in &self.rules {
+            match entry {
+                SmartPlaylistEntry::Rule(rule) => out.push(rule),
+                SmartPlaylistEntry::Group(group) => out.extend(group.rules.iter()),
+            }
+        }
+        out
+    }
+
     /// Changing a rule's field resets its operator and value to fit the new field.
     pub fn set_field(&mut self, rule_id: &str, field: SmartPlaylistField) {
-        if let Some(rule) = self.rules.iter_mut().find(|rule| rule.id == rule_id) {
+        if let Some(rule) = self.rule_mut(rule_id) {
             if rule.field != field {
                 let id = rule.id.clone();
                 *rule = new_rule(field);
@@ -48,18 +60,88 @@ impl SmartPlaylistDraft {
     }
 
     pub fn rule_mut(&mut self, rule_id: &str) -> Option<&mut SmartPlaylistRule> {
-        self.rules.iter_mut().find(|rule| rule.id == rule_id)
+        for entry in &mut self.rules {
+            match entry {
+                SmartPlaylistEntry::Rule(rule) if rule.id == rule_id => return Some(rule),
+                SmartPlaylistEntry::Group(group) => {
+                    if let Some(rule) = group.rules.iter_mut().find(|r| r.id == rule_id) {
+                        return Some(rule);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
-    /// The last rule cannot be removed.
-    pub fn remove_rule(&mut self, rule_id: &str) {
-        if self.rules.len() > 1 {
-            self.rules.retain(|rule| rule.id != rule_id);
+    pub fn group_mut(&mut self, group_id: &str) -> Option<&mut SmartPlaylistRuleGroup> {
+        self.rules.iter_mut().find_map(|entry| match entry {
+            SmartPlaylistEntry::Group(group) if group.id == group_id => Some(group),
+            _ => None,
+        })
+    }
+
+    /// Removes a top-level rule/group (keeping at least one top-level entry) or a rule inside a
+    /// group (keeping at least one rule per group, or removing the group if other entries exist).
+    pub fn remove_rule(&mut self, id: &str) {
+        if self.rules.iter().any(|entry| entry.id() == id) {
+            if self.rules.len() > 1 {
+                self.rules.retain(|entry| entry.id() != id);
+            }
+            return;
+        }
+        let mut drop_group = None;
+        for entry in &mut self.rules {
+            if let SmartPlaylistEntry::Group(group) = entry {
+                if group.rules.iter().any(|r| r.id == id) {
+                    if group.rules.len() > 1 {
+                        group.rules.retain(|r| r.id != id);
+                    } else {
+                        drop_group = Some(group.id.clone());
+                    }
+                    break;
+                }
+            }
+        }
+        if let Some(group_id) = drop_group {
+            if self.rules.len() > 1 {
+                self.rules.retain(|entry| entry.id() != group_id);
+            }
         }
     }
 
     pub fn add_rule(&mut self) {
-        self.rules.push(new_rule(SmartPlaylistField::Genre));
+        self.rules
+            .push(SmartPlaylistEntry::Rule(new_rule(SmartPlaylistField::Genre)));
+    }
+
+    /// Adds a nested rule group defaulting to the opposite match mode (`any` inside `all`, or
+    /// `all` inside `any`) so multi-value OR groups inside an AND playlist work immediately.
+    pub fn add_group(&mut self) {
+        self.rules.push(SmartPlaylistEntry::Group(SmartPlaylistRuleGroup {
+            id: uuid::Uuid::new_v4().to_string(),
+            match_mode: self.match_mode.opposite(),
+            rules: vec![new_rule(SmartPlaylistField::Genre)],
+            extra: Default::default(),
+        }));
+    }
+
+    /// Adds a rule inside `group_id`, inheriting the field and operator of the group's last rule
+    /// so adding several values (e.g. multiple genres) takes one click.
+    pub fn add_rule_in_group(&mut self, group_id: &str) {
+        if let Some(group) = self.group_mut(group_id) {
+            let mut next = match group.rules.last() {
+                Some(prev) => {
+                    let mut rule = new_rule(prev.field);
+                    rule.operator = prev.operator;
+                    rule
+                }
+                None => new_rule(SmartPlaylistField::Genre),
+            };
+            next.value.clear();
+            next.value2 = None;
+            group.rules.push(next);
+        }
     }
 
     /// The rules as the core's draft count takes them.
@@ -144,22 +226,38 @@ pub fn delete_smart_playlist(shell: &mut LibraryShell, id: &str) -> Change {
 #[cfg(test)]
 mod draft_tests {
     use super::*;
+    use crate::records::SmartPlaylistOperator;
 
     #[test]
     fn changing_a_field_resets_its_rule() {
         let mut draft = SmartPlaylistDraft::blank();
-        let id = draft.rules[0].id.clone();
-        draft.rules[0].value = "house".into();
+        let id = draft.rules[0].id().to_string();
+        draft.rule_mut(&id).unwrap().value = "house".into();
         draft.set_field(&id, SmartPlaylistField::Modified);
-        let rule = &draft.rules[0];
+        let rule = draft.rule_mut(&id).unwrap();
         assert_eq!(rule.id, id);
         assert_eq!(rule.value, "30");
-        assert_eq!(
-            rule.operator,
-            crate::records::SmartPlaylistOperator::InLastDays
-        );
+        assert_eq!(rule.operator, SmartPlaylistOperator::InLastDays);
         draft.remove_rule(&id);
         assert_eq!(draft.rules.len(), 1);
         assert!(!draft.can_save());
+    }
+
+    #[test]
+    fn nested_group_defaults_to_opposite_match_and_inherits_field_operator() {
+        let mut draft = SmartPlaylistDraft::blank();
+        draft.add_group();
+        let group_id = draft.rules[1].id().to_string();
+        let group = draft.group_mut(&group_id).unwrap();
+        assert_eq!(group.match_mode, MatchMode::Any);
+        let first_id = group.rules[0].id.clone();
+        draft.rule_mut(&first_id).unwrap().operator = SmartPlaylistOperator::ContainsExact;
+        draft.rule_mut(&first_id).unwrap().value = "House".into();
+        draft.add_rule_in_group(&group_id);
+        let group = draft.group_mut(&group_id).unwrap();
+        assert_eq!(group.rules.len(), 2);
+        assert_eq!(group.rules[1].field, SmartPlaylistField::Genre);
+        assert_eq!(group.rules[1].operator, SmartPlaylistOperator::ContainsExact);
+        assert!(group.rules[1].value.is_empty());
     }
 }
