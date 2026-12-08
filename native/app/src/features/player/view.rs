@@ -138,7 +138,9 @@ impl Player {
     fn now_playing(&self, cx: &mut Context<Self>) -> NowPlaying {
         let library_ref = self.library.read(cx);
         let shell = library_ref.shell();
-        let track = self.playback.read(cx).track().cloned();
+        let playback_ref = self.playback.read(cx);
+        let track = playback_ref.track().cloned();
+        let track_changed_at = playback_ref.track_changed_at();
         let id = track
             .as_ref()
             .map(|track| track.id.clone())
@@ -173,6 +175,7 @@ impl Player {
         NowPlaying {
             favorite: is_favorite,
             track,
+            track_changed_at,
             tags,
             sound_open,
             levels_open: shell.settings.level_meters_shown(),
@@ -286,6 +289,7 @@ impl Player {
             } else {
                 playback.waveform().cloned()
             },
+            waveform_arrived_at: playback.waveform_arrived_at(),
             progress,
             markers: self.markers.clone(),
             comments: self.comments.clone(),

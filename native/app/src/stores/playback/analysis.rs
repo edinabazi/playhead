@@ -19,7 +19,7 @@ impl PlaybackStore {
         if let Some(prev) = self.waveform_cancel.take() {
             prev.store(true, Ordering::Relaxed);
         }
-        self.waveform = None;
+        self.set_waveform(None);
         let loudness = self.apply_known_gain(track, cx);
         if track.is_remote() {
             return;
@@ -134,7 +134,7 @@ impl PlaybackStore {
             return;
         }
         if wanted.waveform {
-            self.waveform = analysed.waveform.map(Arc::new);
+            self.set_waveform(analysed.waveform.map(Arc::new));
         }
         let track = self.track.as_mut();
         let bpm = analysed

@@ -65,7 +65,11 @@ pub struct PlaybackStore {
     integrations: Entity<IntegrationsStore>,
     player: Player,
     track: Option<LibraryTrack>,
+    /// Motion-clock timestamp when `track` last switched to a different track id.
+    track_changed_at: Option<f64>,
     waveform: Option<Arc<Waveform>>,
+    /// Motion-clock timestamp when `waveform` became available for the current track.
+    waveform_arrived_at: Option<f64>,
     error: Option<String>,
     runtime: RuntimeState,
     sleep: Option<SleepTimer>,
@@ -209,7 +213,9 @@ impl PlaybackStore {
             integrations,
             player,
             track: None,
+            track_changed_at: None,
             waveform: None,
+            waveform_arrived_at: None,
             error: None,
             runtime,
             sleep: None,
@@ -332,8 +338,30 @@ impl PlaybackStore {
         self.track.as_ref()
     }
 
+    pub fn track_changed_at(&self) -> Option<f64> {
+        self.track_changed_at
+    }
+
     pub fn waveform(&self) -> Option<&Arc<Waveform>> {
         self.waveform.as_ref()
+    }
+
+    pub fn waveform_arrived_at(&self) -> Option<f64> {
+        self.waveform_arrived_at
+    }
+
+    pub(super) fn set_track(&mut self, track: Option<LibraryTrack>) {
+        let changed = self.track.as_ref().map(|t| t.id.as_str())
+            != track.as_ref().map(|t| t.id.as_str());
+        self.track = track;
+        if changed {
+            self.track_changed_at = Some(crate::widgets::motion::now());
+        }
+    }
+
+    pub(super) fn set_waveform(&mut self, waveform: Option<Arc<Waveform>>) {
+        self.waveform_arrived_at = waveform.as_ref().map(|_| crate::widgets::motion::now());
+        self.waveform = waveform;
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -581,7 +609,7 @@ impl PlaybackStore {
 
         if track.is_soundcloud() {
             self.player.unload();
-            self.waveform = None;
+            self.set_waveform(None);
             let gen = self.sc_resolve_gen;
             let id = track.id.clone();
             self.library.update(cx, |library, cx| {
@@ -604,7 +632,7 @@ impl PlaybackStore {
                 if let Some(wf) = wf_task.await {
                     let _ = this.update(cx, |this, cx| {
                         if this.track.as_ref().is_some_and(|t| t.id == wf_id) {
-                            this.waveform = Some(Arc::new(wf));
+                            this.set_waveform(Some(Arc::new(wf)));
                             cx.notify();
                         }
                     });
@@ -622,7 +650,7 @@ impl PlaybackStore {
                     .read(cx)
                     .resolve_soundcloud_stream(&track, cx),
             };
-            self.track = Some(track.clone());
+            self.set_track(Some(track.clone()));
             self.player.clear_next();
             self._sc_resolve_task = Some(cx.spawn(async move |this, cx| {
                 let result = resolve_task.await;
@@ -731,7 +759,7 @@ impl PlaybackStore {
             })
         });
         self.load_waveform(&track, cx);
-        self.track = Some(track);
+        self.set_track(Some(track));
         self.sync_gapless_next(cx);
         cx.emit(PlaybackEvent::TrackChanged(id));
         cx.notify();
@@ -833,8 +861,8 @@ impl PlaybackStore {
             self.cast_playing = false;
             self.cast_status = PlayerStatus::default();
         }
-        self.track = None;
-        self.waveform = None;
+        self.set_track(None);
+        self.set_waveform(None);
         self.error = None;
         self.sc_preview = false;
         self.section = None;

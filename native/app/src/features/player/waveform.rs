@@ -45,6 +45,9 @@ pub struct ScrubPreview {
 #[derive(IntoElement)]
 pub struct WaveformStrip {
     pub waveform: Option<Arc<Waveform>>,
+    /// Motion-clock timestamp when `waveform` became available, so restoring a minimized window
+    /// does not replay a stale appear sweep for a track that started earlier.
+    pub waveform_arrived_at: Option<f64>,
     pub progress: f32,
     pub markers: Entity<MarkerLayer>,
     pub comments: Entity<CommentLayer>,
@@ -148,7 +151,13 @@ impl RenderOnce for WaveformStrip {
         let waveform = self.waveform.filter(|waveform| !waveform.is_empty());
         let loading = self.has_track && self.loading;
         let waveform_track = waveform.as_ref().and(self.track_id.as_deref());
-        let motion = waveform_motion::frame(waveform_track, loading, window, cx);
+        let motion = waveform_motion::frame(
+            waveform_track,
+            self.waveform_arrived_at,
+            loading,
+            window,
+            cx,
+        );
         let pulse = !crate::widgets::motion::reduced(cx);
         let placeholders = motion
             .placeholders

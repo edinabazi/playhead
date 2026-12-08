@@ -199,7 +199,7 @@ impl PlaybackStore {
         let range = self.marker_range_for(&track, cx);
         self.marker_end_seen = range.end;
         self.marker_end_armed = range.should_arm_end(0.0);
-        self.track = Some(track);
+        self.set_track(Some(track));
         self.sync_gapless_next(cx);
         cx.emit(PlaybackEvent::TrackChanged(id));
         cx.notify();

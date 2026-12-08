@@ -43,92 +43,110 @@ fn ease_out(t: f64) -> f32 {
     Transition::duration(1.0).progress(t.clamp(0.0, 1.0), 0.0) as f32
 }
 
+impl WaveState {
+    fn advance(
+        &mut self,
+        waveform_track: Option<&str>,
+        arrived_at: Option<f64>,
+        loading: bool,
+        now: f64,
+        animate: bool,
+    ) -> (WaveFrame, bool) {
+        let has_waveform = waveform_track.is_some();
+        let fade = if animate { FADE } else { 0.0 };
+        let arrived = waveform_track.is_some_and(|id| self.shown_track.as_deref() != Some(id));
+        if arrived {
+            let placeholder = self.shown.take();
+            let start = arrived_at.unwrap_or(now).min(now);
+            if animate && now - start < sweep::LENGTH {
+                // Sweep in every track's waveform (cached or freshly decoded); if a cache hit beat
+                // the loading frame, sweep across the quiet skeleton bars so the right side never
+                // flashes empty. Anchoring to `arrived_at` ensures a waveform decoded while the
+                // window was minimized or hidden is already settled when the window is restored.
+                self.sweep = Some((start, Some(placeholder.is_some_and(|(key, _)| key))));
+                self.leaving = None;
+            } else {
+                self.sweep = None;
+                self.leaving = None;
+            }
+        }
+        if !has_waveform {
+            self.sweep = None;
+            match self.shown {
+                Some((key, _)) if key == loading => {}
+                Some((key, _)) => {
+                    // `mode="wait"`: the old one fades out before the new one fades in.
+                    self.leaving = Some((key, now));
+                    self.shown = Some((loading, now + fade));
+                }
+                None => self.shown = Some((loading, now)),
+            }
+        }
+        self.shown_track = waveform_track.map(str::to_string);
+        if self.leaving.is_some_and(|(_, at)| now - at >= fade) {
+            self.leaving = None;
+        }
+        if self.sweep.is_some_and(|(at, _)| now - at >= sweep::LENGTH) {
+            self.sweep = None;
+        }
+        let (swept, shown, leaving) = (self.sweep, self.shown, self.leaving);
+        let done = 1.0 + sweep::SOFT;
+        let front = swept.map_or(done, |(at, _)| sweep::front(now - at));
+        let fade_in = |at: f64| {
+            if fade == 0.0 {
+                1.0
+            } else {
+                ease_out((now - at) / fade)
+            }
+        };
+        let mut placeholders = Vec::new();
+        if let Some((key, at)) = leaving {
+            placeholders.push((key, 1.0 - fade_in(at), None));
+        }
+        if let Some((_, Some(key))) = swept {
+            placeholders.push((key, 1.0, Some(front)));
+        }
+        if let Some((key, at)) = shown.filter(|_| !has_waveform) {
+            placeholders.push((key, fade_in(at), None));
+        }
+        let pulsing = placeholders.iter().any(|(loading, ..)| *loading) && animate;
+        let fading = leaving.is_some() || shown.is_some_and(|(_, at)| now - at < fade);
+        let needs_frame = front < done || pulsing || fading;
+        let frame = WaveFrame {
+            front,
+            placeholders: if animate {
+                placeholders
+            } else {
+                placeholders
+                    .into_iter()
+                    .map(|(key, _, front)| (key, 1.0, front))
+                    .collect()
+            },
+            now,
+        };
+        (frame, needs_frame)
+    }
+}
+
 pub fn frame(
     waveform_track: Option<&str>,
+    arrived_at: Option<f64>,
     loading: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> WaveFrame {
-    let has_waveform = waveform_track.is_some();
     let state = window.use_keyed_state(ElementId::Name("waveform-motion".into()), cx, |_, _| {
         WaveState::default()
     });
     let now = motion::now();
     let animate = !motion::reduced(cx);
-    let fade = if animate { FADE } else { 0.0 };
-    let state = state.update(cx, |state, _| {
-        let arrived = waveform_track.is_some_and(|id| state.shown_track.as_deref() != Some(id));
-        if arrived {
-            let placeholder = state.shown.take();
-            if animate {
-                // Sweep in every track's waveform (cached or freshly decoded); if a cache hit beat
-                // the loading frame, sweep across the quiet skeleton bars so the right side never
-                // flashes empty.
-                state.sweep = Some((now, Some(placeholder.is_some_and(|(key, _)| key))));
-                state.leaving = None;
-            } else {
-                state.sweep = None;
-                state.leaving = placeholder.map(|(key, _)| (key, now));
-            }
-        }
-        if !has_waveform {
-            state.sweep = None;
-            match state.shown {
-                Some((key, _)) if key == loading => {}
-                Some((key, _)) => {
-                    // `mode="wait"`: the old one fades out before the new one fades in.
-                    state.leaving = Some((key, now));
-                    state.shown = Some((loading, now + fade));
-                }
-                None => state.shown = Some((loading, now)),
-            }
-        }
-        state.shown_track = waveform_track.map(str::to_string);
-        if state.leaving.is_some_and(|(_, at)| now - at >= fade) {
-            state.leaving = None;
-        }
-        if state.sweep.is_some_and(|(at, _)| now - at >= sweep::LENGTH) {
-            state.sweep = None;
-        }
-        (state.sweep, state.shown, state.leaving)
+    let (frame, needs_frame) = state.update(cx, |state, _| {
+        state.advance(waveform_track, arrived_at, loading, now, animate)
     });
-    let (swept, shown, leaving) = state;
-    let done = 1.0 + sweep::SOFT;
-    let front = swept.map_or(done, |(at, _)| sweep::front(now - at));
-    let fade_in = |at: f64| {
-        if fade == 0.0 {
-            1.0
-        } else {
-            ease_out((now - at) / fade)
-        }
-    };
-    let mut placeholders = Vec::new();
-    if let Some((key, at)) = leaving {
-        placeholders.push((key, 1.0 - fade_in(at), None));
-    }
-    if let Some((_, Some(key))) = swept {
-        placeholders.push((key, 1.0, Some(front)));
-    }
-    if let Some((key, at)) = shown.filter(|_| !has_waveform) {
-        placeholders.push((key, fade_in(at), None));
-    }
-    let pulsing = placeholders.iter().any(|(loading, ..)| *loading) && animate;
-    let fading = leaving.is_some() || shown.is_some_and(|(_, at)| now - at < fade);
-    if front < done || pulsing || fading {
+    if needs_frame {
         window.request_animation_frame();
     }
-    WaveFrame {
-        front,
-        placeholders: if animate {
-            placeholders
-        } else {
-            placeholders
-                .into_iter()
-                .map(|(key, _, front)| (key, 1.0, front))
-                .collect()
-        },
-        now,
-    }
+    frame
 }
 
 const SKELETON: [f32; 64] = [
@@ -178,4 +196,61 @@ pub fn placeholder(
                         .bg(theme::alpha(theme::ink(), 0.25 * alpha as f32 * gone_alpha))
                 })),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_waveform_sweeps_in_from_arrival() {
+        let mut state = WaveState::default();
+        let (frame, needs_frame) = state.advance(Some("a"), Some(10.0), false, 10.01, true);
+        let done = 1.0 + sweep::SOFT;
+        assert!(frame.front < done);
+        assert!(needs_frame);
+        assert_eq!(frame.placeholders.len(), 1);
+    }
+
+    #[test]
+    fn waveform_arrived_while_minimized_skips_stale_sweep() {
+        let mut state = WaveState::default();
+        // Track A rendered normally and finished sweeping.
+        state.advance(Some("a"), Some(1.0), false, 1.0, true);
+        let (settled, needs_frame) = state.advance(Some("a"), Some(1.0), false, 2.0, true);
+        let done = 1.0 + sweep::SOFT;
+        assert_eq!(settled.front, done);
+        assert!(!needs_frame);
+
+        // Window is minimized; track B starts and its waveform arrives at t = 10.0.
+        // Window is restored at t = 40.0 — waveform should already be rendered.
+        let (restored, needs_frame) = state.advance(Some("b"), Some(10.0), false, 40.0, true);
+        assert_eq!(restored.front, done);
+        assert!(!needs_frame);
+        assert!(restored.placeholders.is_empty());
+    }
+
+    #[test]
+    fn waveform_restored_mid_sweep_resumes_from_elapsed_time() {
+        let mut state = WaveState::default();
+        state.advance(Some("a"), Some(1.0), false, 2.0, true);
+
+        let mid_time = 10.0 + sweep::LENGTH * 0.5;
+        let (frame, needs_frame) = state.advance(Some("b"), Some(10.0), false, mid_time, true);
+        let expected = sweep::front(sweep::LENGTH * 0.5);
+        assert!((frame.front - expected).abs() < 1e-4);
+        assert!(needs_frame);
+    }
+
+    #[test]
+    fn stale_arrival_clears_previous_loading_placeholder() {
+        let mut state = WaveState::default();
+        // Window minimized while loading track A.
+        state.advance(None, None, true, 1.0, true);
+        // Track B waveform arrived at t = 10.0; window restored at t = 40.0.
+        let (restored, needs_frame) = state.advance(Some("b"), Some(10.0), false, 40.0, true);
+        assert_eq!(restored.front, 1.0 + sweep::SOFT);
+        assert!(!needs_frame);
+        assert!(restored.placeholders.is_empty());
+    }
 }

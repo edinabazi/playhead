@@ -40,6 +40,7 @@ pub struct NowPlayingActions {
 #[derive(IntoElement)]
 pub struct NowPlaying {
     pub track: Option<LibraryTrack>,
+    pub track_changed_at: Option<f64>,
     pub favorite: bool,
     /// Names of the tags holding the track; three show, then `+N`.
     pub tags: Vec<String>,
@@ -62,7 +63,7 @@ impl RenderOnce for NowPlaying {
             track: self.track,
             tags: self.tags,
         };
-        let frame = swap::frame(shown, window, cx);
+        let frame = swap::frame(shown, self.track_changed_at, window, cx);
         let NowPlayingActions {
             reveal,
             sound,

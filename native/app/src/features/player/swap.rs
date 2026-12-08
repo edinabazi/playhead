@@ -36,7 +36,45 @@ pub struct Frame {
     pub now: f64,
 }
 
-pub fn frame(shown: Shown, window: &mut Window, cx: &mut App) -> Frame {
+impl SwapState {
+    fn advance(
+        &mut self,
+        shown: Shown,
+        changed_at: Option<f64>,
+        now: f64,
+        reduced: bool,
+    ) -> Frame {
+        if self.current.key() != shown.key() {
+            let start = changed_at.unwrap_or(now).min(now);
+            let swap = (!reduced)
+                .then(|| TrackSwap::start(start, false))
+                .filter(|swap| !swap.is_done(now));
+            if let Some(swap) = swap {
+                let old = std::mem::replace(&mut self.current, shown);
+                self.previous = Some(old);
+                self.swap = Some(swap);
+            } else {
+                self.current = shown;
+                self.previous = None;
+                self.swap = None;
+            }
+        } else {
+            self.current = shown;
+        }
+        if reduced || self.swap.as_ref().is_some_and(|swap| swap.is_done(now)) {
+            self.swap = None;
+            self.previous = None;
+        }
+        Frame {
+            current: self.current.clone(),
+            previous: self.previous.clone(),
+            swap: self.swap.clone(),
+            now,
+        }
+    }
+}
+
+pub fn frame(shown: Shown, changed_at: Option<f64>, window: &mut Window, cx: &mut App) -> Frame {
     let initial = shown.clone();
     let state = window.use_keyed_state(ElementId::Name("now-playing".into()), cx, |_, _| {
         SwapState {
@@ -47,33 +85,52 @@ pub fn frame(shown: Shown, window: &mut Window, cx: &mut App) -> Frame {
     });
     let now = motion::now();
     let reduced = motion::reduced(cx);
-    let state = state.update(cx, |state, _| {
-        if state.current.key() != shown.key() {
-            if reduced {
-                state.current = shown;
-                state.previous = None;
-                state.swap = None;
-            } else {
-                let old = std::mem::replace(&mut state.current, shown);
-                state.previous = Some(old);
-                state.swap = Some(TrackSwap::start(now, false));
-            }
-        } else {
-            state.current = shown;
-        }
-        if reduced || state.swap.as_ref().is_some_and(|swap| swap.is_done(now)) {
-            state.swap = None;
-            state.previous = None;
-        }
-        state.clone()
+    let frame = state.update(cx, |state, _| {
+        state.advance(shown, changed_at, now, reduced)
     });
-    if state.swap.is_some() {
+    if frame.swap.is_some() {
         window.request_animation_frame();
     }
-    Frame {
-        current: state.current,
-        previous: state.previous,
-        swap: state.swap,
-        now,
+    frame
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown(id: &str) -> Shown {
+        Shown {
+            track: Some(LibraryTrack {
+                id: id.into(),
+                ..Default::default()
+            }),
+            tags: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn fresh_track_change_animates_swap() {
+        let mut state = SwapState {
+            current: shown("a"),
+            previous: None,
+            swap: None,
+        };
+        let frame = state.advance(shown("b"), Some(10.0), 10.01, false);
+        assert!(frame.swap.is_some());
+        assert_eq!(frame.previous.as_ref().and_then(|s| s.key()), Some("a"));
+        assert_eq!(frame.current.key(), Some("b"));
+    }
+
+    #[test]
+    fn stale_track_change_while_window_hidden_skips_swap() {
+        let mut state = SwapState {
+            current: shown("a"),
+            previous: None,
+            swap: None,
+        };
+        let frame = state.advance(shown("b"), Some(10.0), 40.0, false);
+        assert!(frame.swap.is_none());
+        assert!(frame.previous.is_none());
+        assert_eq!(frame.current.key(), Some("b"));
     }
 }
