@@ -16,7 +16,7 @@ use super::host::Placement;
 use super::item::{self, Look};
 use super::presence::Presence;
 use crate::theme::{self, TextStyle, TypeStyled};
-use crate::widgets::motion::now;
+use crate::widgets::motion::{self, now};
 
 /// A shortcut beside an item's label, and how close a menu may come to the window's edge.
 const DETAIL_TEXT: f32 = 10.0;
@@ -119,6 +119,9 @@ impl MenuView {
     /// Starts the exit; `false` when the menu has none and is gone at once.
     pub(super) fn start_exit(&mut self, cx: &mut Context<Self>) -> bool {
         cx.notify();
+        if motion::reduced(cx) {
+            return false;
+        }
         let motion = self.motion;
         self.presence
             .get_or_insert_with(|| Presence::enter(MenuMotion::None, false, now()))
@@ -127,7 +130,7 @@ impl MenuView {
 
     /// Brings tints and checks in line with the items: lit when active or checked, checks drawn
     /// in (but not on the first frame) and out.
-    pub(super) fn sync(&mut self, spec: &MenuSpec, now: f64) {
+    pub(super) fn sync(&mut self, spec: &MenuSpec, now: f64, reduced: bool) {
         let count = spec.item_count();
         for index in 0..count {
             let Some(item) = spec.nth_item(index) else {
@@ -139,6 +142,7 @@ impl MenuView {
                 0.0
             };
             match self.tints.get_mut(index) {
+                Some(tint) if reduced => tint.set(lit),
                 Some(tint) => tint.animate_to(lit, now),
                 None => self.tints.push(Animated::new(lit, tint())),
             }
@@ -147,7 +151,11 @@ impl MenuView {
             match self.checks.get_mut(index) {
                 Some((was, check)) if *was != item.checked => {
                     *was = item.checked;
-                    if item.checked {
+                    if reduced {
+                        *check = item
+                            .checked
+                            .then(|| Animated::new(1.0, Transition::duration(0.0)));
+                    } else if item.checked {
                         let ease = Transition::tween(0.08, CubicBezier::EASE_OUT);
                         *check = Some(Animated::enter(0.0, 1.0, now, ease));
                     } else if let Some(check) = check {

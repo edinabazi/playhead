@@ -11,7 +11,7 @@ use super::entry::MenuSpec;
 use super::view::MenuView;
 use super::{Confirm, Dismiss, SelectFirst, SelectLast, SelectNext, SelectPrevious, CONTEXT};
 use crate::theme;
-use crate::widgets::motion::now;
+use crate::widgets::motion::{self, now};
 use crate::window::no_drag;
 use playhead_model::motion::Rect;
 
@@ -122,12 +122,18 @@ impl MenuView {
 impl Render for MenuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now();
+        let reduced = motion::reduced(cx);
         let spec = (self.build)(cx);
-        self.sync(&spec, now);
+        self.sync(&spec, now, reduced);
         let origin = self.origin(&spec, window);
         if self.presence.is_none() {
             let above = origin.as_ref().is_some_and(|origin| origin.above);
-            self.presence = Some(super::presence::Presence::enter(self.motion, above, now));
+            let menu_motion = if reduced {
+                super::entry::MenuMotion::None
+            } else {
+                self.motion
+            };
+            self.presence = Some(super::presence::Presence::enter(menu_motion, above, now));
         }
         let (y, opacity, exited) = self
             .presence

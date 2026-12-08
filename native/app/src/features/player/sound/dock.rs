@@ -105,6 +105,12 @@ impl SoundDock {
             return;
         };
         self.closes += 1;
+        if motion::reduced(cx) {
+            self.leaving = None;
+            cx.emit(DockEvent::Closed);
+            cx.notify();
+            return;
+        }
         let close = self.closes;
         self.leaving = Some((panel, close));
         cx.emit(DockEvent::Closed);
@@ -175,6 +181,11 @@ impl Render for SoundDock {
             COLUMN
         };
         if let Some(panel) = self.panel.clone() {
+            if motion::reduced(cx) {
+                return card(panel, floating)
+                    .w(px(following.unwrap_or(column)))
+                    .into_any_element();
+            }
             return motion::together(
                 card(panel, floating),
                 "sound-dock-in",

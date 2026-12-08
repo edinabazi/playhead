@@ -21,8 +21,7 @@ pub fn animation(transition: Transition) -> Animation {
         .with_easing(move |t| transition.progress(f64::from(t) * length, 0.0) as f32)
 }
 
-/// The app's Reduce motion setting. Framer's `MotionConfig reducedMotion="always"` makes
-/// positions, sizes and transforms instant while opacity and colour still animate.
+/// The app's Reduce motion setting: when enabled, transitions and fades complete immediately.
 #[derive(Default)]
 struct ReduceMotion(bool);
 
@@ -37,31 +36,26 @@ pub fn reduced(cx: &gpui_kit::App) -> bool {
         .is_some_and(|reduce| reduce.0)
 }
 
-/// One property's motion in [`together`]: its transition, how late it starts (Framer's `delay`
-/// and `delayChildren`), and whether it moves something (instant under Reduce motion).
+/// One property's motion in [`together`]: its transition and how late it starts (Framer's `delay`
+/// and `delayChildren`). Instant under Reduce motion.
 #[derive(Clone, Copy, Debug)]
 pub struct Track {
     transition: Transition,
     delay: f64,
-    movement: bool,
 }
 
 impl Track {
-    /// A colour or opacity change, which still animates under Reduce motion.
+    /// A colour or opacity change.
     pub fn fade(transition: Transition) -> Self {
         Self {
             transition,
             delay: 0.0,
-            movement: false,
         }
     }
 
-    /// A position, size or transform change: instant under Reduce motion.
+    /// A position, size or transform change.
     pub fn movement(transition: Transition) -> Self {
-        Self {
-            movement: true,
-            ..Self::fade(transition)
-        }
+        Self::fade(transition)
     }
 
     pub fn delayed(self, delay: f64) -> Self {
@@ -69,7 +63,7 @@ impl Track {
     }
 
     fn length(&self, reduced: bool) -> f64 {
-        if reduced && self.movement {
+        if reduced {
             0.0
         } else {
             self.delay + self.transition.length(0.0)
@@ -77,7 +71,7 @@ impl Track {
     }
 
     fn progress(&self, elapsed: f64, reduced: bool) -> f32 {
-        if reduced && self.movement {
+        if reduced {
             return 1.0;
         }
         let elapsed = elapsed - self.delay;
@@ -160,6 +154,7 @@ mod tests {
         let rise = Track::movement(Transition::duration(0.3));
         assert_eq!(rise.progress(0.0, true), 1.0);
         assert_eq!(rise.length(true), 0.0);
-        assert_eq!(fade.progress(0.05, true), 0.0);
+        assert_eq!(fade.progress(0.05, true), 1.0);
+        assert_eq!(fade.length(true), 0.0);
     }
 }

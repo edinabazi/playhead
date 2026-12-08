@@ -448,6 +448,6 @@ impl Render for SettingsDialog {
                 )
             })
             .child(dialog_motion::panel_motion(panel, dialog, exiting, cx));
-        deferred(dialog_motion::overlay_motion(backdrop, dialog, exiting)).with_priority(2)
+        deferred(dialog_motion::overlay_motion(backdrop, dialog, exiting, cx)).with_priority(2)
     }
 }

@@ -346,7 +346,7 @@ impl Render for QueuePanel {
                         motion::UP_NEXT_DELAY,
                         cx,
                     ));
-                motion::content_fade(content, mounts)
+                motion::content_fade(content, mounts, cx)
             }
         };
         // `no-drag`: the sidebar around it moves the window, rows here drag instead.

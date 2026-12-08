@@ -108,6 +108,10 @@ impl ToastStore {
     }
 
     pub fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) {
+        if crate::widgets::motion::reduced(cx) {
+            self.remove(id, cx);
+            return;
+        }
         let Some(item) = self.items.iter_mut().find(|item| item.id == id) else {
             return;
         };

@@ -74,7 +74,7 @@ pub fn modal(
             backdrop.on_mouse_down(MouseButton::Left, move |_, window, cx| on_close(window, cx))
         })
         .child(dialog_motion::panel_motion(card, dialog, exiting, cx));
-    deferred(dialog_motion::overlay_motion(backdrop, dialog, exiting))
+    deferred(dialog_motion::overlay_motion(backdrop, dialog, exiting, cx))
         .with_priority(2)
         .into_any_element()
 }

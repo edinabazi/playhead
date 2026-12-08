@@ -6,7 +6,7 @@ use playhead_model::menu_position::submenu_opens_left;
 use playhead_model::proximity;
 
 use super::view::{MenuView, OpenSubmenu};
-use crate::widgets::motion::now;
+use crate::widgets::motion::{self, now};
 
 /// The renderer sizes the side check for a `w-52` submenu.
 const SUBMENU_WIDTH: f32 = 208.0;
@@ -37,13 +37,21 @@ impl MenuView {
             return;
         };
         self.active = Some(index);
-        self.highlight.show(rect, now());
+        if motion::reduced(cx) {
+            self.highlight.snap(rect);
+        } else {
+            self.highlight.show(rect, now());
+        }
         cx.notify();
     }
 
     fn leave(&mut self, cx: &mut Context<Self>) {
         self.active = None;
-        self.highlight.hide(now());
+        if motion::reduced(cx) {
+            self.highlight.clear();
+        } else {
+            self.highlight.hide(now());
+        }
         cx.notify();
     }
 

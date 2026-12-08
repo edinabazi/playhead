@@ -163,6 +163,9 @@ fn toast(item: &ToastItem) -> AnyElement {
 fn animated(item: &ToastItem, has_above: bool, cx: &App) -> AnyElement {
     let shift = estimated_height(&item.kind) + theme::SPACE_3;
     let body = div().relative().child(toast(item));
+    if motion::reduced(cx) {
+        return body.into_any_element();
+    }
     if item.exiting {
         let tracks = vec![
             Track::movement(theme::curves::quick()),

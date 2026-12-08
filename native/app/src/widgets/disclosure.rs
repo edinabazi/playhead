@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, prelude::*, px, Animation, AnimationExt, AnyElement, App, ElementId, IntoElement,
+    div, prelude::*, px, AnimationExt, AnyElement, App, ElementId, IntoElement,
     SharedString, Styled,
 };
 use playhead_model::motion::{CubicBezier, Transition};
@@ -45,7 +45,11 @@ impl Disclosure {
         body: impl IntoElement,
         cx: &App,
     ) -> Option<AnyElement> {
-        let animating = self.animating();
+        let animating = if motion::reduced(cx) {
+            None
+        } else {
+            self.animating()
+        };
         if !open && animating.is_none() {
             return None;
         }
@@ -63,11 +67,8 @@ impl Disclosure {
         let Some(count) = animating else {
             return Some(clip.into_any_element());
         };
-        let animation = if motion::reduced(cx) {
-            Animation::new(std::time::Duration::from_millis(1))
-        } else {
-            motion::animation(Transition::tween(LENGTH, CubicBezier(0.22, 1.0, 0.36, 1.0)))
-        };
+        let animation =
+            motion::animation(Transition::tween(LENGTH, CubicBezier(0.22, 1.0, 0.36, 1.0)));
         let height = self.height.clone();
         Some(
             clip.with_animation(

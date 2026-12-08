@@ -43,6 +43,9 @@ fn rise<E>(
 where
     E: IntoElement + Styled + 'static,
 {
+    if motion::reduced(cx) {
+        return element.into_any_element();
+    }
     let tracks = vec![
         Track::movement(moves).delayed(delay),
         Track::fade(Transition::duration(fade)).delayed(delay),
@@ -74,7 +77,14 @@ pub fn empty<E: IntoElement + Styled + 'static>(element: E, key: u64, cx: &App) 
 }
 
 /// The content wrapper's fade.
-pub fn content_fade<E: IntoElement + Styled + 'static>(element: E, key: u64) -> AnyElement {
+pub fn content_fade<E: IntoElement + Styled + 'static>(
+    element: E,
+    key: u64,
+    cx: &App,
+) -> AnyElement {
+    if motion::reduced(cx) {
+        return element.into_any_element();
+    }
     element
         .with_animation(
             id("queue-content", key),

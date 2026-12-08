@@ -57,6 +57,7 @@ impl MetadataDialog {
                 .child(dialog_motion::panel_motion(card, dialog, false, cx)),
             dialog,
             false,
+            cx,
         ))
         .with_priority(3)
     }

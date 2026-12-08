@@ -118,16 +118,21 @@ impl Render for TooltipView {
             )
             .blur_radius(px(theme::SHADOW_OVERLAY_BLUR / 2.0))])
             .child(text);
-        let pill = motion::together(
-            pill,
-            "tooltip-in",
-            vec![Track::movement(spring), Track::fade(spring)],
-            cx,
-            move |pill, index, p| match index {
-                0 => pill.top(px(rise * (1.0 - p))),
-                _ => pill.opacity(p.clamp(0.0, 1.0)),
-            },
-        );
+        let pill = if motion::reduced(cx) {
+            pill.into_any_element()
+        } else {
+            motion::together(
+                pill,
+                "tooltip-in",
+                vec![Track::movement(spring), Track::fade(spring)],
+                cx,
+                move |pill, index, p| match index {
+                    0 => pill.top(px(rise * (1.0 - p))),
+                    _ => pill.opacity(p.clamp(0.0, 1.0)),
+                },
+            )
+            .into_any_element()
+        };
         anchored()
             .position(at)
             .anchor(anchor)

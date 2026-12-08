@@ -63,6 +63,16 @@ impl PlayheadApp {
             if open.closing {
                 return;
             }
+            if crate::widgets::motion::reduced(cx) {
+                this.dialogs.retain(|open| open.id != id);
+                dialog_motion::set_exiting(id, false, cx);
+                match this.dialogs.iter().rev().find(|open| !open.closing) {
+                    Some(below) => window.focus(&below.focus, cx),
+                    None => window.focus(&this.focus, cx),
+                }
+                cx.notify();
+                return;
+            }
             // `AnimatePresence`: the dialog stays until its exit has played.
             open.closing = true;
             dialog_motion::set_exiting(id, true, cx);

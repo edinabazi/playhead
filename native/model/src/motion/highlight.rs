@@ -34,6 +34,17 @@ impl Glow {
         }
     }
 
+    fn settled(rect: Rect) -> Self {
+        let spring = Transition::fast();
+        Self {
+            left: Animated::new(rect.left, spring),
+            top: Animated::new(rect.top, spring),
+            width: Animated::new(rect.width, spring),
+            height: Animated::new(rect.height, spring),
+            opacity: Animated::new(1.0, fade_in()),
+        }
+    }
+
     fn rect(&self, now: f64) -> Rect {
         Rect {
             left: self.left.value(now),
@@ -92,6 +103,18 @@ impl Highlight {
             glow.opacity.animate_with(0.0, now, fade_out());
             self.leaving.push(glow);
         }
+    }
+
+    /// Jumps straight to `rect` without fading or gliding (Reduce motion).
+    pub fn snap(&mut self, rect: Rect) {
+        self.leaving.clear();
+        self.current = Some(Glow::settled(rect));
+    }
+
+    /// Clears the highlight immediately without fading out (Reduce motion).
+    pub fn clear(&mut self) {
+        self.current = None;
+        self.leaving.clear();
     }
 
     pub fn is_shown(&self) -> bool {
@@ -153,5 +176,19 @@ mod tests {
         assert!(frames[0].1 > 0.0 && frames[0].1 < 1.0);
         assert_eq!(frames[1].0, row(80.0));
         assert_eq!(highlight.frames(1.2).len(), 1);
+    }
+
+    #[test]
+    fn snap_and_clear_are_instant() {
+        let mut highlight = Highlight::default();
+        highlight.snap(row(4.0));
+        assert_eq!(highlight.frames(0.0), vec![(row(4.0), 1.0)]);
+        assert!(!highlight.is_animating(0.0));
+        highlight.snap(row(41.5));
+        assert_eq!(highlight.frames(0.0), vec![(row(41.5), 1.0)]);
+        assert!(!highlight.is_animating(0.0));
+        highlight.clear();
+        assert!(highlight.frames(0.0).is_empty());
+        assert!(!highlight.is_animating(0.0));
     }
 }

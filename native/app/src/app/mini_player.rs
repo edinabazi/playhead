@@ -3,7 +3,7 @@
 //! or ⇧⌘M, gives the window back at the size it had.
 
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::{div, px, size, Context, ElementId, ParentElement, Styled, Window};
+use gpui_kit::{div, px, size, Context, ElementId, IntoElement, ParentElement, Styled, Window};
 
 use super::PlayheadApp;
 use crate::theme;
@@ -60,19 +60,24 @@ impl PlayheadApp {
         let Ok(views) = &self.views else {
             return root;
         };
-        let body = motion::together(
-            div().relative().child(views.pocket.clone()),
-            ElementId::NamedInteger("mini-player-in".into(), self.mini_anim_gen),
-            vec![
-                Track::movement(theme::curves::settle()),
-                Track::fade(theme::curves::quick()),
-            ],
-            cx,
-            |el, index, p| match index {
-                0 => el.top(px(8.0 * (1.0 - p))),
-                _ => el.opacity(p.clamp(0.0, 1.0)),
-            },
-        );
+        let body = if motion::reduced(cx) {
+            div().relative().child(views.pocket.clone()).into_any_element()
+        } else {
+            motion::together(
+                div().relative().child(views.pocket.clone()),
+                ElementId::NamedInteger("mini-player-in".into(), self.mini_anim_gen),
+                vec![
+                    Track::movement(theme::curves::settle()),
+                    Track::fade(theme::curves::quick()),
+                ],
+                cx,
+                |el, index, p| match index {
+                    0 => el.top(px(8.0 * (1.0 - p))),
+                    _ => el.opacity(p.clamp(0.0, 1.0)),
+                },
+            )
+            .into_any_element()
+        };
         let expand = frame::no_drag(div())
             .absolute()
             .top(px(EXPAND_INSET))

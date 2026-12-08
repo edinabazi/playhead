@@ -64,10 +64,13 @@ fn id(name: &'static str, dialog: EntityId) -> ElementId {
 }
 
 /// The scrim: opacity 0 → 1, and back to 0 when exiting.
-pub fn overlay_motion<E>(backdrop: E, dialog: EntityId, exiting: bool) -> AnyElement
+pub fn overlay_motion<E>(backdrop: E, dialog: EntityId, exiting: bool, cx: &App) -> AnyElement
 where
     E: IntoElement + Styled + 'static,
 {
+    if motion::reduced(cx) {
+        return backdrop.into_any_element();
+    }
     let (name, from, to) = if exiting {
         ("dialog-overlay-out", 1.0, 0.0)
     } else {
@@ -87,6 +90,9 @@ pub fn panel_motion<E>(panel: E, dialog: EntityId, exiting: bool, cx: &App) -> A
 where
     E: IntoElement + Styled + 'static,
 {
+    if motion::reduced(cx) {
+        return panel.into_any_element();
+    }
     let tracks = vec![Track::movement(rise()), Track::fade(fade())];
     if exiting {
         motion::together(

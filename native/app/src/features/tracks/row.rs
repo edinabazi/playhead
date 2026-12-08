@@ -104,7 +104,7 @@ impl TrackRow {
         // `TrackListRow.tsx`: inside the active row the number and the bars crossfade when
         // play/pause flips; the bars slide 3 px in from the left and out to the right.
         match self.play_swap {
-            Some((swap, at)) if motion::now() - at < SWAP_LENGTH => cell
+            Some((swap, at)) if !motion::reduced(cx) && motion::now() - at < SWAP_LENGTH => cell
                 .child(swap_layer(
                     content(!self.playing),
                     !self.playing,
