@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.0.0-beta.3
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### New
+
+- Play between named start and end markers in Settings › Playback ([#56](https://github.com/edinabazi/playhead/issues/56), thanks @wex288)
+- Added Disc metadata field to Smart Playlists ([#57](https://github.com/edinabazi/playhead/issues/57), thanks @wex288)
+- Added exact word match operators ("contains exact" and "doesn't contain exact") to Smart Playlists ([#58](https://github.com/edinabazi/playhead/issues/58), thanks @wex288)
+- SoundCloud preview-only tracks now play their 30-second preview with a label
+- Added this post-update "What's new" changelog modal (also available under Help › What's New)
+
+### Fixes
+
+- Play button no longer stays shrunken after clicking ([#52](https://github.com/edinabazi/playhead/issues/52), thanks @wex288)
+- Removed the layout jump at the end of the Levels panel hiding animation ([#53](https://github.com/edinabazi/playhead/issues/53), thanks @wex288)
+- "Jump to currently playing song" now jumps to the exact subfolder it started from ([#54](https://github.com/edinabazi/playhead/issues/54), thanks @wex288)
+- External ID3 tag and artwork edits now refresh automatically inside Playhead ([#55](https://github.com/edinabazi/playhead/issues/55), thanks @wex288)
+- Clicking the menu bar icon no longer brings a closed main window to the front ([#60](https://github.com/edinabazi/playhead/issues/60), thanks @wex288)
+- Fixed the menu bar panel footer occasionally rendering transparent ([#61](https://github.com/edinabazi/playhead/issues/61), thanks @wex288)
+- Editing a Smart Playlist's criteria now refreshes its track list immediately on save ([#62](https://github.com/edinabazi/playhead/issues/62), thanks @wex288)
+- Clicking an already-applied tag or playlist in a track's right-click menu now removes the track from it ([#63](https://github.com/edinabazi/playhead/issues/63), thanks @wex288)
+- "Add to Playlist → Create Playlist" and "Add Tag → Create Tag" now open the creation modal ([#64](https://github.com/edinabazi/playhead/issues/64), [#67](https://github.com/edinabazi/playhead/issues/67), thanks @wex288)
+- "Repeat All" now wraps back to the first track instead of replaying the last track ([#65](https://github.com/edinabazi/playhead/issues/65), thanks @wex288)
+- Volume sliders now keep dragging smoothly when the cursor leaves their bounds ([#66](https://github.com/edinabazi/playhead/issues/66), thanks @wex288)
+- Dragging the waveform playhead now previews the position and only seeks playback on release ([#68](https://github.com/edinabazi/playhead/issues/68), thanks @wex288)
+- "Open Playhead" in the menu bar panel now reliably brings the main window to the front ([#69](https://github.com/edinabazi/playhead/issues/69), thanks @wex288)
+
 ## 1.0.0-beta.2
 
 > **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
