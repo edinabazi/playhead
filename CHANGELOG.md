@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.0-beta.6
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### New
+
+- Nested **rule groups** (`Add group`) in Smart Playlists, so you can combine `Match any` groups (such as multiple genres) with `Match all` filters like Disc number, BPM, or Year ([#77](https://github.com/edinabazi/playhead/issues/77), thanks @wex288)
+
+### Fixes
+
+- Switched window hairline borders to translucent white/black so borders blend naturally over bright or colorful wallpapers on translucent macOS windows ([#75](https://github.com/edinabazi/playhead/issues/75), thanks @wex288)
+
 ## 1.0.0-beta.5
 
 > **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
