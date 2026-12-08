@@ -49,10 +49,12 @@ the draft release names its tag and commit, and GitHub creates the tag when you 
 
 ### Runners
 
-The macOS job runs on Avrea (`avrea-macos-latest-8-vcpu`, billed per minute; the Avrea GitHub app
-must stay installed on the repository). Set the repository variable `MAC_RUNNER` to `macos-latest`
-to build on GitHub's free runner instead. Everything else runs on GitHub's runners, free for this
-public repository. Caches are kept per branch, so the first run on a new ref is slow.
+The macOS and Windows jobs run on Avrea (`avrea-macos-latest-8-vcpu` and
+`avrea-windows-2025-8-vcpu`, billed per minute; the Avrea GitHub app must stay installed on the
+repository). Set the repository variables `MAC_RUNNER` to `macos-latest` or `WIN_RUNNER` to
+`windows-latest` to build on GitHub's free runners instead. Everything else runs on GitHub's
+runners, free for this public repository. Caches are kept per branch, so the first run on a new
+ref is slow.
 
 ## Playhead 0.4 (Electron, `main`)
 

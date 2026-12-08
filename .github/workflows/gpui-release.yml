@@ -210,7 +210,9 @@ jobs:
   build-win:
     needs: [meta, test]
     if: needs.meta.outputs.build_win == 'true'
-    runs-on: windows-latest
+    # An 8-vCPU Windows Server 2025 runner on Avrea, billed per minute. Set the repository
+    # variable WIN_RUNNER to windows-latest to build on GitHub again.
+    runs-on: ${{ vars.WIN_RUNNER || 'avrea-windows-2025-8-vcpu' }}
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
