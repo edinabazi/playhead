@@ -320,13 +320,12 @@ fn read_mix_info(client: &IAudioClient) -> Option<MixInfo> {
     Some(info)
 }
 
-/// Collects all candidate exclusive PCM formats accepted by `IsFormatSupported` in priority order.
+/// Builds all candidate exclusive PCM formats in priority order without calling into the driver.
 ///
-/// Returning every supported candidate (instead of only the first) lets `open_best_exclusive`
-/// fall through to the next layout if a buggy driver passes `IsFormatSupported` for e.g. 24-in-32
-/// but rejects it in `Initialize`.
-fn supported_formats(
-    client: &IAudioClient,
+/// `open_best_exclusive` probes them lazily with `IsFormatSupported` + `Initialize` so the first
+/// working format opens in a single driver round-trip, while still falling through if a driver
+/// passes `IsFormatSupported` for e.g. 24-in-32 and rejects it in `Initialize`.
+fn candidate_specs(
     mix: &MixInfo,
     source_rate: Option<u32>,
     auto_sample_rate: bool,
@@ -345,31 +344,19 @@ fn supported_formats(
         channel_layouts.push((1, 0x4)); // SPEAKER_FRONT_CENTER
     }
 
-    let mut supported = Vec::new();
+    let mut specs = Vec::new();
     for &rate in &rates {
         for &pcm in formats {
             for &(channels, mask) in &channel_layouts {
-                let spec = FormatSpec::extensible(rate, channels, pcm, mask);
-                let hr = unsafe {
-                    client.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, spec.as_ptr(), None)
-                };
-                if hr.0 == 0 {
-                    supported.push(spec);
-                }
+                specs.push(FormatSpec::extensible(rate, channels, pcm, mask));
             }
             // Some legacy drivers only accept plain WAVE_FORMAT_PCM for 16-bit or packed 24-bit.
             if matches!(pcm, ExclusivePcmFormat::I16 | ExclusivePcmFormat::I24Packed) {
-                let spec = FormatSpec::plain_pcm(rate, 2, pcm);
-                let hr = unsafe {
-                    client.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, spec.as_ptr(), None)
-                };
-                if hr.0 == 0 {
-                    supported.push(spec);
-                }
+                specs.push(FormatSpec::plain_pcm(rate, 2, pcm));
             }
         }
     }
-    supported
+    specs
 }
 
 /// Initializes an event-driven exclusive `IAudioClient`, automatically retrying once on
@@ -471,7 +458,8 @@ fn classify_init_error(error: windows::core::Error) -> InitFailure {
     }
 }
 
-/// Tries each `IsFormatSupported` candidate until `IAudioClient::Initialize` succeeds.
+/// Lazily probes each candidate with `IsFormatSupported` and stops on the first one that
+/// initializes cleanly in WASAPI Exclusive mode.
 fn open_best_exclusive(
     device: &IMMDevice,
     initial_client: IAudioClient,
@@ -481,11 +469,23 @@ fn open_best_exclusive(
     let mut last_error = "No supported WASAPI Exclusive PCM format for this track".to_string();
 
     for &spec in candidates {
-        let active = match client.take() {
+        let probe = match client.as_ref() {
             Some(c) => c,
-            None => unsafe { device.Activate(CLSCTX_ALL, None) }.map_err(|e| {
-                ExclusiveOpenError::Unavailable(format!("IMMDevice::Activate failed: {e}"))
-            })?,
+            None => {
+                let fresh: IAudioClient = unsafe { device.Activate(CLSCTX_ALL, None) }.map_err(
+                    |e| ExclusiveOpenError::Unavailable(format!("IMMDevice::Activate failed: {e}")),
+                )?;
+                client.insert(fresh)
+            }
+        };
+        let hr = unsafe {
+            probe.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, spec.as_ptr(), None)
+        };
+        if hr.0 != 0 {
+            continue;
+        }
+        let Some(active) = client.take() else {
+            continue;
         };
         match initialize_exclusive(device, active, &spec) {
             Ok((initialized, buffer_frames)) => return Ok((initialized, buffer_frames, spec)),
@@ -578,7 +578,7 @@ fn setup_worker(
     let mix = read_mix_info(&client)
         .ok_or_else(|| ExclusiveOpenError::Unavailable("GetMixFormat failed".into()))?;
 
-    let candidates = supported_formats(&client, &mix, source_rate, auto_sample_rate, dop);
+    let candidates = candidate_specs(&mix, source_rate, auto_sample_rate, dop);
     if candidates.is_empty() {
         return Err(ExclusiveOpenError::Unavailable(
             "No supported WASAPI Exclusive PCM format for this track".into(),
