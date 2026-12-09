@@ -619,10 +619,12 @@ impl Render for TrackList {
                 .into_any_element()
             }
         };
+        // The app draws this view cached, which lays its root out on its own rather than as a
+        // flex child: without a size it shrinks to the header and the rows get no height.
         div()
             .flex()
             .flex_col()
-            .flex_1()
+            .size_full()
             .min_h_0()
             .child(header)
             .child(body)

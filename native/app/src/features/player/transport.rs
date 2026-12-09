@@ -237,7 +237,9 @@ impl RenderOnce for Transport {
                                     if (f32::from(next) - f32::from(measure_slot.get())).abs() > 0.5
                                     {
                                         measure_slot.set(next);
-                                        window.refresh();
+                                        // `refresh` does nothing while a frame is being
+                                        // drawn; this fits the text to the new width next frame.
+                                        window.request_animation_frame();
                                     }
                                 },
                                 |_, _, _, _| {},

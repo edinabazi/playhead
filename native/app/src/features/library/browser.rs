@@ -220,15 +220,19 @@ impl LibraryBrowser {
 
 impl Render for LibraryBrowser {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        uniform_list(
-            "library-browser",
-            self.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                range.filter_map(|index| this.row(index, cx)).collect()
-            }),
+        // The app draws this view cached, which lays its root out on its own rather than as a
+        // flex child, so the list sits in a column that fills the slot and keeps its margins.
+        div().flex().flex_col().size_full().min_h_0().child(
+            uniform_list(
+                "library-browser",
+                self.len(),
+                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                    range.filter_map(|index| this.row(index, cx)).collect()
+                }),
+            )
+            .flex_1()
+            .mx(px(-theme::ROW_INSET))
+            .pb(px(theme::SIDEBAR_INSET)),
         )
-        .flex_1()
-        .mx(px(-theme::ROW_INSET))
-        .pb(px(theme::SIDEBAR_INSET))
     }
 }
