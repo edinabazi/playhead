@@ -228,6 +228,16 @@ pub fn spec(list: &Entity<TrackList>, state: &RowMenuState, cx: &App) -> MenuSpe
     menu
 }
 
+pub fn external_file_spec(path: String) -> MenuSpec {
+    MenuSpec::new(208.0).item(
+        MenuItem::new(Icon::FolderSearch, file_manager_label().to_string()).on_select(
+            move |_, cx| {
+                cx.reveal_path(std::path::Path::new(&path));
+            },
+        ),
+    )
+}
+
 fn file_manager_label() -> &'static str {
     if cfg!(target_os = "macos") {
         "Show in Finder"

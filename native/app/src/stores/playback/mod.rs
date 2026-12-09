@@ -36,6 +36,7 @@ mod open_files;
 mod phrases;
 mod queue_edits;
 
+pub use open_files::is_external_track_id;
 pub use queue_edits::QueuePosition;
 
 const POLL_ACTIVE: Duration = Duration::from_millis(33);
@@ -290,6 +291,7 @@ impl PlaybackStore {
             _open_files_task: None,
             _integrations_sub: integrations_observer,
         };
+        this.prune_external_session(cx);
         if !crate::platform::open_files::has_pending() {
             this.restore_session(cx);
         }
@@ -785,9 +787,12 @@ impl PlaybackStore {
         }
         self.wake_poll(cx);
         let id = track.id.clone();
+        let is_external = is_external_track_id(&id);
         self.library.update(cx, |library, cx| {
             library.update_session(cx, |shell| {
-                shell.settings.session.active_track_id = Some(id.clone());
+                if !is_external {
+                    shell.settings.session.active_track_id = Some(id.clone());
+                }
                 queue::set_active_track(&mut shell.settings.session.queue, &id);
             })
         });
@@ -1110,7 +1115,9 @@ impl PlaybackStore {
     /// Saves where the playing track is, when remembering positions is on (also on quit).
     pub fn remember_position(&mut self, cx: &mut Context<Self>) {
         let Some(track) = &self.track else { return };
-        if !self.shell(cx).settings.playback.remember_track_positions {
+        if is_external_track_id(&track.id)
+            || !self.shell(cx).settings.playback.remember_track_positions
+        {
             return;
         }
         let status = self.status();

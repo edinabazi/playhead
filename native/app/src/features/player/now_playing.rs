@@ -59,6 +59,10 @@ pub struct NowPlaying {
 impl RenderOnce for NowPlaying {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let has_track = self.track.is_some();
+        let in_library = self
+            .track
+            .as_ref()
+            .is_some_and(|t| !crate::stores::playback::is_external_track_id(&t.id));
         let shown = Shown {
             track: self.track,
             tags: self.tags,
@@ -95,7 +99,7 @@ impl RenderOnce for NowPlaying {
                     })
                     .child(cover_button(
                         track_info::cover(&frame),
-                        has_track,
+                        in_library,
                         reveal,
                         window,
                         cx,
@@ -158,7 +162,7 @@ impl RenderOnce for NowPlaying {
                     .child(
                         FavoriteHeart::new("player-favorite", self.favorite)
                             .tooltip_side(Side::Bottom)
-                            .disabled(!has_track)
+                            .disabled(!in_library)
                             .on_click(favorite),
                     ),
             )

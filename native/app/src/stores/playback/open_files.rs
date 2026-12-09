@@ -18,6 +18,15 @@ use playhead_model::records::LibraryTrack;
 
 use super::{LoadStart, PlaybackStore};
 
+/// Prefix for standalone audio files opened outside any library folder so they can be identified
+/// in O(1) across restarts and kept out of library-only actions and persisted session state.
+const EXTERNAL_TRACK_PREFIX: &str = "ext:";
+
+/// Returns whether `id` refers to a standalone outside-library file opened directly from the OS.
+pub fn is_external_track_id(id: &str) -> bool {
+    id.starts_with(EXTERNAL_TRACK_PREFIX)
+}
+
 /// Burst window for grouping multiple single-file launches from Windows Explorer (selecting N
 /// files and pressing Enter invokes `"Playhead.exe" "%1"` once per file within a few hundred ms).
 const BURST_WINDOW: Duration = Duration::from_millis(600);
@@ -28,6 +37,61 @@ enum ResolvedFile {
 }
 
 impl PlaybackStore {
+    /// Drops any ephemeral outside-library `"ext:"` entries left in the saved session from an
+    /// earlier run so restarts never carry dead queue rows or unresolvable active track IDs.
+    pub(super) fn prune_external_session(&self, cx: &mut Context<Self>) {
+        let needs_prune = {
+            let session = &self.shell(cx).settings.session;
+            session
+                .active_track_id
+                .as_deref()
+                .is_some_and(is_external_track_id)
+                || session
+                    .queue
+                    .items
+                    .iter()
+                    .any(|item| is_external_track_id(&item.track_id))
+                || session
+                    .queue
+                    .shuffled_items
+                    .iter()
+                    .any(|item| is_external_track_id(&item.track_id))
+        };
+        if !needs_prune {
+            return;
+        }
+        self.library.update(cx, |library, cx| {
+            library.update_session(cx, |shell| {
+                let session = &mut shell.settings.session;
+                if session
+                    .active_track_id
+                    .as_deref()
+                    .is_some_and(is_external_track_id)
+                {
+                    session.active_track_id = None;
+                }
+                session
+                    .queue
+                    .items
+                    .retain(|item| !is_external_track_id(&item.track_id));
+                session
+                    .queue
+                    .shuffled_items
+                    .retain(|item| !is_external_track_id(&item.track_id));
+                if let Some(active_id) = session.queue.active_item_id.as_deref() {
+                    let still_present = session
+                        .queue
+                        .items
+                        .iter()
+                        .any(|item| item.id == active_id);
+                    if !still_present {
+                        session.queue.active_item_id = None;
+                    }
+                }
+            })
+        });
+    }
+
     pub(super) fn listen_for_open_files(&mut self, cx: &mut Context<Self>) {
         let Some(mut rx) = crate::platform::open_files::take_receiver() else {
             return;
@@ -97,7 +161,10 @@ impl PlaybackStore {
             let mut results = Vec::with_capacity(need_read.len());
             for (slot, path) in need_read {
                 match playhead_model::scan::read_track(&path, "", &artwork_dir, None) {
-                    Ok(track) => results.push((slot, Some(track))),
+                    Ok(mut track) => {
+                        track.id = format!("{EXTERNAL_TRACK_PREFIX}{}", track.id);
+                        results.push((slot, Some(track)));
+                    }
                     Err(error) => {
                         log::warn!("could not open audio file {}: {error}", path.display());
                         results.push((slot, None));

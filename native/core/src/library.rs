@@ -1884,6 +1884,7 @@ fn create_indexes(connection: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS idx_tracks_album_id ON tracks(album_id, disk_number, track_number, title COLLATE NOCASE);
          CREATE INDEX IF NOT EXISTS idx_tracks_folder_id ON tracks(folder_id);
          CREATE INDEX IF NOT EXISTS idx_tracks_path ON tracks(path);
+         CREATE INDEX IF NOT EXISTS idx_tracks_path_nocase ON tracks(path COLLATE NOCASE);
          CREATE INDEX IF NOT EXISTS idx_tracks_year ON tracks(year);
          CREATE INDEX IF NOT EXISTS idx_tracks_bpm ON tracks(bpm);
          CREATE INDEX IF NOT EXISTS idx_tracks_duration ON tracks(duration);

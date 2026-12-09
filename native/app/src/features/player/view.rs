@@ -238,6 +238,18 @@ impl Player {
                     let Some(track) = menu_track.as_ref() else {
                         return;
                     };
+                    if crate::stores::playback::is_external_track_id(&track.id) {
+                        let path = track.path.clone();
+                        menu::open(
+                            "player-track-menu",
+                            Placement::Pointer(event.position),
+                            MenuMotion::None,
+                            move |_| row_menu::external_file_spec(path.clone()),
+                            window,
+                            cx,
+                        );
+                        return;
+                    }
                     let state = RowMenuState {
                         track_id: track.id.clone(),
                         in_playlist: None,

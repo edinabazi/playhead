@@ -249,7 +249,10 @@ impl PocketPlayer {
             .child(
                 no_drag(div()).child(
                     FavoriteHeart::new("pocket-heart", loved)
-                        .disabled(id.is_none())
+                        .disabled(
+                            id.as_deref()
+                                .is_none_or(crate::stores::playback::is_external_track_id),
+                        )
                         .on_click(move |_, _, cx| {
                             if let Some(id) = id.clone() {
                                 let sync_sc = sc_track.as_ref().is_some_and(|t| t.is_soundcloud())

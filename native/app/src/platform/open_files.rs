@@ -42,7 +42,9 @@ pub fn is_supported_audio_path(path: &Path) -> bool {
 }
 
 /// Parses one OS command-line argument (either a raw file path or a `file://` URI) into a
-/// supported audio file path. Ignores flags, `playhead://` URLs, and non-audio files.
+/// supported audio file path. Relative paths are resolved against the caller's current working
+/// directory so forwarding them to an already-running instance uses the right folder. Ignores
+/// flags, `playhead://` URLs, and non-audio files.
 pub fn parse_audio_arg(arg: &OsStr) -> Option<PathBuf> {
     if let Some(text) = arg.to_str() {
         if text.starts_with('-') || text.starts_with("playhead://") {
@@ -53,7 +55,15 @@ pub fn parse_audio_arg(arg: &OsStr) -> Option<PathBuf> {
         }
     }
     let path = PathBuf::from(arg);
-    is_supported_audio_path(&path).then_some(path)
+    if !is_supported_audio_path(&path) {
+        return None;
+    }
+    if path.is_relative() {
+        if let Ok(cwd) = std::env::current_dir() {
+            return Some(cwd.join(path));
+        }
+    }
+    Some(path)
 }
 
 /// Collects all supported audio file paths passed on the current process's command line.
@@ -208,6 +218,9 @@ mod tests {
         assert!(parse_audio_arg(OsStr::new("/music/track.FLAC")).is_some());
         assert!(parse_audio_arg(OsStr::new("C:\\Music\\song.opus")).is_some());
         assert!(parse_audio_arg(OsStr::new("file:///music/demo.dsf")).is_some());
+        let relative = parse_audio_arg(OsStr::new("subdir/song.mp3")).unwrap();
+        assert!(relative.is_absolute());
+        assert!(relative.ends_with("subdir/song.mp3"));
         assert!(parse_audio_arg(OsStr::new("--updated")).is_none());
         assert!(parse_audio_arg(OsStr::new("-psn_0_12345")).is_none());
         assert!(parse_audio_arg(OsStr::new("playhead://soundcloud/callback")).is_none());
