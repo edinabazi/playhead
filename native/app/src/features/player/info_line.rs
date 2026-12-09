@@ -2,7 +2,7 @@
 //! room it has, whole parts drop out, least useful first (`InfoKind::drop_order`), so it never
 //! ends halfway through a word. Clicking it opens the signal path, which has everything.
 
-use gpui_kit::{canvas, div, font, point, px, Div, ParentElement, SharedString, Styled, TextAlign, TextRun};
+use gpui_kit::{font, px, Pixels, SharedString, TextRun, Window};
 use playhead_model::format::{join_info, InfoPart};
 
 use crate::theme::{self, TextStyle};
@@ -24,46 +24,34 @@ fn fitted(parts: &[InfoPart], mut fits: impl FnMut(&str) -> bool) -> String {
     }
 }
 
-/// The line, as wide as its parent, in ink while `lit` and the pointer is over it.
-pub fn info_line(parts: Vec<InfoPart>, lit: bool) -> Div {
+/// Joins `parts`, dropping lower-priority parts until the shaped text fits inside `max_width`.
+/// When `max_width` hasn't been measured yet (`<= 0`), returns the full line.
+pub fn fit(parts: &[InfoPart], max_width: Pixels, window: &Window) -> String {
+    if parts.is_empty() {
+        return String::new();
+    }
+    if max_width <= px(0.0) {
+        return join_info(parts);
+    }
     let style = TextStyle::Caption;
-    div().w_full().h(px(style.line_height())).overflow_hidden().child(
-        canvas(
-            |_, _, _| {},
-            move |bounds, _, window, cx| {
-                let size = px(style.size());
-                let hovered = lit && bounds.contains(&window.mouse_position());
-                let run = |text: &str| {
-                    let mut face = font(theme::sans_family());
-                    face.weight = style.weight();
-                    TextRun {
-                        len: text.len(),
-                        font: face,
-                        color: if hovered { theme::ink() } else { theme::muted() },
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    }
-                };
-                let shape = |text: &str, window: &mut gpui_kit::Window| {
-                    let text = SharedString::from(text.to_string());
-                    window.text_system().shape_line(text.clone(), size, &[run(&text)], None)
-                };
-                let line = fitted(&parts, |text| shape(text, window).width <= bounds.size.width);
-                let shaped = shape(&line, window);
-                let top = bounds.origin.y + (bounds.size.height - px(style.line_height())) / 2.0;
-                let _ = shaped.paint(
-                    point(bounds.origin.x, top),
-                    px(style.line_height()),
-                    TextAlign::Left,
-                    None,
-                    window,
-                    cx,
-                );
-            },
-        )
-        .size_full(),
-    )
+    let size = px(style.size());
+    let mut face = font(theme::sans_family());
+    face.weight = style.weight();
+    fitted(parts, |text| {
+        let run = TextRun {
+            len: text.len(),
+            font: face.clone(),
+            color: theme::muted(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let shaped =
+            window
+                .text_system()
+                .shape_line(SharedString::from(text.to_string()), size, &[run], None);
+        shaped.width <= max_width
+    })
 }
 
 #[cfg(test)]

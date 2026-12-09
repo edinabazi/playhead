@@ -1,22 +1,23 @@
 //! The player's bottom row: the track info line, shuffle / previous / play / next / repeat, the
 //! limiter badge and the volume scrubber.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, prelude::*, px, App, ClickEvent, Entity, FontWeight, IntoElement, ParentElement,
-    RenderOnce, Styled, Window,
+    canvas, div, prelude::*, px, App, ClickEvent, Entity, FontWeight, IntoElement, ParentElement,
+    Pixels, RenderOnce, Styled, Window,
 };
 use playhead_model::format::InfoPart;
 use playhead_model::motion::buttons::IconMotion;
 use playhead_model::settings::RepeatMode;
 
-use super::info_line::info_line;
+use super::info_line;
 use super::now_playing::player_button;
 use super::play_button::play_button;
 use super::volume::VolumeScrubber;
 use crate::stores::PlaybackStore;
-use crate::theme;
+use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::icon::Icon;
 use crate::window::no_drag;
 
@@ -47,6 +48,7 @@ pub struct Transport {
     pub muted: bool,
     pub compact: bool,
     pub on_info_click: Option<InfoClickHandler>,
+    pub info_slot_width: Rc<Cell<Pixels>>,
     pub playback: Entity<PlaybackStore>,
 }
 
@@ -214,27 +216,56 @@ impl RenderOnce for Transport {
         } else {
             let clickable = self.has_track && !self.info.is_empty() && self.on_info_click.is_some();
             let on_click = self.on_info_click.clone();
+            let slot_width = self.info_slot_width.get();
+            let measure_slot = self.info_slot_width.clone();
+            let fitted_text = info_line::fit(&self.info, slot_width, window);
             div()
                 .flex()
                 .items_center()
                 .child(
-                    no_drag(div())
-                        .id("transport-track-info")
+                    div()
+                        .relative()
                         .flex()
                         .flex_1()
                         .min_w_0()
+                        .items_center()
                         .mr(px(theme::SPACE_6))
-                        .when(clickable, |el| {
-                            el.cursor_pointer()
-                                // Redraws the line in ink as the pointer comes and goes.
-                                .hover(|s| s.opacity(1.0))
-                                .on_click(move |event, window, cx| {
-                                    if let Some(cb) = &on_click {
-                                        cb(event, window, cx);
+                        .child(
+                            canvas(
+                                move |bounds, window, _| {
+                                    let next = bounds.size.width;
+                                    if (f32::from(next) - f32::from(measure_slot.get())).abs() > 0.5
+                                    {
+                                        measure_slot.set(next);
+                                        window.refresh();
                                     }
-                                })
-                        })
-                        .child(info_line(self.info.clone(), clickable)),
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
+                        .when(!fitted_text.is_empty(), |slot| {
+                            slot.child(
+                                no_drag(div())
+                                    .id("transport-track-info")
+                                    .max_w_full()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_style(TextStyle::Caption)
+                                    .text_color(theme::muted())
+                                    .when(clickable, |el| {
+                                        el.cursor_pointer()
+                                            .hover(|s| s.text_color(theme::ink()))
+                                            .on_click(move |event, window, cx| {
+                                                if let Some(cb) = &on_click {
+                                                    cb(event, window, cx);
+                                                }
+                                            })
+                                    })
+                                    .child(fitted_text),
+                            )
+                        }),
                 )
                 .child(self.controls(window, cx))
                 .child(right)

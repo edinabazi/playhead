@@ -55,6 +55,9 @@ pub struct Player {
     levels_motion: LevelsMotion,
     /// This section, measured while it prepaints, to hang the signal-path popover.
     section: Rc<Cell<Bounds<Pixels>>>,
+    /// Available width of the left transport slot, measured on prepaint so the Signal Path
+    /// trigger wraps tightly around the fitted text instead of spanning the full flex slot.
+    info_slot_width: Rc<Cell<Pixels>>,
 }
 
 impl Player {
@@ -98,6 +101,7 @@ impl Player {
             signal_path_closed_at: None,
             levels_motion: LevelsMotion::new(levels_open),
             section: Rc::default(),
+            info_slot_width: Rc::new(Cell::new(px(0.0))),
         }
     }
 
@@ -367,6 +371,7 @@ impl Player {
             on_info_click: Some(Rc::new(move |_, _, cx| {
                 entity.update(cx, |this, cx| this.toggle_signal_path(cx));
             })),
+            info_slot_width: self.info_slot_width.clone(),
             playback: self.playback.clone(),
         }
     }
