@@ -15,9 +15,9 @@ const BAR_WIDTH: f32 = 2.0;
 const BAR_RADIUS: f32 = 1.0;
 const BAR_GAP: f32 = 1.5;
 
-/// The time to draw the bars at: none in the background, where they rest.
-pub fn bars_time(window: &Window) -> Option<f64> {
-    window.is_window_active().then(super::motion::now)
+/// The time to draw the bars at: none in the background or under Reduce Motion, where they rest.
+pub fn bars_time(window: &Window, cx: &App) -> Option<f64> {
+    (window.is_window_active() && !super::motion::reduced(cx)).then(super::motion::now)
 }
 
 #[derive(IntoElement)]
@@ -87,7 +87,7 @@ impl BarsTicker {
         cx: &mut Context<V>,
         still: impl Fn(&V, &App) -> bool + 'static,
     ) {
-        if !run {
+        if !run || super::motion::reduced(cx) {
             self.task = None;
             self.running.set(false);
             return;
@@ -102,7 +102,7 @@ impl BarsTicker {
                 cx.background_executor().timer(TICK).await;
                 let go = this
                     .update_in(cx, |view, window, cx| {
-                        if !still(view, cx) {
+                        if !still(view, cx) || super::motion::reduced(cx) {
                             return false;
                         }
                         if window.is_window_active() {

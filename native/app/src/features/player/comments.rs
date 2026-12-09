@@ -32,6 +32,7 @@ pub struct CommentLayer {
     integrations: Entity<IntegrationsStore>,
     hovered: Option<(SoundCloudComment, f32)>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
+    last_state: (Option<String>, Option<usize>),
     _subs: [Subscription; 2],
 }
 
@@ -43,7 +44,38 @@ impl CommentLayer {
         cx: &mut Context<Self>,
     ) -> Self {
         let subs = [
-            cx.observe(&playback, |_, _, cx| cx.notify()),
+            cx.observe(&playback, |this, playback, cx| {
+                let sc_settings = this.library.read(cx).shell().settings.soundcloud.clone();
+                let next = if !sc_settings.comments_enabled {
+                    (None, None)
+                } else {
+                    let pb = playback.read(cx);
+                    match pb.track().filter(|t| t.is_soundcloud()) {
+                        Some(track) => {
+                            let active = sc_settings
+                                .comment_popups_enabled
+                                .then(|| {
+                                    let comments = this
+                                        .integrations
+                                        .read(cx)
+                                        .soundcloud_comments_for(&track.id);
+                                    find_active_comment(
+                                        comments,
+                                        pb.status().position,
+                                        POPUP_HOLD_SECS,
+                                    )
+                                })
+                                .flatten();
+                            (Some(track.id.clone()), active)
+                        }
+                        None => (None, None),
+                    }
+                };
+                if next != this.last_state {
+                    this.last_state = next;
+                    cx.notify();
+                }
+            }),
             cx.observe(&integrations, |_, _, cx| cx.notify()),
         ];
         Self {
@@ -52,6 +84,7 @@ impl CommentLayer {
             integrations,
             hovered: None,
             bounds: Rc::default(),
+            last_state: (None, None),
             _subs: subs,
         }
     }

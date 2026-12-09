@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::Context;
 use playhead_model::navigation;
-use playhead_model::player::PlayerEvent;
+use playhead_model::player::{PlayerEvent, PlayerStatus};
 use playhead_model::sleep::SleepTimer;
 
 use crate::platform::airplay;
@@ -13,6 +13,55 @@ use crate::platform::airplay;
 use super::{
     PlaybackEvent, PlaybackStore, LIMITER_ACTIVE_DB, POLL_ACTIVE, POLL_IDLE, POSITION_SAVE,
 };
+
+/// Minimum interval between steady-playback UI redraws (~15 Hz ceiling for very short tracks).
+const POSITION_NOTIFY_MIN: Duration = Duration::from_millis(66);
+/// Maximum interval between steady-playback UI redraws (5 Hz floor for synced lyrics/progress).
+const POSITION_NOTIFY_MAX: Duration = Duration::from_millis(200);
+/// Reference waveform width in logical pixels for deciding when the playhead visibly moved.
+const WAVEFORM_NOTIFY_PX: f64 = 900.0;
+
+/// Whether a polled `PlayerStatus` change needs to wake UI observers.
+///
+/// Engine ticks run at 30 Hz (`POLL_ACTIVE`) for snappy transitions, loops, and open level meters,
+/// but `peak_left`/`peak_right`/`limiter_reduction_db` are read directly by `LevelsMeter` (and
+/// `limiter_active()` notifies on its own). Notifying the whole window on every 33 ms tick even
+/// when the waveform cursor moved less than a pixel caused constant ~40% CPU usage (#80).
+fn should_notify_status(
+    before: &PlayerStatus,
+    now: &PlayerStatus,
+    last_notified_pos: f64,
+    elapsed_since_notify: Duration,
+) -> bool {
+    let discrete_changed = before.track_id != now.track_id
+        || before.playing != now.playing
+        || before.loading != now.loading
+        || before.buffering != now.buffering
+        || (before.duration - now.duration).abs() > 1e-6;
+    if discrete_changed {
+        return true;
+    }
+    if (now.position - before.position).abs() <= f64::EPSILON {
+        return false;
+    }
+    // Immediate redraw on seeks, loop wraps, or resets.
+    let jumped = now.position < before.position || (now.position - before.position).abs() > 0.25;
+    if jumped {
+        return true;
+    }
+    // Always redraw when the displayed whole second rolls over.
+    if now.position.floor() != last_notified_pos.floor() {
+        return true;
+    }
+    if elapsed_since_notify < POSITION_NOTIFY_MIN {
+        return false;
+    }
+    if elapsed_since_notify >= POSITION_NOTIFY_MAX {
+        return true;
+    }
+    // Redraw once the playhead has moved ~1 logical pixel across a wide waveform.
+    now.duration > 0.0 && (now.position - last_notified_pos).abs() >= now.duration / WAVEFORM_NOTIFY_PX
+}
 
 impl PlaybackStore {
     /// Polls the audio engine and returns the next poll delay, or `None` to go completely idle.
@@ -78,7 +127,14 @@ impl PlaybackStore {
         }
         self.record_play_once_heard(cx);
         let status = self.player.status();
-        if *status != before {
+        if should_notify_status(
+            &before,
+            status,
+            self.last_notified_position,
+            self.last_notified_at.elapsed(),
+        ) {
+            self.last_notified_position = status.position;
+            self.last_notified_at = Instant::now();
             cx.notify();
         }
         if status.playing || status.loading || status.buffering || self.limiter_active() {
@@ -149,7 +205,14 @@ impl PlaybackStore {
         if self.cast_status.playing && self.last_position_save.elapsed() >= POSITION_SAVE {
             self.remember_position(cx);
         }
-        if self.cast_status != before {
+        if should_notify_status(
+            &before,
+            &self.cast_status,
+            self.last_notified_position,
+            self.last_notified_at.elapsed(),
+        ) {
+            self.last_notified_position = self.cast_status.position;
+            self.last_notified_at = Instant::now();
             cx.notify();
         }
         if self.cast_status.playing || self.cast_status.buffering {
@@ -281,5 +344,82 @@ impl PlaybackStore {
                 self.library.update(cx, |library, cx| library.record_play(&id, cx));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn playing_status(position: f64, duration: f64) -> PlayerStatus {
+        PlayerStatus {
+            track_id: Some("t1".into()),
+            playing: true,
+            position,
+            duration,
+            ..PlayerStatus::default()
+        }
+    }
+
+    #[test]
+    fn peak_meter_changes_alone_do_not_trigger_window_redraw() {
+        let before = playing_status(10.1, 210.0);
+        let mut after = before.clone();
+        after.peak_left = 0.8;
+        after.peak_right = 0.6;
+        assert!(!should_notify_status(
+            &before,
+            &after,
+            10.1,
+            Duration::from_millis(33)
+        ));
+    }
+
+    #[test]
+    fn discrete_changes_seeks_and_second_rollovers_notify_immediately() {
+        let before = playing_status(10.2, 210.0);
+        let paused = PlayerStatus { playing: false, ..before.clone() };
+        assert!(should_notify_status(&before, &paused, 10.2, Duration::ZERO));
+
+        let seeked = playing_status(42.0, 210.0);
+        assert!(should_notify_status(&before, &seeked, 10.2, Duration::ZERO));
+
+        let next_second = playing_status(11.01, 210.0);
+        assert!(should_notify_status(
+            &before,
+            &next_second,
+            10.95,
+            Duration::from_millis(33)
+        ));
+    }
+
+    #[test]
+    fn steady_playback_paces_redraws_by_pixel_movement() {
+        // On a 210 s track, 33 ms moves < 0.15 px and must not redraw.
+        let before = playing_status(10.10, 210.0);
+        let tiny = playing_status(10.133, 210.0);
+        assert!(!should_notify_status(
+            &before,
+            &tiny,
+            10.10,
+            Duration::from_millis(33)
+        ));
+        // After 200 ms (5 Hz floor), redraws resume for smooth progress & synced lyrics.
+        let after_200ms = playing_status(10.30, 210.0);
+        assert!(should_notify_status(
+            &before,
+            &after_200ms,
+            10.10,
+            Duration::from_millis(200)
+        ));
+        // On a short 20 s track, 70 ms moves > 3 px, so it notifies smoothly up to ~15 Hz.
+        let short_before = playing_status(5.10, 20.0);
+        let short_after = playing_status(5.17, 20.0);
+        assert!(should_notify_status(
+            &short_before,
+            &short_after,
+            5.10,
+            Duration::from_millis(70)
+        ));
     }
 }

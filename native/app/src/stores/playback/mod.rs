@@ -138,6 +138,10 @@ pub struct PlaybackStore {
     sc_resolving_autoplay: bool,
     /// The loaded track and whether it has been added to Recently Played yet.
     play_recorded: Option<(String, bool)>,
+    /// Last playback position and timestamp that triggered a UI `cx.notify()`, so 30 Hz engine
+    /// polling doesn't force 30 full-window GPUI redraws/sec when the cursor moved less than 1 px.
+    last_notified_position: f64,
+    last_notified_at: Instant,
     /// Standalone audio files opened directly from the OS (not present in any library folder).
     external_tracks: HashMap<String, LibraryTrack>,
     last_external_open: Option<Instant>,
@@ -277,6 +281,8 @@ impl PlaybackStore {
             sc_preview: false,
             sc_resolving_autoplay: false,
             play_recorded: None,
+            last_notified_position: -1.0,
+            last_notified_at: Instant::now(),
             external_tracks: HashMap::new(),
             last_external_open: None,
             pending_open_files: VecDeque::new(),

@@ -58,7 +58,18 @@ impl SoundPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
-        cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        let mut last_track: Option<(Option<String>, Option<u64>)> = None;
+        cx.observe(&playback, move |_, playback, cx| {
+            let pb = playback.read(cx);
+            let next = pb
+                .track()
+                .map(|t| (Some(t.id.clone()), t.bpm.map(f64::to_bits)));
+            if next != last_track {
+                last_track = next;
+                cx.notify();
+            }
+        })
+        .detach();
         let initial_rate = library.read(cx).shell().settings.playback.playback_rate;
         Self {
             library,

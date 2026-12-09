@@ -258,10 +258,12 @@ impl QueuePanel {
 
 impl Render for QueuePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The panel only draws while open; the bars stop with it.
-        self.bars
-            .keep(true, window, cx, |panel, cx| panel.is_open(cx));
-        self.bars_time = bars_time(window);
+        // The panel only animates bars while open and playing.
+        let bars_running = self.is_open(cx) && self.playback.read(cx).is_playing();
+        self.bars.keep(bars_running, window, cx, |panel, cx| {
+            panel.is_open(cx) && panel.playback.read(cx).is_playing()
+        });
+        self.bars_time = bars_time(window, cx);
         if !cx.has_active_drag() && (self.dragging.is_some() || self.drop.is_some()) {
             self.dragging = None;
             self.drop = None;

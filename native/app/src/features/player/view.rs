@@ -384,12 +384,8 @@ impl Render for Player {
         if strip.animating {
             window.request_animation_frame();
         }
-        if strip.shown {
-            self.levels
-                .update(cx, |levels, cx| levels.ensure_running(cx));
-        } else {
-            self.levels.update(cx, |levels, _| levels.reset());
-        }
+        self.levels
+            .update(cx, |levels, cx| levels.set_visible(strip.shown, cx));
         let section = self.section.get();
         let signal_popover = self.signal_path.clone().map(|popover| {
             let section_h = f32::from(section.size.height);

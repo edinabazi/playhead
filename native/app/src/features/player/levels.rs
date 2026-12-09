@@ -36,26 +36,46 @@ pub struct LevelsMeter {
     last: f64,
     /// The width the meter was last painted at; the labels follow it.
     width: Rc<Cell<f32>>,
+    visible: bool,
     task: Option<Task<()>>,
 }
 
 impl LevelsMeter {
     pub fn new(playback: Entity<PlaybackStore>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&playback, |this, _, cx| this.ensure_running(cx))
-            .detach();
+        cx.observe(&playback, |this, playback, cx| {
+            if this.visible && playback.read(cx).status().playing {
+                this.ensure_running(cx);
+            }
+        })
+        .detach();
         Self {
             playback,
             channels: [Channel::default(); 2],
             started: Instant::now(),
             last: 0.0,
             width: Rc::new(Cell::new(0.0)),
+            visible: false,
             task: None,
         }
     }
 
-    /// Runs the frame loop while something plays or the meters are still falling.
+    /// Shows or hides the meter panel; when hidden no background frame timer runs.
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.visible = visible;
+        if visible {
+            if self.playback.read(cx).status().playing
+                || !self.channels.iter().all(Channel::at_rest)
+            {
+                self.ensure_running(cx);
+            }
+        } else {
+            self.reset();
+        }
+    }
+
+    /// Runs the frame loop while visible and something plays or the meters are still falling.
     pub fn ensure_running(&mut self, cx: &mut Context<Self>) {
-        if self.task.is_some() {
+        if !self.visible || self.task.is_some() {
             return;
         }
         self.last = self.started.elapsed().as_secs_f64();
@@ -76,6 +96,9 @@ impl LevelsMeter {
     }
 
     fn frame(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.visible {
+            return false;
+        }
         let now = self.started.elapsed().as_secs_f64();
         let delta = now - self.last;
         self.last = now;

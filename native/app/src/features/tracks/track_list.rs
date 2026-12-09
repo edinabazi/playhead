@@ -1,6 +1,7 @@
 //! The track list (`TrackList.tsx`): header plus a virtual list of rows paged in from the store.
 //! Row actions that change the library run here; playback and dialogs go to the app as events.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
@@ -94,6 +95,10 @@ pub struct TrackList {
     /// The row dragged tracks would land next to, while a playlist is reordered.
     pub(super) drop_target: Option<(String, DropEdge)>,
     bars: BarsTicker,
+    /// Whether the currently playing track's row was inside the visible scroll range on the last
+    /// paint; skips 10 Hz `BarsTicker` redraws when the playing row is scrolled off-screen or in
+    /// another playlist.
+    active_row_visible: Rc<Cell<bool>>,
     /// A track to reveal once a list that's still loading holds it, and until when to wait.
     pending_reveal: Option<(String, std::time::Instant)>,
     _observe: [Subscription; 3],
@@ -127,6 +132,7 @@ impl TrackList {
             title_width: None,
             drop_target: None,
             bars: BarsTicker::default(),
+            active_row_visible: Rc::new(Cell::new(true)),
             pending_reveal: None,
             _observe: observe,
         }
@@ -156,6 +162,8 @@ impl TrackList {
                 });
             self.active_track_id = active_track_id;
             self.playing = playing;
+            // Re-check visibility on track/play state changes so bars start promptly if visible.
+            self.active_row_visible.set(true);
             cx.notify();
         }
     }
@@ -460,10 +468,12 @@ impl TrackList {
 impl Render for TrackList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.clear_drop_after_drag(window, cx);
-        let bars_running = self.playing && self.active_track_id.is_some();
-        self.bars
-            .keep(bars_running, window, cx, |list, _| list.playing);
-        let bars_time = bars_time(window);
+        let bars_running =
+            self.playing && self.active_track_id.is_some() && self.active_row_visible.get();
+        self.bars.keep(bars_running, window, cx, |list, _| {
+            list.playing && list.active_track_id.is_some() && list.active_row_visible.get()
+        });
+        let bars_time = bars_time(window, cx);
         let reorderable = self.reorderable_playlist(cx).is_some();
         let settings = self
             .library
@@ -521,9 +531,14 @@ impl Render for TrackList {
                     let sc_like_sync = shell.settings.soundcloud.like_sync_enabled
                         && integrations.soundcloud().connected;
                     let selection_arc = store.selected_arc();
-                    range
+                    let mut saw_active = false;
+                    let built: Vec<TrackRow> = range
                         .filter_map(|index| {
                             let track = store.track_at(index)?.clone();
+                            let active = this.active_track_id.as_deref() == Some(track.id.as_str());
+                            if active {
+                                saw_active = true;
+                            }
                             let selected = store.is_selected(&track.id);
                             let drag_ids: std::sync::Arc<[String]> =
                                 if selected && selection_arc.len() > 1 {
@@ -560,7 +575,7 @@ impl Render for TrackList {
                                 index,
                                 reorderable,
                                 drop_edge,
-                                active: this.active_track_id.as_deref() == Some(track.id.as_str()),
+                                active,
                                 play_swap: this.play_swap,
                                 playing: this.playing,
                                 bars_time,
@@ -580,7 +595,12 @@ impl Render for TrackList {
                                 track,
                             })
                         })
-                        .collect()
+                        .collect();
+                    let was_visible = this.active_row_visible.replace(saw_active);
+                    if saw_active && !was_visible && this.playing {
+                        cx.notify();
+                    }
+                    built
                 }),
             )
             .track_scroll(&self.scroll)

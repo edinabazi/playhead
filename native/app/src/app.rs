@@ -22,9 +22,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, ExternalPaths,
+    div, prelude::*, px, AnyElement, AnyView, App, Context, Entity, ExternalPaths,
     FocusHandle, IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels, Render,
-    SharedString, Size, Styled, Subscription, Task, Window,
+    SharedString, Size, StyleRefinement, Styled, Subscription, Task, Window,
 };
 use playhead_model::paths::DataPaths;
 use playhead_model::runtime::RuntimeState;
@@ -195,24 +195,27 @@ impl PlayheadApp {
                     PocketPlayer::new(library.clone(), playback.clone(), PocketLayout::Mini, cx)
                 });
                 subscriptions.push(cx.subscribe(&playback, Self::on_playback));
-                subscriptions.push(cx.observe(&playback, |this, playback, cx| {
+                let mut last_track_sync: Option<(Option<String>, bool, Option<u64>)> = None;
+                subscriptions.push(cx.observe(&playback, move |this, playback, cx| {
                     let Ok(views) = &this.views else { return };
-                    let (active, playing, track) = {
+                    let (active, playing, track_id_bpm) = {
                         let pb = playback.read(cx);
                         let status = pb.status();
-                        (
-                            status.track_id.clone(),
-                            status.playing,
-                            pb.track().cloned(),
-                        )
+                        let bpm_bits = pb.track().and_then(|t| t.bpm).map(f64::to_bits);
+                        (status.track_id.clone(), status.playing, bpm_bits)
                     };
-                    let target = track.and_then(|track| {
+                    let key = (active.clone(), playing, track_id_bpm);
+                    if last_track_sync.as_ref() == Some(&key) {
+                        return;
+                    }
+                    last_track_sync = Some(key);
+                    let target = playback.read(cx).track().and_then(|track| {
                         let shell = views.library.read(cx).shell();
                         let rate = shell.settings.playback.playback_rate;
                         let effective_bpm = track.bpm.filter(|&b| b > 0.0).map(|b| b * rate);
                         let key = shell.track_keys.get(&track.id).map(String::as_str);
                         playhead_model::harmonic::HarmonicTarget::new(
-                            track.id,
+                            track.id.clone(),
                             effective_bpm,
                             key,
                         )
@@ -463,7 +466,9 @@ impl PlayheadApp {
 
     fn sidebar_content(&self) -> AnyElement {
         match &self.views {
-            Ok(views) => views.sidebar.clone().into_any_element(),
+            Ok(views) => AnyView::from(views.sidebar.clone())
+                .cached(StyleRefinement::default().flex_1().min_h_0().size_full())
+                .into_any_element(),
             Err(_) => div().into_any_element(),
         }
     }
@@ -479,12 +484,15 @@ impl PlayheadApp {
                     .selected_source
                     .as_ref()
                     .map(|source| source.kind);
+                let fill_slot = StyleRefinement::default().flex_1().min_h_0().size_full();
                 let list = match kind {
                     _ if views.lyrics.read(cx).is_open() => {
                         views.lyrics_panel.clone().into_any_element()
                     }
                     Some(SourceType::LibraryArtists | SourceType::LibraryAlbums) => {
-                        views.browser.clone().into_any_element()
+                        AnyView::from(views.browser.clone())
+                            .cached(fill_slot)
+                            .into_any_element()
                     }
                     _ => div()
                         .flex()
@@ -492,7 +500,7 @@ impl PlayheadApp {
                         .flex_1()
                         .min_h_0()
                         .children(detail_header(&views.library, cx))
-                        .child(views.tracks.clone())
+                        .child(AnyView::from(views.tracks.clone()).cached(fill_slot))
                         .into_any_element(),
                 };
                 div()

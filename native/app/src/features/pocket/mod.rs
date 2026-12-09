@@ -45,6 +45,49 @@ pub enum PocketEvent {
     MiniPlayer,
 }
 
+/// Visual fields of `PlaybackStore` that actually change what `PocketPlayer` draws.
+/// Quantizing progress to the scrubber's ~260 px width and whole seconds avoids redrawing the
+/// menu bar popover 30 times a second when the cursor hasn't moved a pixel (#80).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct PocketSnapshot {
+    track_id: Option<String>,
+    playing: bool,
+    loading: bool,
+    has_waveform: bool,
+    volume_pct: i32,
+    muted: bool,
+    shown_second: i64,
+    scrubber_px: i32,
+}
+
+impl PocketSnapshot {
+    fn of(pb: &PlaybackStore) -> Self {
+        let status = pb.status();
+        let track = pb.track();
+        let duration = if status.duration > 0.0 {
+            status.duration
+        } else {
+            track.map_or(0.0, |t| t.duration)
+        };
+        let position = status.position.clamp(0.0, duration.max(0.0));
+        let progress = if duration > 0.0 {
+            (position / duration).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        Self {
+            track_id: track.map(|t| t.id.clone()),
+            playing: pb.is_playing(),
+            loading: status.loading,
+            has_waveform: pb.waveform().is_some(),
+            volume_pct: (pb.volume() * 100.0).round() as i32,
+            muted: pb.is_muted(),
+            shown_second: position.floor() as i64,
+            scrubber_px: (progress * 260.0).round() as i32,
+        }
+    }
+}
+
 pub struct PocketPlayer {
     library: Entity<LibraryStore>,
     playback: Entity<PlaybackStore>,
@@ -67,8 +110,15 @@ impl PocketPlayer {
         cx: &mut Context<Self>,
     ) -> Self {
         let scrub = cx.new(|_| None);
+        let mut last_snapshot = PocketSnapshot::of(playback.read(cx));
         let subscriptions = vec![
-            cx.observe(&playback, |_, _, cx| cx.notify()),
+            cx.observe(&playback, move |_, playback, cx| {
+                let next = PocketSnapshot::of(playback.read(cx));
+                if next != last_snapshot {
+                    last_snapshot = next;
+                    cx.notify();
+                }
+            }),
             cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe(&scrub, |_, _, cx| cx.notify()),
         ];
