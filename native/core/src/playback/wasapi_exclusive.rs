@@ -18,7 +18,7 @@ use std::thread::{self, JoinHandle};
 
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use windows::core::w;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_FAILED, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::Media::Audio::{
     IAudioClient, IAudioRenderClient, IMMDevice, AUDCLNT_BUFFERFLAGS_SILENT,
     AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED, AUDCLNT_E_BUFFER_TOO_LARGE, AUDCLNT_E_DEVICE_IN_USE,
@@ -49,7 +49,9 @@ use super::{
 /// USB Audio 2.0 and HD Audio drivers in exclusive mode.
 const SPEAKER_STEREO: u32 = 0x3;
 
-/// Maximum wait per event loop iteration so a stalled driver never deadlocks shutdown.
+/// How long a started stream may go without a buffer event before it counts as dead. A healthy
+/// stream signals every period (milliseconds); an unplugged or invalidated endpoint just stops
+/// signalling, with no error to read.
 const WAIT_TIMEOUT_MS: u32 = 2_000;
 
 /// Why WASAPI Exclusive could not be opened on the target endpoint.
@@ -725,7 +727,9 @@ fn run_loop(mut worker: ActiveWorker, wake_event: EventHandle, commands: Receive
 
         let wait_count = if running { &handles[..] } else { &handles[..1] };
         let signaled = unsafe { WaitForMultipleObjects(wait_count, false, WAIT_TIMEOUT_MS) };
-        if signaled == WAIT_FAILED {
+        // A timeout while started means the DAC went away: the engine reopens the output (and
+        // pauses first if the device was unplugged) once it sees `stream_failed`.
+        if signaled == WAIT_FAILED || (running && signaled == WAIT_TIMEOUT) {
             worker.state.shared.stream_failed.store(true, Ordering::Release);
             return;
         }
