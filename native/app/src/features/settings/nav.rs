@@ -80,6 +80,8 @@ pub fn nav(
         .flex()
         .flex_col()
         .bg(theme::frame())
+        .rounded_tl(px(theme::RADIUS_LG - 1.0))
+        .rounded_bl(px(theme::RADIUS_LG - 1.0))
         .pt(px(theme::SPACE_6))
         .px(px(theme::SPACE_3))
         .pb(px(theme::SPACE_5))
