@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.0-beta.7
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### New
+
+- **Windows audiophile output:** WASAPI Exclusive mode, automatic per-track sample-rate switching, DSD over PCM (DoP), and Bluetooth/USB DAC transport detection in **Settings › Sound**
+- **Audio file associations & direct file opening** on Windows, macOS, and Linux — set Playhead as a default music player, double-click or "Open with" audio files from File Explorer/Finder/file managers (including opening multiple files into a running window), or drop audio files directly onto Playhead without modifying your library ([#78](https://github.com/edinabazi/playhead/issues/78), thanks @Merena7)
+
+### Fixes
+
+- Major playback CPU usage reduction while the window or menu bar popover is open — paced playhead redraws to visual movement, cached static Sidebar/TrackList/Browser panes, stopped hidden Level Meters from running a background timer, and honored Reduce Motion for now-playing bars ([#80](https://github.com/edinabazi/playhead/issues/80), thanks @wex288)
+- Tightened the Signal Path trigger button in the transport bar to wrap only the visible format info text instead of stretching across the empty gap to Shuffle ([#79](https://github.com/edinabazi/playhead/issues/79), thanks @wex288)
+- Rounded the left corners of the Settings sidebar to match the dialog border
+
 ## 1.0.0-beta.6
 
 > **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
