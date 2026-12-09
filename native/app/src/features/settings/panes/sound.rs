@@ -17,6 +17,11 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
     let mut sections = Vec::new();
     let mut output = vec![device(this, cx)];
     if playhead_core::coreaudio_hal::is_supported() {
+        let rate_subtitle = if playhead_core::coreaudio_hal::sample_rate_requires_exclusive() {
+            "Set a wired DAC to each track's own rate (needs Exclusive mode). Skipped on Bluetooth"
+        } else {
+            "Set a wired DAC to each track's own rate. Skipped on Bluetooth"
+        };
         output.extend([
             switch(
                 "exclusive-mode",
@@ -25,11 +30,11 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
                 playback.exclusive_mode,
                 toggle(cx, |s, on| s.playback.exclusive_mode = on),
             )
-            .also("hog bit-perfect dac"),
+            .also("hog bit-perfect dac wasapi"),
             switch(
                 "auto-sample-rate",
                 "Match sample rate",
-                "Set a wired DAC to each track's own rate. Skipped on Bluetooth",
+                rate_subtitle,
                 playback.auto_sample_rate,
                 toggle(cx, |s, on| s.playback.auto_sample_rate = on),
             )

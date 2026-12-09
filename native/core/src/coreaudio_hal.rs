@@ -1,11 +1,10 @@
-//! macOS CoreAudio Hardware Abstraction Layer (HAL) controls for audiophile bit-perfect output:
-//! - Automatic hardware DAC sample-rate switching (`kAudioDevicePropertyNominalSampleRate`)
-//! - Exclusive / "Hog" mode (`kAudioDevicePropertyHogMode`) with RAII Drop cleanup so the DAC is
-//!   never left locked after pause, device switch, or process exit
-//! - The DAC's physical format, raised to its deepest integer format under exclusive access
-//! - Restoring each DAC's original sample rate when Playhead lets go of it
-//!
-//! Non-macOS targets compile to clean no-op stubs so cross-platform builds remain effortless.
+//! Hardware Audio Abstraction Layer (HAL) controls for audiophile bit-perfect output:
+//! - macOS CoreAudio HAL: automatic hardware DAC sample-rate switching, exclusive "Hog" mode with
+//!   RAII Drop cleanup, integer physical format elevation, and sample-rate restoration.
+//! - Windows WASAPI: endpoint transport classification (Bluetooth vs wired DAC vs virtual) and
+//!   hardware mix-format inspection; exclusive access, sample-rate matching, and DoP run on the
+//!   dedicated WASAPI Exclusive stream in `playback::wasapi_exclusive`.
+//! - Other platforms compile to clean no-op stubs so cross-platform builds remain effortless.
 
 /// A continuous or discrete nominal sample-rate range supported by a DAC.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,6 +79,30 @@ impl TransportKind {
         }
     }
 
+    /// Maps Windows endpoint properties (`DEVPKEY_Device_EnumeratorName` and
+    /// `PKEY_AudioEndpoint_FormFactor`) to a [`TransportKind`].
+    ///
+    /// Bluetooth endpoints stay shared (exclusive mode breaks A2DP / hands-free routing).
+    /// Virtual/remote endpoints stay shared. Wired and vendor-driver audio endpoints (USB DACs,
+    /// HD Audio, PCIe interfaces, HDMI/DP, S/PDIF, custom XMOS/ASIO-companion drivers) are
+    /// classified as `DirectHardware` so WASAPI Exclusive can be attempted on them.
+    pub fn from_windows_properties(enumerator: Option<&str>, form_factor: Option<u32>) -> Self {
+        // EndpointFormFactor::RemoteNetworkDevice == 0
+        if form_factor == Some(0) {
+            return Self::Virtual;
+        }
+        if let Some(raw) = enumerator {
+            let upper = raw.trim().to_ascii_uppercase();
+            if upper.starts_with("BTH") {
+                return Self::Bluetooth;
+            }
+            if matches!(upper.as_str(), "ROOT" | "MMDEVAPI") {
+                return Self::Virtual;
+            }
+        }
+        Self::DirectHardware
+    }
+
     /// Only direct wired hardware supports Exclusive (Hog) Mode and DAC clock rate switching safely.
     pub fn supports_direct_hal(self) -> bool {
         self == Self::DirectHardware
@@ -116,8 +139,10 @@ pub struct HalStatus {
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "windows")]
+pub(crate) mod windows;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod fallback {
     use super::HalStatus;
 
@@ -141,7 +166,7 @@ mod fallback {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub use fallback::{
     is_supported, prepare_output, restore_sample_rates, settle_output_format, HogGuard,
 };
@@ -149,6 +174,19 @@ pub use fallback::{
 pub use macos::{
     is_supported, prepare_output, restore_sample_rates, settle_output_format, HogGuard,
 };
+#[cfg(target_os = "windows")]
+pub use windows::{
+    is_supported, prepare_output, restore_sample_rates, settle_output_format, HogGuard,
+};
+
+/// Whether hardware sample-rate matching requires Exclusive mode on this OS.
+///
+/// macOS CoreAudio lets Playhead switch a DAC's nominal sample rate even in shared mode.
+/// Windows WASAPI locks shared-mode endpoints to the OS mix format, so switching a DAC's
+/// sample rate requires WASAPI Exclusive mode.
+pub const fn sample_rate_requires_exclusive() -> bool {
+    cfg!(target_os = "windows")
+}
 
 #[cfg(test)]
 mod tests {
@@ -233,5 +271,37 @@ mod tests {
 
         let virt = TransportKind::from_fourcc(u32::from_be_bytes(*b"virt"));
         assert!(!virt.supports_direct_hal());
+    }
+
+    #[test]
+    fn windows_transport_classification_protects_bluetooth_and_virtual() {
+        assert_eq!(
+            TransportKind::from_windows_properties(Some("USB"), Some(3)),
+            TransportKind::DirectHardware
+        );
+        assert_eq!(
+            TransportKind::from_windows_properties(Some("HDAUDIO"), Some(1)),
+            TransportKind::DirectHardware
+        );
+        assert_eq!(
+            TransportKind::from_windows_properties(Some("BTHENUM"), Some(3)),
+            TransportKind::Bluetooth
+        );
+        assert_eq!(
+            TransportKind::from_windows_properties(Some("BTHHFENUM"), Some(5)),
+            TransportKind::Bluetooth
+        );
+        assert_eq!(
+            TransportKind::from_windows_properties(Some("BTHLE"), Some(3)),
+            TransportKind::Bluetooth
+        );
+        assert_eq!(
+            TransportKind::from_windows_properties(Some("ROOT"), Some(1)),
+            TransportKind::Virtual
+        );
+        assert_eq!(
+            TransportKind::from_windows_properties(Some("USB"), Some(0)),
+            TransportKind::Virtual
+        );
     }
 }

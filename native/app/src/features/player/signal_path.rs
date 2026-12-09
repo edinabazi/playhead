@@ -284,7 +284,11 @@ fn output_detail(path: &SignalPath) -> String {
         tags.push("DoP".into());
     }
     if path.os_processing {
-        tags.push("macOS speaker processing".into());
+        tags.push(if cfg!(target_os = "macos") {
+            "macOS speaker processing".into()
+        } else {
+            "OS audio processing".into()
+        });
     }
     format!("{device} · {}", tags.join(" · ")).trim_end_matches(" · ").to_string()
 }

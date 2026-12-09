@@ -30,7 +30,7 @@ pub fn copy(listener: Listener) -> Copy {
         },
         Listener::Audiophile => Copy {
             title: "Sound quality comes first",
-            line: if cfg!(target_os = "macos") {
+            line: if playhead_core::coreaudio_hal::is_supported() {
                 "Send every file to your DAC untouched and at its own sample rate, with level meters a click away"
             } else {
                 "Leave every file untouched, with level meters a click away"

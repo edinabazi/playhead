@@ -164,9 +164,11 @@ impl Engine {
     /// Some devices take exclusive access and then refuse to open a stream on it (the MacBook's
     /// own speakers answer `!obj`). Playing shared beats not playing, so a refused exclusive open
     /// is tried again without it; the signal path then shows the output as shared.
+    /// DoP always requires exclusive access, so a failed DoP exclusive open does not retry shared
+    /// (the caller falls back to PCM instead).
     fn build_output(&self, dop: bool) -> Result<Output> {
         match self.build_output_with(dop, self.audiophile) {
-            Err(error) if self.audiophile.exclusive_mode => {
+            Err(error) if self.audiophile.exclusive_mode && !dop => {
                 eprintln!("Exclusive output refused, playing shared: {error}");
                 let shared = AudiophileConfig { exclusive_mode: false, ..self.audiophile };
                 self.build_output_with(dop, shared)

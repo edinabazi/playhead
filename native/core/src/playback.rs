@@ -19,6 +19,10 @@ use signalsmith_stretch::Stretch;
 mod chain;
 mod dop;
 mod signal_path;
+#[cfg(target_os = "windows")]
+mod wasapi_exclusive;
+#[cfg(any(target_os = "windows", test))]
+mod wasapi_format;
 
 use chain::DspChain;
 use dop::DopStamp;
@@ -771,8 +775,36 @@ fn write_output_i16(
 // Engine thread
 // ---------------------------------------------------------------------------------------------
 
+enum OutputStream {
+    Cpal(cpal::Stream),
+    #[cfg(target_os = "windows")]
+    WasapiExclusive(wasapi_exclusive::WasapiExclusiveStream),
+}
+
+impl OutputStream {
+    fn play(&self) -> Result<()> {
+        match self {
+            Self::Cpal(stream) => stream
+                .play()
+                .map_err(|error| CoreError::Other(error.to_string())),
+            #[cfg(target_os = "windows")]
+            Self::WasapiExclusive(stream) => stream.play().map_err(CoreError::Other),
+        }
+    }
+
+    fn pause(&self) -> Result<()> {
+        match self {
+            Self::Cpal(stream) => stream
+                .pause()
+                .map_err(|error| CoreError::Other(error.to_string())),
+            #[cfg(target_os = "windows")]
+            Self::WasapiExclusive(stream) => stream.pause().map_err(CoreError::Other),
+        }
+    }
+}
+
 struct Output {
-    stream: cpal::Stream,
+    stream: OutputStream,
     samples: rtrb::Producer<f32>,
     markers: rtrb::Producer<Marker>,
     written: u64,
@@ -795,6 +827,18 @@ impl Output {
     fn dop_already_failed(&self, dop_rate: u32) -> bool {
         Engine::dop_already_failed_on(&self.hal_status, self.dop_failed_rate, dop_rate)
     }
+
+    /// Whether reopening this output can actually change the DAC's hardware sample rate.
+    /// On Windows, shared WASAPI is locked to the OS mix format so rate switching requires
+    /// active WASAPI Exclusive mode.
+    fn can_switch_sample_rate(&self) -> bool {
+        if coreaudio_hal::sample_rate_requires_exclusive() {
+            self.hal_status.exclusive_active && self.hal_status.transport.supports_direct_hal()
+        } else {
+            self.hal_status.transport.supports_direct_hal()
+        }
+    }
+
     fn build(
         shared: &Arc<Shared>,
         host: &cpal::Host,
@@ -805,12 +849,90 @@ impl Output {
     ) -> Result<Self> {
         // DoP needs the DAC clocked at exactly the DoP rate, whatever the rate setting.
         let auto_sample_rate = audiophile.auto_sample_rate || dop;
+
+        #[cfg(target_os = "windows")]
+        let mut windows_exclusive_blocked = false;
+
+        #[cfg(target_os = "windows")]
+        if audiophile.exclusive_mode {
+            match wasapi_exclusive::open(shared, preferred, source_rate, auto_sample_rate, dop) {
+                Ok(opened) => {
+                    if dop
+                        && !dop::output_carries_dop(
+                            &opened.hal_status,
+                            opened.sample_rate,
+                            source_rate.unwrap_or(0),
+                        )
+                    {
+                        return Err(CoreError::Unsupported(
+                            "the DAC isn't held exclusively at the DoP rate in a 24-bit integer format"
+                                .into(),
+                        ));
+                    }
+                    let device_id = preferred
+                        .and_then(|wanted| {
+                            host.output_devices().ok()?.find(|d| {
+                                d.description()
+                                    .map(|desc| desc.name() == wanted)
+                                    .unwrap_or(false)
+                            })
+                        })
+                        .or_else(|| host.default_output_device())
+                        .and_then(|d| d.id().ok());
+                    shared
+                        .sample_rate
+                        .store(opened.sample_rate, Ordering::Relaxed);
+                    shared.stream_failed.store(false, Ordering::Relaxed);
+                    shared.emit(PlaybackEvent::Output {
+                        device: opened.device_name.clone(),
+                        sample_rate: opened.sample_rate,
+                        channels: opened.channels as u16,
+                    });
+                    return Ok(Self {
+                        stream: OutputStream::WasapiExclusive(opened.stream),
+                        samples: opened.samples,
+                        markers: opened.markers,
+                        written: 0,
+                        sample_rate: opened.sample_rate,
+                        device_name: opened.device_name,
+                        device_id,
+                        running: false,
+                        hal_status: opened.hal_status,
+                        dop,
+                        dop_failed_rate: None,
+                        _hog: None,
+                    });
+                }
+                Err(wasapi_exclusive::ExclusiveOpenError::NotDirectHardware) => {
+                    // Bluetooth or virtual endpoint: stay in shared mode.
+                }
+                Err(wasapi_exclusive::ExclusiveOpenError::Busy) => {
+                    if dop {
+                        return Err(CoreError::Unsupported(
+                            "another app holds exclusive access to the DAC".into(),
+                        ));
+                    }
+                    windows_exclusive_blocked = true;
+                }
+                Err(wasapi_exclusive::ExclusiveOpenError::Unavailable(reason)) => {
+                    if dop {
+                        return Err(CoreError::Unsupported(reason));
+                    }
+                    eprintln!("WASAPI exclusive output unavailable, playing shared: {reason}");
+                }
+            }
+        }
+
         let (hog, mut hal_status) = coreaudio_hal::prepare_output(
             preferred,
             source_rate,
             audiophile.exclusive_mode,
             auto_sample_rate,
         );
+        #[cfg(target_os = "windows")]
+        if windows_exclusive_blocked {
+            hal_status.exclusive_blocked = true;
+        }
         let device = preferred
             .and_then(|wanted| {
                 host.output_devices().ok()?.find(|d| {
@@ -824,7 +946,10 @@ impl Output {
         let supported = device
             .default_output_config()
             .map_err(|error| CoreError::Other(error.to_string()))?;
-        let sample_rate = if hal_status.transport.supports_direct_hal() && auto_sample_rate {
+        let sample_rate = if !coreaudio_hal::sample_rate_requires_exclusive()
+            && hal_status.transport.supports_direct_hal()
+            && auto_sample_rate
+        {
             hal_status.hardware_rate.unwrap_or_else(|| supported.sample_rate())
         } else {
             supported.sample_rate()
@@ -894,7 +1019,7 @@ impl Output {
             channels: channels as u16,
         });
         Ok(Self {
-            stream,
+            stream: OutputStream::Cpal(stream),
             samples,
             markers,
             written: 0,
@@ -991,8 +1116,11 @@ impl Output {
         if running == self.running {
             return Ok(());
         }
-        let result = if running { self.stream.play() } else { self.stream.pause() };
-        result.map_err(|error| CoreError::Other(error.to_string()))?;
+        if running {
+            self.stream.play()?;
+        } else {
+            self.stream.pause()?;
+        }
         self.running = running;
         Ok(())
     }
@@ -1471,7 +1599,7 @@ impl Engine {
             Self::needs_output_reopen(
                 out.dop,
                 out.sample_rate,
-                out.hal_status.transport.supports_direct_hal(),
+                out.can_switch_sample_rate(),
                 dop,
                 desired_rate,
                 self.audiophile.auto_sample_rate,
@@ -1548,8 +1676,7 @@ impl Engine {
         // let the track end cleanly so `finish_load` can switch the DAC hardware clock natively.
         if self.audiophile.auto_sample_rate
             && self.output.as_ref().is_some_and(|out| {
-                out.hal_status.transport.supports_direct_hal()
-                    && out.sample_rate != file.sample_rate
+                out.can_switch_sample_rate() && out.sample_rate != file.sample_rate
             })
         {
             self.next_track = None;
