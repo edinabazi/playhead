@@ -123,11 +123,15 @@ impl QueuePanel {
                 .extend(tracks.into_iter().map(|track| (track.id.clone(), track))),
             Err(error) => log::warn!("could not load queue tracks: {error}"),
         }
-        let integrations = self.playback.read(cx).integrations().clone();
+        let playback = self.playback.read(cx);
+        let integrations = playback.integrations().clone();
         let sc = integrations.read(cx);
         for id in &missing {
             if !self.tracks.contains_key(id.as_str()) {
-                if let Some(track) = sc.soundcloud_track(id) {
+                if let Some(track) = playback
+                    .external_track(id)
+                    .or_else(|| sc.soundcloud_track(id))
+                {
                     self.tracks.insert(id.clone(), track.clone());
                 }
             }

@@ -801,6 +801,36 @@ impl LibraryDb {
         Ok(ids.iter().filter_map(|id| by_id.get(id).cloned()).collect())
     }
 
+    /// Finds a single track JSON by its filesystem path (exact indexed lookup first, falling back
+    /// to case-insensitive match on Windows/macOS where drive letters or casing can differ).
+    pub fn get_track_by_path(&self, path: &str) -> Result<Option<String>> {
+        let exact: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT json FROM tracks WHERE path = ?1 LIMIT 1",
+                params![path],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if exact.is_some() {
+            return Ok(exact);
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        {
+            let folded: Option<String> = self
+                .connection
+                .query_row(
+                    "SELECT json FROM tracks WHERE path = ?1 COLLATE NOCASE LIMIT 1",
+                    params![path],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok(folded)
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        Ok(None)
+    }
+
     /// `(id, artist, album)` for each id that exists, read from the indexed columns rather than
     /// the stored JSON, for shuffling large queues.
     pub fn get_artist_album_by_ids(

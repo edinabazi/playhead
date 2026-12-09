@@ -107,13 +107,17 @@ impl PocketPlayer {
             .store()
             .tracks_by_ids(&track_ids)
             .unwrap_or_default();
-        let integrations = self.playback.read(cx).integrations().clone();
+        let playback = self.playback.read(cx);
+        let integrations = playback.integrations().clone();
         self.up_next = items
             .into_iter()
             .filter_map(|(item, track_id)| {
                 let track = match found.iter().position(|track| track.id == track_id) {
                     Some(index) => found.swap_remove(index),
-                    None => integrations.read(cx).soundcloud_track(&track_id)?.clone(),
+                    None => playback
+                        .external_track(&track_id)
+                        .or_else(|| integrations.read(cx).soundcloud_track(&track_id))?
+                        .clone(),
                 };
                 Some((item, track))
             })

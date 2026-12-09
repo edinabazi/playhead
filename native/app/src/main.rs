@@ -43,8 +43,8 @@ fn main() {
     application.on_reopen(|cx| {
         platform::menu::reveal_main_window(cx);
     });
-    // Route `playhead://` deep links (e.g. SoundCloud OAuth callbacks) into IntegrationsStore.
-    application.on_open_urls(platform::deep_link::push_urls);
+    // Route `playhead://` deep links into IntegrationsStore and `file://` audio URLs into PlaybackStore.
+    application.on_open_urls(platform::open_files::route_urls);
     application.run(move |cx: &mut App| {
         // Before any window: on Windows this is the process's AppUserModelID, the one Electron
         // 0.4 used, so taskbar pins and Start menu shortcuts group with the window and the

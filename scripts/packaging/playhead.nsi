@@ -124,6 +124,21 @@ Function .onInit
     StrCpy $INSTDIR $2
 FunctionEnd
 
+; Per-user file association macros: adds Playhead to Explorer "Open with" and Windows Default Apps
+; without hijacking the user's existing default player.
+!define AUDIO_PROGID "Playhead.Audio"
+!define CAPABILITIES_KEY "Software\Playhead\Capabilities"
+
+!macro RegisterAudioExt EXT
+  WriteRegStr HKCU "Software\Classes\Applications\Playhead.exe\SupportedTypes" "${EXT}" ""
+  WriteRegStr HKCU "Software\Classes\${EXT}\OpenWithProgids" "${AUDIO_PROGID}" ""
+  WriteRegStr HKCU "${CAPABILITIES_KEY}\FileAssociations" "${EXT}" "${AUDIO_PROGID}"
+!macroend
+
+!macro UnregisterAudioExt EXT
+  DeleteRegValue HKCU "Software\Classes\${EXT}\OpenWithProgids" "${AUDIO_PROGID}"
+!macroend
+
 Section "Install"
   SetOutPath "$INSTDIR"
 
@@ -180,6 +195,38 @@ Section "Install"
   WriteRegStr HKCU "Software\Classes\playhead\DefaultIcon" "" "$INSTDIR\playhead.ico,0"
   WriteRegStr HKCU "Software\Classes\playhead\shell\open\command" "" '"$INSTDIR\Playhead.exe" "%1"'
 
+  ; Register audio file associations (Default Apps + Explorer "Open with")
+  WriteRegStr HKCU "Software\Classes\${AUDIO_PROGID}" "" "Playhead Audio File"
+  WriteRegStr HKCU "Software\Classes\${AUDIO_PROGID}" "FriendlyTypeName" "Playhead Audio File"
+  WriteRegStr HKCU "Software\Classes\${AUDIO_PROGID}\DefaultIcon" "" "$INSTDIR\playhead.ico,0"
+  WriteRegStr HKCU "Software\Classes\${AUDIO_PROGID}\shell\open" "" "Play with Playhead"
+  WriteRegStr HKCU "Software\Classes\${AUDIO_PROGID}\shell\open\command" "" '"$INSTDIR\Playhead.exe" "%1"'
+
+  WriteRegStr HKCU "Software\Classes\Applications\Playhead.exe" "FriendlyAppName" "Playhead"
+  WriteRegStr HKCU "Software\Classes\Applications\Playhead.exe\DefaultIcon" "" "$INSTDIR\playhead.ico,0"
+  WriteRegStr HKCU "Software\Classes\Applications\Playhead.exe\shell\open\command" "" '"$INSTDIR\Playhead.exe" "%1"'
+
+  WriteRegStr HKCU "${CAPABILITIES_KEY}" "ApplicationName" "Playhead"
+  WriteRegStr HKCU "${CAPABILITIES_KEY}" "ApplicationDescription" "Local-first desktop music player with waveform playback"
+  WriteRegStr HKCU "${CAPABILITIES_KEY}" "ApplicationIcon" "$INSTDIR\playhead.ico,0"
+  WriteRegStr HKCU "${CAPABILITIES_KEY}\URLAssociations" "playhead" "playhead"
+  WriteRegStr HKCU "Software\RegisteredApplications" "Playhead" "${CAPABILITIES_KEY}"
+
+  !insertmacro RegisterAudioExt ".aac"
+  !insertmacro RegisterAudioExt ".aif"
+  !insertmacro RegisterAudioExt ".aiff"
+  !insertmacro RegisterAudioExt ".dff"
+  !insertmacro RegisterAudioExt ".dsf"
+  !insertmacro RegisterAudioExt ".flac"
+  !insertmacro RegisterAudioExt ".m4a"
+  !insertmacro RegisterAudioExt ".mp3"
+  !insertmacro RegisterAudioExt ".ogg"
+  !insertmacro RegisterAudioExt ".opus"
+  !insertmacro RegisterAudioExt ".wav"
+
+  ; Notify Windows Explorer immediately (SHCNE_ASSOCCHANGED = 0x08000000)
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+
   ; Write uninstall metadata under the exact same GUID electron-builder uses.
   WriteRegStr HKCU "${APP_REG_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "Playhead"
@@ -211,7 +258,25 @@ Section "Uninstall"
   Delete "$INSTDIR\Uninstall Playhead.exe"
   RMDir "$INSTDIR"
 
+  !insertmacro UnregisterAudioExt ".aac"
+  !insertmacro UnregisterAudioExt ".aif"
+  !insertmacro UnregisterAudioExt ".aiff"
+  !insertmacro UnregisterAudioExt ".dff"
+  !insertmacro UnregisterAudioExt ".dsf"
+  !insertmacro UnregisterAudioExt ".flac"
+  !insertmacro UnregisterAudioExt ".m4a"
+  !insertmacro UnregisterAudioExt ".mp3"
+  !insertmacro UnregisterAudioExt ".ogg"
+  !insertmacro UnregisterAudioExt ".opus"
+  !insertmacro UnregisterAudioExt ".wav"
+
+  DeleteRegValue HKCU "Software\RegisteredApplications" "Playhead"
+  DeleteRegKey HKCU "Software\Playhead"
+  DeleteRegKey HKCU "Software\Classes\${AUDIO_PROGID}"
+  DeleteRegKey HKCU "Software\Classes\Applications\Playhead.exe"
   DeleteRegKey HKCU "Software\Classes\playhead"
   DeleteRegKey HKCU "${UNINST_KEY}"
   DeleteRegKey HKCU "${APP_REG_KEY}"
+
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd

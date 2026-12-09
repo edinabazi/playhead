@@ -55,7 +55,7 @@ Exec=Playhead %U
 Icon=playhead
 Type=Application
 Categories=AudioVideo;Audio;Player;
-MimeType=x-scheme-handler/playhead;
+MimeType=x-scheme-handler/playhead;audio/mpeg;audio/flac;audio/x-flac;audio/wav;audio/x-wav;audio/mp4;audio/x-m4a;audio/aac;audio/ogg;audio/opus;audio/x-opus+ogg;audio/aiff;audio/x-aiff;audio/x-dsf;audio/x-dff;
 StartupWMClass=playhead
 DESKTOP
 cp "$APPDIR/playhead.desktop" "$APPDIR/usr/share/applications/playhead.desktop"
@@ -94,7 +94,7 @@ Exec=/usr/bin/playhead %U
 Icon=playhead
 Type=Application
 Categories=AudioVideo;Audio;Player;
-MimeType=x-scheme-handler/playhead;
+MimeType=x-scheme-handler/playhead;audio/mpeg;audio/flac;audio/x-flac;audio/wav;audio/x-wav;audio/mp4;audio/x-m4a;audio/aac;audio/ogg;audio/opus;audio/x-opus+ogg;audio/aiff;audio/x-aiff;audio/x-dsf;audio/x-dff;
 StartupWMClass=playhead
 DESKTOP
 

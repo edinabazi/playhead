@@ -252,7 +252,11 @@ impl PlaybackStore {
     /// Adds the playing track to Recently Played once it has been heard long enough to count
     /// (`history::counts_as_play`), once per time it is loaded.
     fn record_play_once_heard(&mut self, cx: &mut Context<Self>) {
-        let Some(track) = self.track.as_ref().filter(|track| !track.is_remote()) else {
+        let Some(track) = self
+            .track
+            .as_ref()
+            .filter(|track| !track.is_remote() && !self.external_tracks.contains_key(&track.id))
+        else {
             return;
         };
         let history = self.library.read(cx).shell().settings.history.clone();

@@ -1,7 +1,8 @@
 //! What is playing: the engine, the queue it plays from, the waveform and errors. Mirrors the
 //! playback half of `App.tsx` (`selectTrack`, previous/next, on-end) on top of `playhead-model`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -31,6 +32,7 @@ mod controls;
 mod device_profile;
 mod events;
 mod network;
+mod open_files;
 mod phrases;
 mod queue_edits;
 
@@ -136,6 +138,12 @@ pub struct PlaybackStore {
     sc_resolving_autoplay: bool,
     /// The loaded track and whether it has been added to Recently Played yet.
     play_recorded: Option<(String, bool)>,
+    /// Standalone audio files opened directly from the OS (not present in any library folder).
+    external_tracks: HashMap<String, LibraryTrack>,
+    last_external_open: Option<Instant>,
+    pending_open_files: VecDeque<(Vec<PathBuf>, bool)>,
+    _open_files_listener: Option<Task<()>>,
+    _open_files_task: Option<Task<()>>,
     _integrations_sub: Subscription,
 }
 
@@ -269,10 +277,22 @@ impl PlaybackStore {
             sc_preview: false,
             sc_resolving_autoplay: false,
             play_recorded: None,
+            external_tracks: HashMap::new(),
+            last_external_open: None,
+            pending_open_files: VecDeque::new(),
+            _open_files_listener: None,
+            _open_files_task: None,
             _integrations_sub: integrations_observer,
         };
-        this.restore_session(cx);
+        if !crate::platform::open_files::has_pending() {
+            this.restore_session(cx);
+        }
+        this.listen_for_open_files(cx);
         this
+    }
+
+    pub fn external_track(&self, track_id: &str) -> Option<&LibraryTrack> {
+        self.external_tracks.get(track_id)
     }
 
     pub fn integrations(&self) -> &Entity<IntegrationsStore> {
@@ -307,6 +327,7 @@ impl PlaybackStore {
             .track(track_id)
             .ok()
             .flatten()
+            .or_else(|| self.external_tracks.get(track_id).cloned())
             .or_else(|| self.integrations.read(cx).soundcloud_track(track_id).cloned())
     }
 

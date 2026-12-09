@@ -22,6 +22,7 @@ pub mod login_item;
 pub mod menu;
 pub mod menubar;
 pub mod now_playing;
+pub mod open_files;
 pub mod single_instance;
 pub mod trash;
 #[cfg(target_os = "windows")]

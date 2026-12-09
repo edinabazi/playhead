@@ -136,6 +136,25 @@ impl Store {
         Ok(self.tracks_by_ids(&[id.to_string()])?.into_iter().next())
     }
 
+    /// Looks up a track in the library by its file path (also trying canonicalized path with any
+    /// Windows `\\?\` verbatim prefix removed, so symlinks and 8.3 Explorer paths match).
+    pub fn track_by_path(&self, path: &Path) -> Result<Option<LibraryTrack>> {
+        let raw = path.to_string_lossy();
+        if let Some(json) = self.db.get_track_by_path(&raw)? {
+            return Ok(Some(serde_json::from_str(&json)?));
+        }
+        if let Ok(canonical) = std::fs::canonicalize(path) {
+            let canon_str = canonical.to_string_lossy();
+            let cleaned = canon_str.strip_prefix(r"\\?\").unwrap_or(&canon_str);
+            if cleaned != raw.as_ref() {
+                if let Some(json) = self.db.get_track_by_path(cleaned)? {
+                    return Ok(Some(serde_json::from_str(&json)?));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     pub fn artists(&self, search: Option<&str>, offset: u64, limit: u64) -> Result<ArtistPage> {
         Ok(self.db.list_artists(search, offset, limit)?)
     }

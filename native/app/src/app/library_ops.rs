@@ -48,7 +48,8 @@ impl PlayheadApp {
         .detach();
     }
 
-    /// Scans folders dropped on the window. Files are ignored; Electron only takes folders.
+    /// Handles paths dropped on the window: folders are added to the library, and audio files
+    /// (when no folders were dropped) open and play directly without changing the library.
     pub(super) fn add_folder_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let Ok(views) = &self.views else { return };
         let folders: Vec<String> = paths
@@ -56,13 +57,23 @@ impl PlayheadApp {
             .filter(|path| path.is_dir())
             .map(|path| path.to_string_lossy().into_owned())
             .collect();
-        if folders.is_empty() {
-            self.toast("Drop folders that contain audio files.", Tone::Error, cx);
+        if !folders.is_empty() {
+            views
+                .scan
+                .update(cx, |scan, cx| scan.scan(folders, ScanKind::Add, cx));
             return;
         }
-        views
-            .scan
-            .update(cx, |scan, cx| scan.scan(folders, ScanKind::Add, cx));
+        let audio_files: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|path| path.is_file() && crate::platform::open_files::is_supported_audio_path(path))
+            .collect();
+        if !audio_files.is_empty() {
+            views
+                .playback
+                .update(cx, |playback, cx| playback.open_audio_files(audio_files, cx));
+            return;
+        }
+        self.toast("Drop folders or audio files.", Tone::Error, cx);
     }
 
     pub(super) fn rescan_library(&mut self, _: &mut Window, cx: &mut Context<Self>) {

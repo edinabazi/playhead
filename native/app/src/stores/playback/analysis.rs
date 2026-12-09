@@ -141,10 +141,14 @@ impl PlaybackStore {
             .bpm
             .filter(|bpm| track.is_some_and(|track| analysis::apply_bpm(track, *bpm)));
         if let Some(bpm) = bpm {
-            let id = id.to_string();
-            self.library.update(cx, |library, cx| {
-                library.apply_analysis(&[(id, bpm)], Vec::new(), cx)
-            });
+            if let Some(external) = self.external_tracks.get_mut(id) {
+                analysis::apply_bpm(external, bpm);
+            } else {
+                let id = id.to_string();
+                self.library.update(cx, |library, cx| {
+                    library.apply_analysis(&[(id, bpm)], Vec::new(), cx)
+                });
+            }
         }
         if analysed.loudness_db.is_some() {
             if let Some(track) = self.track.clone() {

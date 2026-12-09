@@ -1,9 +1,11 @@
-//! Single-instance lock and `playhead://` argv forwarding for Windows and Linux.
+//! Single-instance lock and argv forwarding (`playhead://` links and opened audio files) for
+//! Windows and Linux.
 //!
-//! macOS enforces single-instance launch and delivers `open-url` events via LaunchServices
-//! automatically. On Windows and Linux, clicking Playhead a second time or handling a
-//! `playhead://` OAuth redirect spawns a second process; this module hands the URL and a reveal
-//! signal to the running instance over an authenticated loopback TCP socket and exits immediately.
+//! macOS enforces single-instance launch and delivers `openURLs:` events via LaunchServices
+//! automatically. On Windows and Linux, clicking Playhead a second time, opening an associated
+//! audio file in Explorer/file manager, or handling a `playhead://` OAuth redirect spawns a second
+//! process; this module hands the URL/files and a reveal signal to the running instance over an
+//! authenticated loopback TCP socket and exits immediately.
 
 #[cfg(not(target_os = "macos"))]
 use std::fs;
@@ -38,6 +40,10 @@ pub fn acquire(data_dir: &Path) -> Option<SingleInstanceGuard> {
     #[cfg(target_os = "macos")]
     {
         let _ = data_dir;
+        let files = super::open_files::argv_audio_files();
+        if !files.is_empty() {
+            super::open_files::push_paths(files);
+        }
         let (_tx, rx) = mpsc::unbounded();
         Some(SingleInstanceGuard { reveal_rx: rx })
     }
@@ -61,19 +67,23 @@ pub fn argv_deep_link() -> Option<String> {
 #[cfg(not(target_os = "macos"))]
 fn acquire_non_macos(data_dir: &Path) -> Option<SingleInstanceGuard> {
     let deep_link = argv_deep_link();
+    let audio_files = super::open_files::argv_audio_files();
     let lock_path = data_dir.join("instance.lock");
     let existing = fs::read_to_string(&lock_path).ok().and_then(|raw| {
         let (port_str, token) = raw.trim().split_once(' ')?;
         Some((port_str.parse::<u16>().ok()?, token.to_string()))
     });
     if let Some((port, token)) = existing {
-        if notify_existing(port, &token, deep_link.as_deref()) {
+        if notify_existing(port, &token, deep_link.as_deref(), &audio_files) {
             return None;
         }
     }
 
     if let Some(url) = deep_link {
         super::deep_link::push_urls(vec![url]);
+    }
+    if !audio_files.is_empty() {
+        super::open_files::push_paths(audio_files);
     }
 
     let _ = fs::create_dir_all(data_dir);
@@ -100,10 +110,18 @@ fn acquire_non_macos(data_dir: &Path) -> Option<SingleInstanceGuard> {
                     let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
                     let mut parts = trimmed.splitn(2, '\t');
                     let got_token = parts.next().unwrap_or("");
-                    let url = parts.next().filter(|s| s.starts_with("playhead://"));
+                    let payload = parts.next();
                     if got_token == token {
-                        if let Some(url) = url {
-                            super::deep_link::push_urls(vec![url.to_string()]);
+                        if let Some(payload) = payload {
+                            if payload.starts_with("playhead://") {
+                                super::deep_link::push_urls(vec![payload.to_string()]);
+                            } else if let Some(json) = payload.strip_prefix("FILES\t") {
+                                if let Ok(paths) = serde_json::from_str::<Vec<String>>(json) {
+                                    super::open_files::push_paths(
+                                        paths.into_iter().map(std::path::PathBuf::from).collect(),
+                                    );
+                                }
+                            }
                         }
                         let _ = tx.unbounded_send(());
                         let mut writer = reader.into_inner();
@@ -121,7 +139,12 @@ fn acquire_non_macos(data_dir: &Path) -> Option<SingleInstanceGuard> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn notify_existing(port: u16, token: &str, url: Option<&str>) -> bool {
+fn notify_existing(
+    port: u16,
+    token: &str,
+    url: Option<&str>,
+    files: &[std::path::PathBuf],
+) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) else {
         return false;
@@ -129,9 +152,19 @@ fn notify_existing(port: u16, token: &str, url: Option<&str>) -> bool {
     allow_foreground_handoff();
     let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
-    let payload = match url {
-        Some(u) => format!("{token}\t{u}\n"),
-        None => format!("{token}\n"),
+    let payload = if let Some(u) = url {
+        format!("{token}\t{u}\n")
+    } else if !files.is_empty() {
+        let strings: Vec<String> = files
+            .iter()
+            .filter_map(|p| p.to_str().map(str::to_string))
+            .collect();
+        match serde_json::to_string(&strings) {
+            Ok(json) => format!("{token}\tFILES\t{json}\n"),
+            Err(_) => format!("{token}\n"),
+        }
+    } else {
+        format!("{token}\n")
     };
     if stream.write_all(payload.as_bytes()).is_err() {
         return false;

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const FILE_NAME: &str = "playhead.desktop";
 const SCHEME_MIME: &str = "x-scheme-handler/playhead";
+const AUDIO_MIMES: &str = "audio/mpeg;audio/flac;audio/x-flac;audio/wav;audio/x-wav;audio/mp4;audio/x-m4a;audio/aac;audio/ogg;audio/opus;audio/x-opus+ogg;audio/aiff;audio/x-aiff;audio/x-dsf;audio/x-dff";
 
 /// Registers this copy in the background; does nothing for the .deb or a development build.
 #[cfg(target_os = "linux")]
@@ -103,7 +104,7 @@ fn desktop_entry(exec: &Path) -> String {
          Icon=playhead\n\
          Type=Application\n\
          Categories=AudioVideo;Audio;Player;\n\
-         MimeType={SCHEME_MIME};\n\
+         MimeType={SCHEME_MIME};{AUDIO_MIMES};\n\
          StartupWMClass=playhead\n",
         quote_exec(&exec.to_string_lossy())
     )
@@ -170,10 +171,12 @@ mod tests {
     }
 
     #[test]
-    fn entry_names_the_scheme_and_window_class() {
+    fn entry_names_the_scheme_audio_mimes_and_window_class() {
         let entry = desktop_entry(Path::new("/opt/Playhead.AppImage"));
         assert!(entry.contains("Exec=\"/opt/Playhead.AppImage\" %U\n"));
-        assert!(entry.contains("MimeType=x-scheme-handler/playhead;\n"));
+        assert!(entry.contains("MimeType=x-scheme-handler/playhead;audio/mpeg;"));
+        assert!(entry.contains("audio/flac;"));
+        assert!(entry.contains("audio/opus;"));
         assert!(entry.contains("StartupWMClass=playhead\n"));
     }
 }

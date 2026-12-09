@@ -83,6 +83,109 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
       <key>NSAllowsLocalNetworking</key>
       <true/>
     </dict>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+      <dict>
+        <key>CFBundleTypeName</key>
+        <string>Audio File</string>
+        <key>CFBundleTypeRole</key>
+        <string>Viewer</string>
+        <key>LSHandlerRank</key>
+        <string>Alternate</string>
+        <key>LSItemContentTypes</key>
+        <array>
+          <string>public.mp3</string>
+          <string>org.xiph.flac</string>
+          <string>com.microsoft.waveform-audio</string>
+          <string>public.mpeg-4-audio</string>
+          <string>public.aac-audio</string>
+          <string>public.aiff-audio</string>
+          <string>org.xiph.ogg-audio</string>
+          <string>org.xiph.opus</string>
+          <string>com.sony.dsf-audio</string>
+          <string>com.philips.dff-audio</string>
+        </array>
+      </dict>
+    </array>
+    <key>UTImportedTypeDeclarations</key>
+    <array>
+      <dict>
+        <key>UTTypeIdentifier</key>
+        <string>org.xiph.ogg-audio</string>
+        <key>UTTypeDescription</key>
+        <string>Ogg Audio</string>
+        <key>UTTypeConformsTo</key>
+        <array>
+          <string>public.audio</string>
+        </array>
+        <key>UTTypeTagSpecification</key>
+        <dict>
+          <key>public.filename-extension</key>
+          <array>
+            <string>ogg</string>
+          </array>
+          <key>public.mime-type</key>
+          <array>
+            <string>audio/ogg</string>
+          </array>
+        </dict>
+      </dict>
+      <dict>
+        <key>UTTypeIdentifier</key>
+        <string>org.xiph.opus</string>
+        <key>UTTypeDescription</key>
+        <string>Opus Audio</string>
+        <key>UTTypeConformsTo</key>
+        <array>
+          <string>public.audio</string>
+        </array>
+        <key>UTTypeTagSpecification</key>
+        <dict>
+          <key>public.filename-extension</key>
+          <array>
+            <string>opus</string>
+          </array>
+          <key>public.mime-type</key>
+          <array>
+            <string>audio/opus</string>
+          </array>
+        </dict>
+      </dict>
+      <dict>
+        <key>UTTypeIdentifier</key>
+        <string>com.sony.dsf-audio</string>
+        <key>UTTypeDescription</key>
+        <string>DSD Stream File</string>
+        <key>UTTypeConformsTo</key>
+        <array>
+          <string>public.audio</string>
+        </array>
+        <key>UTTypeTagSpecification</key>
+        <dict>
+          <key>public.filename-extension</key>
+          <array>
+            <string>dsf</string>
+          </array>
+        </dict>
+      </dict>
+      <dict>
+        <key>UTTypeIdentifier</key>
+        <string>com.philips.dff-audio</string>
+        <key>UTTypeDescription</key>
+        <string>DSDIFF Audio</string>
+        <key>UTTypeConformsTo</key>
+        <array>
+          <string>public.audio</string>
+        </array>
+        <key>UTTypeTagSpecification</key>
+        <dict>
+          <key>public.filename-extension</key>
+          <array>
+            <string>dff</string>
+          </array>
+        </dict>
+      </dict>
+    </array>
     <key>CFBundleURLTypes</key>
     <array>
       <dict>
