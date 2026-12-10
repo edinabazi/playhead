@@ -20,16 +20,33 @@ use super::comments::CommentLayer;
 use super::error::PlaybackError;
 use super::loop_region::DragState;
 use super::markers::MarkerLayer;
-use super::waveform::{ScrubPreview, WaveformStrip};
+use super::waveform::{ScrubPreview, WaveformSpriteCache, WaveformStrip};
 use crate::stores::{IntegrationsStore, LibraryStore, PlaybackStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::window as frame;
 
-/// Steady playhead repaint cadence (~30 Hz) while actively playing.
-const PLAYHEAD_TICK: Duration = Duration::from_millis(33);
+/// Stepped playhead timer cadences (30, 20, or 15 Hz) chosen from the playhead's physical pixel
+/// speed so normal 2–5 minute tracks avoid redundant full-window Metal redraws (#81, #82).
+const PLAYHEAD_TICK_FAST: Duration = Duration::from_millis(33); // 30 Hz
+const PLAYHEAD_TICK_MED: Duration = Duration::from_millis(50); // 20 Hz
+const PLAYHEAD_TICK_STEADY: Duration = Duration::from_millis(66); // 15 Hz
 /// Stop the background playhead timer after this many consecutive ticks with no `render` call
 /// (e.g. minimized window, hidden app, mini-player, or onboarding). The next `render` restarts it.
 const MAX_MISSED_RENDERS: u8 = 3;
+
+fn playhead_tick(duration: f64, physical_width: f32) -> Duration {
+    if duration <= 0.0 || physical_width <= 0.0 {
+        return PLAYHEAD_TICK_STEADY;
+    }
+    let px_per_sec = f64::from(physical_width) / duration;
+    if px_per_sec > 20.0 {
+        PLAYHEAD_TICK_FAST
+    } else if px_per_sec > 15.0 {
+        PLAYHEAD_TICK_MED
+    } else {
+        PLAYHEAD_TICK_STEADY
+    }
+}
 
 /// Non-position state of `PlaybackStore` that requires an immediate `WaveformView` redraw even
 /// while the steady playhead timer is running.
@@ -78,6 +95,8 @@ pub struct WaveformView {
     comments: Entity<CommentLayer>,
     loop_drag: DragState,
     scrub: Entity<Option<ScrubPreview>>,
+    sprite_cache: WaveformSpriteCache,
+    physical_width: Rc<Cell<f32>>,
     playhead_task: Option<Task<()>>,
     playhead_running: Rc<Cell<bool>>,
     missed_renders: Rc<Cell<u8>>,
@@ -133,6 +152,8 @@ impl WaveformView {
             comments,
             loop_drag: DragState::default(),
             scrub,
+            sprite_cache: WaveformSpriteCache::default(),
+            physical_width: Rc::new(Cell::new(0.0)),
             playhead_task: None,
             playhead_running: Rc::new(Cell::new(false)),
             missed_renders: Rc::new(Cell::new(0)),
@@ -150,6 +171,17 @@ impl WaveformView {
             && pb.waveform().is_some()
     }
 
+    fn tick_interval(&self, cx: &App) -> Duration {
+        let pb = self.playback.read(cx);
+        let status = pb.status();
+        let duration = if status.duration > 0.0 {
+            status.duration
+        } else {
+            pb.track().map_or(0.0, |t| t.duration)
+        };
+        playhead_tick(duration, self.physical_width.get())
+    }
+
     fn ensure_ticker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.should_tick(cx) {
             self.playhead_task = None;
@@ -161,26 +193,30 @@ impl WaveformView {
         }
         self.playhead_running.set(true);
         let running = self.playhead_running.clone();
+        let initial_delay = self.tick_interval(cx);
         self.playhead_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let mut delay = initial_delay;
             loop {
-                cx.background_executor().timer(PLAYHEAD_TICK).await;
-                let keep_going = this
+                cx.background_executor().timer(delay).await;
+                let next_delay = this
                     .update(cx, |this, cx| {
                         if !this.should_tick(cx) {
-                            return false;
+                            return None;
                         }
                         let missed = this.missed_renders.get();
                         if missed >= MAX_MISSED_RENDERS {
-                            return false;
+                            return None;
                         }
                         this.missed_renders.set(missed.saturating_add(1));
                         cx.notify();
-                        true
+                        Some(this.tick_interval(cx))
                     })
-                    .unwrap_or(false);
-                if !keep_going {
+                    .ok()
+                    .flatten();
+                let Some(next) = next_delay else {
                     break;
-                }
+                };
+                delay = next;
             }
             running.set(false);
         }));
@@ -239,6 +275,8 @@ impl Render for WaveformView {
             },
             drag: self.loop_drag.clone(),
             scrub: self.scrub.clone(),
+            sprite_cache: self.sprite_cache.clone(),
+            physical_width: self.physical_width.clone(),
             playback: self.playback.clone(),
         };
         let retry = self.playback.clone();
@@ -269,5 +307,23 @@ impl Render for WaveformView {
                     .child(format::duration(display_position))
                     .child(format::duration(duration)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playhead_tick_picks_cadence_for_physical_speed() {
+        // Short 60 s track across a 1900 physical px Retina waveform moves ~32 px/s -> 30 Hz.
+        assert_eq!(playhead_tick(60.0, 1900.0), PLAYHEAD_TICK_FAST);
+        // Medium 110 s track moves ~17.3 px/s -> 20 Hz (< 1 physical px/frame).
+        assert_eq!(playhead_tick(110.0, 1900.0), PLAYHEAD_TICK_MED);
+        // Normal 210 s track moves ~9.0 px/s -> 15 Hz (~0.6 physical px/frame).
+        assert_eq!(playhead_tick(210.0, 1900.0), PLAYHEAD_TICK_STEADY);
+        // Unknown dimensions default safely to steady 15 Hz.
+        assert_eq!(playhead_tick(0.0, 1900.0), PLAYHEAD_TICK_STEADY);
+        assert_eq!(playhead_tick(180.0, 0.0), PLAYHEAD_TICK_STEADY);
     }
 }

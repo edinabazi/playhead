@@ -13,6 +13,9 @@ pub struct Animated {
     delay: f64,
     /// Starting speed in 0–1 units per second of the current leg.
     velocity: f64,
+    /// Cached `transition.length(velocity)` for the current leg (`0.0` while resting) so
+    /// `value()` and `is_done()` never re-run `Spring::settle_time` on every frame (#82).
+    length: f64,
     transition: Transition,
 }
 
@@ -25,18 +28,25 @@ impl Animated {
             start: 0.0,
             delay: 0.0,
             velocity: 0.0,
+            length: 0.0,
             transition,
         }
     }
 
     /// A value that animates from `from` to `to`, starting at `now` (`initial` → `animate`).
     pub fn enter(from: f64, to: f64, now: f64, transition: Transition) -> Self {
+        let length = if from == to {
+            0.0
+        } else {
+            transition.length(0.0)
+        };
         Self {
             from,
             to,
             start: now,
             delay: 0.0,
             velocity: 0.0,
+            length,
             transition,
         }
     }
@@ -55,12 +65,24 @@ impl Animated {
     }
 
     pub fn value(&self, now: f64) -> f64 {
-        let progress = self.transition.progress(self.elapsed(now), self.velocity);
+        if self.from == self.to {
+            return self.to;
+        }
+        let elapsed = self.elapsed(now);
+        if elapsed <= 0.0 {
+            return self.from;
+        }
+        if elapsed >= self.length {
+            return self.to;
+        }
+        let progress = self
+            .transition
+            .progress_with_length(elapsed, self.velocity, self.length);
         self.from + (self.to - self.from) * progress
     }
 
     pub fn is_done(&self, now: f64) -> bool {
-        self.from == self.to || self.elapsed(now) >= self.transition.length(self.velocity)
+        self.from == self.to || self.elapsed(now) >= self.length
     }
 
     /// Sends the value to `to` from wherever it is now. Does nothing if it is already headed
@@ -89,6 +111,11 @@ impl Animated {
         self.to = to;
         self.start = now;
         self.delay = 0.0;
+        self.length = if current == to {
+            0.0
+        } else {
+            transition.length(self.velocity)
+        };
         self.transition = transition;
     }
 
@@ -97,6 +124,7 @@ impl Animated {
         self.from = value;
         self.to = value;
         self.velocity = 0.0;
+        self.length = 0.0;
     }
 }
 

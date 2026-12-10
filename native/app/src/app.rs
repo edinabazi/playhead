@@ -22,9 +22,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, AnyView, App, Context, Entity, ExternalPaths,
-    FocusHandle, IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels, Render,
-    SharedString, Size, StyleRefinement, Styled, Subscription, Task, Window,
+    canvas, div, prelude::*, px, AnyElement, AnyView, App, ContentMask, Context, Entity,
+    ExternalPaths, FocusHandle, IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels,
+    Render, SharedString, Size, StyleRefinement, Styled, Subscription, Task, Window,
 };
 use playhead_model::paths::DataPaths;
 use playhead_model::runtime::RuntimeState;
@@ -494,14 +494,51 @@ impl PlayheadApp {
                             .cached(fill_slot)
                             .into_any_element()
                     }
-                    _ => div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .children(detail_header(&views.library, cx))
-                        .child(AnyView::from(views.tracks.clone()).cached(fill_slot))
-                        .into_any_element(),
+                    _ => {
+                        let active_bars = views.tracks.read(cx).active_bars();
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .children(detail_header(&views.library, cx))
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .size_full()
+                                    .child(AnyView::from(views.tracks.clone()).cached(fill_slot))
+                                    .child(
+                                        canvas(
+                                            |_, _, _| {},
+                                            move |_, _, window, cx| {
+                                                let Some(geom) = active_bars.get() else {
+                                                    return;
+                                                };
+                                                let time =
+                                                    crate::widgets::now_playing::bars_time(
+                                                        window, cx,
+                                                    );
+                                                let mask = geom
+                                                    .clip
+                                                    .intersect(&window.content_mask().bounds);
+                                                window.with_content_mask(
+                                                    Some(ContentMask { bounds: mask }),
+                                                    |window| {
+                                                        crate::widgets::now_playing::paint_bars(
+                                                            geom.slot, time, window,
+                                                        );
+                                                    },
+                                                );
+                                            },
+                                        )
+                                        .absolute()
+                                        .inset_0(),
+                                    ),
+                            )
+                            .into_any_element()
+                    }
                 };
                 div()
                     .flex()

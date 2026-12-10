@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    div, prelude::*, px, AnimationExt, AnyElement, App, Bounds, ClickEvent, ElementId, Entity,
-    IntoElement, MouseButton, Pixels, RenderOnce, SharedString, Styled, Window,
+    canvas, div, prelude::*, px, AnimationExt, AnyElement, App, Bounds, ClickEvent, ElementId,
+    Entity, IntoElement, MouseButton, Pixels, RenderOnce, SharedString, Styled, Window,
 };
 use playhead_model::harmonic::{HarmonicMatchMode, MatchStrength};
 use playhead_model::list::DropEdge;
@@ -29,11 +29,39 @@ use crate::widgets::heart::FavoriteHeart;
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::menu::{self, Align, MenuMotion, Placement};
 use crate::widgets::motion::{self, Track};
-use crate::widgets::now_playing::NowPlayingBars;
+use crate::widgets::now_playing::{bars_time, NowPlayingBars};
 
 /// The row menu's trigger, and how far the index and the playing bars slide as they swap.
 const MENU_TRIGGER: f32 = 18.0;
 const SWAP_SLIDE: f32 = 3.0;
+
+/// Screen-space geometry of the active playing row's 16×16 bars slot and its enclosing scroll
+/// viewport clip mask, written by `TrackRow` on prepaint and painted by a sibling overlay so
+/// animating the 4 bars never busts `TrackList`'s `.cached(...)` output (#82).
+#[derive(Clone, Copy)]
+pub struct ActiveBarsGeometry {
+    pub slot: Bounds<Pixels>,
+    pub clip: Bounds<Pixels>,
+}
+
+#[derive(Clone, Default)]
+pub struct ActiveBarsSlot {
+    inner: Rc<Cell<Option<ActiveBarsGeometry>>>,
+}
+
+impl ActiveBarsSlot {
+    pub fn set(&self, slot: Bounds<Pixels>, clip: Bounds<Pixels>) {
+        self.inner.set(Some(ActiveBarsGeometry { slot, clip }));
+    }
+
+    pub fn clear(&self) {
+        self.inner.set(None);
+    }
+
+    pub fn get(&self) -> Option<ActiveBarsGeometry> {
+        self.inner.get()
+    }
+}
 
 #[derive(IntoElement)]
 pub struct TrackRow {
@@ -51,8 +79,9 @@ pub struct TrackRow {
     pub playing: bool,
     /// The list's last play/pause flip, which this row animates if it is the active one.
     pub play_swap: Option<(u64, f64)>,
-    /// Where the playing bars are in their motion, or `None` to rest.
-    pub bars_time: Option<f64>,
+    /// Shared slot where the active playing row records its 16×16 bars geometry for the sibling
+    /// overlay canvas.
+    pub active_bars: ActiveBarsSlot,
     pub selected: bool,
     pub favorite: bool,
     pub harmonic_mode: HarmonicMatchMode,
@@ -76,7 +105,7 @@ impl TrackRow {
         }
     }
 
-    fn index_cell(&self, cx: &App) -> impl IntoElement {
+    fn index_cell(&self, window: &Window, cx: &App) -> impl IntoElement {
         let cell = div()
             .relative()
             .flex()
@@ -94,9 +123,12 @@ impl TrackRow {
         if !self.active {
             return cell.child(number).into_any_element();
         }
+        // Only the play/pause crossfade draws the bars here, and the list redraws every frame
+        // while it runs, so they keep moving on the overlay's clock and hand over without a jump.
+        let time = bars_time(window, cx);
         let content = |bars: bool| -> AnyElement {
             if bars {
-                NowPlayingBars::new(self.bars_time).into_any_element()
+                NowPlayingBars::new(time).into_any_element()
             } else {
                 number.clone().into_any_element()
             }
@@ -104,8 +136,12 @@ impl TrackRow {
         // `TrackListRow.tsx`: inside the active row the number and the bars crossfade when
         // play/pause flips; the bars slide 3 px in from the left and out to the right.
         match self.play_swap {
-            Some((swap, at)) if !motion::reduced(cx) && motion::now() - at < SWAP_LENGTH => cell
-                .child(swap_layer(
+            Some((swap, at)) if !motion::reduced(cx) && motion::now() - at < SWAP_LENGTH => {
+                self.active_bars.clear();
+                // The swap's own animations end before `SWAP_LENGTH`; keep drawing until it is
+                // over so the bars never stand still before the overlay takes them.
+                window.request_animation_frame();
+                cell.child(swap_layer(
                     content(!self.playing),
                     !self.playing,
                     swap,
@@ -119,8 +155,25 @@ impl TrackRow {
                     true,
                     cx,
                 ))
-                .into_any_element(),
-            _ => cell.child(content(self.playing)).into_any_element(),
+                .into_any_element()
+            }
+            _ if self.playing && !motion::reduced(cx) => {
+                let slot = self.active_bars.clone();
+                cell.child(
+                    canvas(
+                        move |bounds, window, _| {
+                            slot.set(bounds, window.content_mask().bounds);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .size(px(16.0)),
+                )
+                .into_any_element()
+            }
+            _ => {
+                self.active_bars.clear();
+                cell.child(content(self.playing)).into_any_element()
+            }
         }
     }
 
@@ -202,7 +255,7 @@ impl TrackRow {
 }
 
 impl RenderOnce for TrackRow {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let track_id = self.track.id.clone();
         let index = self.index;
         let list = self.list.clone();
@@ -245,7 +298,7 @@ impl RenderOnce for TrackRow {
                         .bg(theme::brand()),
                 )
             })
-            .child(self.index_cell(cx))
+            .child(self.index_cell(window, cx))
             .children(cells.iter().map(|(column, width)| {
                 if *column == TrackColumn::Title {
                     self.title_cell(*width).into_any_element()

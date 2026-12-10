@@ -108,6 +108,27 @@ impl Transition {
         }
     }
 
+    /// Progress from 0 to 1 using a precomputed `length` (`self.length(velocity)`), avoiding
+    /// repeated `Spring::settle_time` scans on hot render frames.
+    pub fn progress_with_length(&self, t: f64, velocity: f64, length: f64) -> f64 {
+        if t <= 0.0 {
+            return 0.0;
+        }
+        if t >= length {
+            return 1.0;
+        }
+        match self {
+            Self::Spring(spring) => spring.position(t, velocity),
+            Self::Tween { duration, ease } => {
+                if *duration <= 0.0 {
+                    1.0
+                } else {
+                    ease.ease((t / duration).clamp(0.0, 1.0))
+                }
+            }
+        }
+    }
+
     /// Speed at `t` seconds in 0–1 units per second. Tweens hand none on, as in Framer.
     fn speed(&self, t: f64, velocity: f64) -> f64 {
         match self {

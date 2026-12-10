@@ -1,12 +1,12 @@
 //! The track list (`TrackList.tsx`): header plus a virtual list of rows paged in from the store.
 //! Row actions that change the library run here; playback and dialogs go to the app as events.
 
-use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::{
     div, px, uniform_list, AnimationExt, Context, ElementId, Entity, EventEmitter, IntoElement,
-    ParentElement, Render, Styled, Subscription, UniformListScrollHandle, Window,
+    ParentElement, Render, Styled, Subscription, Task, UniformListScrollHandle, Window,
 };
 use playhead_model::actions::{
     add_to_collection, remove_from_collection, toggle_favorite, CollectionKind,
@@ -22,11 +22,10 @@ use playhead_model::track_list::{self, TrackColumn};
 use super::empty;
 use super::header::{HeaderAction, TrackListHeader};
 use super::layout::ColumnLayout;
-use super::row::TrackRow;
+use super::row::{ActiveBarsSlot, TrackRow};
 use crate::stores::{IntegrationsStore, LibraryStore, TrackListStore};
 use crate::theme;
 use crate::widgets::motion;
-use crate::widgets::now_playing::{bars_time, BarsTicker};
 
 #[derive(Clone, Debug)]
 pub enum RowAction {
@@ -94,11 +93,12 @@ pub struct TrackList {
     title_width: Option<f32>,
     /// The row dragged tracks would land next to, while a playlist is reordered.
     pub(super) drop_target: Option<(String, DropEdge)>,
-    bars: BarsTicker,
-    /// Whether the currently playing track's row was inside the visible scroll range on the last
-    /// paint; skips 10 Hz `BarsTicker` redraws when the playing row is scrolled off-screen or in
-    /// another playlist.
-    active_row_visible: Rc<Cell<bool>>,
+    /// Shared screen-space bounds of the active playing row's bars slot, painted by a sibling
+    /// overlay in `PlayheadApp` so animating the bars never busts `TrackList`'s view cache (#82).
+    active_bars: ActiveBarsSlot,
+    /// One-shot timer that triggers a single re-render once `play_swap` finishes so the active
+    /// row hands its bars slot over to the sibling overlay.
+    play_swap_done: Option<Task<()>>,
     /// A track to reveal once a list that's still loading holds it, and until when to wait.
     pending_reveal: Option<(String, std::time::Instant)>,
     _observe: [Subscription; 3],
@@ -131,8 +131,8 @@ impl TrackList {
             play_swap: None,
             title_width: None,
             drop_target: None,
-            bars: BarsTicker::default(),
-            active_row_visible: Rc::new(Cell::new(true)),
+            active_bars: ActiveBarsSlot::default(),
+            play_swap_done: None,
             pending_reveal: None,
             _observe: observe,
         }
@@ -144,6 +144,11 @@ impl TrackList {
             let selected = store.selected().first().cloned();
             (store.all_ids(cx).to_vec(), selected)
         })
+    }
+
+    /// Shared geometry slot for the sibling now-playing bars overlay in `PlayheadApp`.
+    pub fn active_bars(&self) -> ActiveBarsSlot {
+        self.active_bars.clone()
     }
 
     /// The playing track gets the bars in place of its number.
@@ -162,8 +167,20 @@ impl TrackList {
                 });
             self.active_track_id = active_track_id;
             self.playing = playing;
-            // Re-check visibility on track/play state changes so bars start promptly if visible.
-            self.active_row_visible.set(true);
+            self.active_bars.clear();
+            self.play_swap_done = if self.play_swap.is_some() && playing {
+                Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(620))
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.play_swap_done = None;
+                        cx.notify();
+                    });
+                }))
+            } else {
+                None
+            };
             cx.notify();
         }
     }
@@ -468,12 +485,9 @@ impl TrackList {
 impl Render for TrackList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.clear_drop_after_drag(window, cx);
-        let bars_running =
-            self.playing && self.active_track_id.is_some() && self.active_row_visible.get();
-        self.bars.keep(bars_running, window, cx, |list, _| {
-            list.playing && list.active_track_id.is_some() && list.active_row_visible.get()
-        });
-        let bars_time = bars_time(window, cx);
+        if !self.playing || self.active_track_id.is_none() {
+            self.active_bars.clear();
+        }
         let reorderable = self.reorderable_playlist(cx).is_some();
         let settings = self
             .library
@@ -505,6 +519,7 @@ impl Render for TrackList {
         };
         let base_menu = self.menu_base(cx);
         let body = if count == 0 {
+            self.active_bars.clear();
             let message = if self.store.read(cx).is_loading(cx) {
                 "Loading SoundCloud tracks…".to_string()
             } else if harmonic_mode == HarmonicMatchMode::Filter {
@@ -578,7 +593,7 @@ impl Render for TrackList {
                                 active,
                                 play_swap: this.play_swap,
                                 playing: this.playing,
-                                bars_time,
+                                active_bars: this.active_bars.clone(),
                                 selected,
                                 favorite,
                                 harmonic_mode,
@@ -596,9 +611,8 @@ impl Render for TrackList {
                             })
                         })
                         .collect();
-                    let was_visible = this.active_row_visible.replace(saw_active);
-                    if saw_active && !was_visible && this.playing {
-                        cx.notify();
+                    if !saw_active {
+                        this.active_bars.clear();
                     }
                     built
                 }),

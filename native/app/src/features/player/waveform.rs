@@ -1,14 +1,14 @@
 //! The waveform strip (wavesurfer in Electron): one bar per pixel from the cached peaks, played
 //! part in the foreground colour, a 2 px primary cursor, click or drag to seek, and markers.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    canvas, div, fill, point, prelude::*, px, size, App, Bounds, DispatchPhase, Entity,
-    IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce,
-    Styled, Window,
+    canvas, div, fill, point, prelude::*, px, size, App, Bounds, ContentMask, Corners,
+    DispatchPhase, Entity, Hsla, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Pixels, RenderImage, RenderOnce, Styled, Window,
 };
 use playhead_model::marker_range::MarkerRange;
 use playhead_model::motion::sweep;
@@ -42,6 +42,30 @@ pub struct ScrubPreview {
     pub fraction: f64,
 }
 
+#[derive(Clone, PartialEq)]
+struct SpriteKey {
+    track_id: Option<String>,
+    waveform_ptr: usize,
+    waveform_len: usize,
+    width_bits: u32,
+    height_bits: u32,
+    scale_bits: u32,
+    duration_bits: u64,
+    marker_range: Option<MarkerRange>,
+    ink: [u8; 4],
+    unplayed: [u8; 4],
+}
+
+pub struct CachedWaveform {
+    key: SpriteKey,
+    played: Arc<RenderImage>,
+    unplayed: Arc<RenderImage>,
+}
+
+/// Shared GPU-backed sprite cache for the static waveform bars so 30 Hz playhead redraws submit
+/// 2 clipped images + 1 cursor quad instead of 300–500 individual bar quads into GPUI's R-tree (#82).
+pub type WaveformSpriteCache = Rc<RefCell<Option<CachedWaveform>>>;
+
 #[derive(IntoElement)]
 pub struct WaveformStrip {
     pub waveform: Option<Arc<Waveform>>,
@@ -63,7 +87,216 @@ pub struct WaveformStrip {
     pub marker_range: Option<MarkerRange>,
     pub drag: DragState,
     pub scrub: Entity<Option<ScrubPreview>>,
+    pub sprite_cache: WaveformSpriteCache,
+    /// Updated on prepaint with the strip's physical pixel width (`logical_width * scale_factor`)
+    /// so `WaveformView` can pace playhead redraws to `<= 1` physical pixel per frame (#82).
+    pub physical_width: Rc<Cell<f32>>,
     pub playback: Entity<PlaybackStore>,
+}
+
+fn hsla_to_bgra(color: Hsla) -> [u8; 4] {
+    let rgb = color.to_rgb();
+    let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    [to_u8(rgb.b), to_u8(rgb.g), to_u8(rgb.r), to_u8(rgb.a)]
+}
+
+fn rasterize_waveform(
+    waveform: &Waveform,
+    size_px: (f32, f32, f32),
+    duration: f64,
+    marker_range: Option<MarkerRange>,
+    colors: ([u8; 4], [u8; 4]),
+) -> Option<(Arc<RenderImage>, Arc<RenderImage>)> {
+    let (width, height, scale) = size_px;
+    let (ink, unplayed) = colors;
+    let w_px = (width * scale).round().max(1.0) as u32;
+    let h_px = (height * scale).round().max(1.0) as u32;
+    if w_px > 8192 || h_px > 1024 {
+        return None;
+    }
+    let byte_len = (w_px as usize).checked_mul(h_px as usize)?.checked_mul(4)?;
+    let mut played_buf = vec![0u8; byte_len];
+    let mut unplayed_buf = vec![0u8; byte_len];
+
+    let bar_count = ((width + BAR_GAP) / BAR_STRIDE).floor().max(1.0) as usize;
+    let columns = waveform.columns_cached(bar_count);
+    let mid_y = height * 0.5;
+    let max_half = (height * 0.5 - 1.0).max(1.0);
+    let radius = BAR_RADIUS * scale;
+
+    for (index, &peak) in columns.iter().enumerate() {
+        let offset = index as f32 * BAR_STRIDE;
+        let center_x = offset + BAR_WIDTH * 0.5;
+        let fraction = (center_x / width).clamp(0.0, 1.0);
+        let dimmed = marker_range
+            .filter(|_| duration > 0.0)
+            .is_some_and(|range| range.is_skipped(f64::from(fraction) * duration));
+        let bar_alpha = if dimmed { SKIPPED_BAR_ALPHA } else { 1.0 };
+        let half = (peak * max_half).max(1.0);
+
+        let px_x0 = offset * scale;
+        let px_x1 = (offset + BAR_WIDTH) * scale;
+        let px_y0 = (mid_y - half) * scale;
+        let px_y1 = (mid_y + half) * scale;
+
+        let cx = (px_x0 + px_x1) * 0.5;
+        let cy = (px_y0 + px_y1) * 0.5;
+        let hx = ((px_x1 - px_x0) * 0.5 - radius).max(0.0);
+        let hy = ((px_y1 - px_y0) * 0.5 - radius).max(0.0);
+
+        let x_start = (px_x0.floor() as i32).clamp(0, w_px as i32) as u32;
+        let x_end = (px_x1.ceil() as i32).clamp(0, w_px as i32) as u32;
+        let y_start = (px_y0.floor() as i32).clamp(0, h_px as i32) as u32;
+        let y_end = (px_y1.ceil() as i32).clamp(0, h_px as i32) as u32;
+
+        let ink_a = f32::from(ink[3]) * bar_alpha;
+        let unplayed_a = f32::from(unplayed[3]) * bar_alpha;
+
+        for py in y_start..y_end {
+            let dy = (py as f32 + 0.5 - cy).abs() - hy;
+            let row_offset = (py as usize * w_px as usize) * 4;
+            for px in x_start..x_end {
+                let dx = (px as f32 + 0.5 - cx).abs() - hx;
+                let dist = (dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0)) - radius;
+                let cov = (0.5 - dist).clamp(0.0, 1.0);
+                if cov <= 0.0 {
+                    continue;
+                }
+                let i = row_offset + px as usize * 4;
+                played_buf[i] = ink[0];
+                played_buf[i + 1] = ink[1];
+                played_buf[i + 2] = ink[2];
+                played_buf[i + 3] = (ink_a * cov).round() as u8;
+
+                unplayed_buf[i] = unplayed[0];
+                unplayed_buf[i + 1] = unplayed[1];
+                unplayed_buf[i + 2] = unplayed[2];
+                unplayed_buf[i + 3] = (unplayed_a * cov).round() as u8;
+            }
+        }
+    }
+
+    let played = Arc::new(RenderImage::new(vec![image::Frame::new(
+        image::RgbaImage::from_raw(w_px, h_px, played_buf)?,
+    )]));
+    let unplayed = Arc::new(RenderImage::new(vec![image::Frame::new(
+        image::RgbaImage::from_raw(w_px, h_px, unplayed_buf)?,
+    )]));
+    Some((played, unplayed))
+}
+
+struct CachedBarsPaint<'a> {
+    bounds: Bounds<Pixels>,
+    waveform: &'a Arc<Waveform>,
+    track_id: Option<&'a str>,
+    progress: f32,
+    duration: f64,
+    marker_range: Option<MarkerRange>,
+    sprite_cache: &'a WaveformSpriteCache,
+}
+
+fn paint_cached_bars(params: CachedBarsPaint<'_>, window: &mut Window) -> bool {
+    let CachedBarsPaint {
+        bounds,
+        waveform,
+        track_id,
+        progress,
+        duration,
+        marker_range,
+        sprite_cache,
+    } = params;
+    let width = f32::from(bounds.size.width).max(BAR_WIDTH);
+    let height = f32::from(bounds.size.height);
+    if height <= 0.0 {
+        return false;
+    }
+    let scale = window.scale_factor();
+    let ink = hsla_to_bgra(theme::ink());
+    let unplayed_color = hsla_to_bgra(theme::line_strong());
+    let key = SpriteKey {
+        track_id: track_id.map(str::to_string),
+        waveform_ptr: Arc::as_ptr(waveform) as usize,
+        waveform_len: waveform.peaks.len(),
+        width_bits: width.to_bits(),
+        height_bits: height.to_bits(),
+        scale_bits: scale.to_bits(),
+        duration_bits: duration.to_bits(),
+        marker_range,
+        ink,
+        unplayed: unplayed_color,
+    };
+
+    let (played, unplayed) = {
+        let mut slot = sprite_cache.borrow_mut();
+        let needs_rebuild = slot.as_ref().is_none_or(|cached| cached.key != key);
+        if needs_rebuild {
+            if let Some(old) = slot.take() {
+                let _ = window.drop_image(old.played);
+                let _ = window.drop_image(old.unplayed);
+            }
+            let Some((played, unplayed)) = rasterize_waveform(
+                waveform,
+                (width, height, scale),
+                duration,
+                marker_range,
+                (ink, unplayed_color),
+            ) else {
+                return false;
+            };
+            *slot = Some(CachedWaveform {
+                key,
+                played: played.clone(),
+                unplayed: unplayed.clone(),
+            });
+            (played, unplayed)
+        } else {
+            let cached = slot.as_ref().expect("checked above");
+            (cached.played.clone(), cached.unplayed.clone())
+        }
+    };
+
+    let played_until = progress * width;
+    let played_bars = if played_until <= BAR_WIDTH * 0.5 {
+        0
+    } else {
+        ((played_until - BAR_WIDTH * 0.5) / BAR_STRIDE).ceil() as usize
+    };
+    let split_x = if played_bars == 0 {
+        0.0
+    } else {
+        (played_bars as f32 * BAR_STRIDE - BAR_GAP * 0.5).clamp(0.0, width)
+    };
+    let parent_mask = window.content_mask().bounds;
+    if split_x > 0.0 {
+        let clip = Bounds::new(bounds.origin, size(px(split_x), bounds.size.height))
+            .intersect(&parent_mask);
+        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+            let _ = window.paint_image(bounds, bounds, Corners::default(), played, 0, false);
+        });
+    }
+    if split_x < width {
+        let clip = Bounds::new(
+            point(bounds.origin.x + px(split_x), bounds.origin.y),
+            size(px(width - split_x), bounds.size.height),
+        )
+        .intersect(&parent_mask);
+        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+            let _ = window.paint_image(bounds, bounds, Corners::default(), unplayed, 0, false);
+        });
+    }
+
+    let cursor = played_until.min(width - CURSOR_WIDTH).max(0.0);
+    window.paint_quad(
+        fill(
+            Bounds::new(
+                point(px(f32::from(bounds.origin.x) + cursor), bounds.origin.y),
+                size(px(CURSOR_WIDTH), bounds.size.height),
+            ),
+            theme::brand(),
+        )
+        .corner_radii(px(BAR_RADIUS)),
+    );
+    true
 }
 
 /// `front` is where a new waveform's sweep has reached (`sweep::front`): columns it has passed
@@ -187,26 +420,49 @@ impl RenderOnce for WaveformStrip {
         let (down_scrub, move_scrub, up_scrub) =
             (self.scrub.clone(), self.scrub.clone(), self.scrub.clone());
         let (move_playback, up_playback) = (self.playback.clone(), self.playback.clone());
-        let (down_track_id, move_track_id, up_track_id) = (
+        let (down_track_id, move_track_id, up_track_id, paint_track_id) = (
+            self.track_id.clone(),
             self.track_id.clone(),
             self.track_id.clone(),
             self.track_id.clone(),
         );
+        let sprite_cache = self.sprite_cache;
+        let physical_width = self.physical_width;
         strip
             .id("waveform")
             .child(
                 canvas(
-                    move |bounds, _, _| paint_bounds.set(bounds),
+                    move |bounds, window, _| {
+                        paint_bounds.set(bounds);
+                        physical_width
+                            .set(f32::from(bounds.size.width) * window.scale_factor());
+                    },
                     move |bounds, _, window, _| {
-                        paint_bars(
-                            bounds,
-                            &waveform,
-                            progress,
-                            front,
-                            duration,
-                            marker_range,
-                            window,
-                        );
+                        let settled = front >= 1.0 + sweep::SOFT;
+                        if !settled
+                            || !paint_cached_bars(
+                                CachedBarsPaint {
+                                    bounds,
+                                    waveform: &waveform,
+                                    track_id: paint_track_id.as_deref(),
+                                    progress,
+                                    duration,
+                                    marker_range,
+                                    sprite_cache: &sprite_cache,
+                                },
+                                window,
+                            )
+                        {
+                            paint_bars(
+                                bounds,
+                                &waveform,
+                                progress,
+                                front,
+                                duration,
+                                marker_range,
+                                window,
+                            );
+                        }
                         let move_drag = move_drag.clone();
                         let move_scrub = move_scrub.clone();
                         let move_playback = move_playback.clone();

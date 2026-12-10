@@ -4,7 +4,10 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::{div, prelude::*, px, App, Context, IntoElement, RenderOnce, Styled, Task, Window};
+use gpui_kit::{
+    div, fill, point, prelude::*, px, size, App, Bounds, Context, IntoElement, Pixels, RenderOnce,
+    Styled, Task, Window,
+};
 use playhead_model::bars::{self, BarPose, DELAYS, TICK};
 
 use crate::theme;
@@ -18,6 +21,30 @@ const BAR_GAP: f32 = 1.5;
 /// The time to draw the bars at: none in the background or under Reduce Motion, where they rest.
 pub fn bars_time(window: &Window, cx: &App) -> Option<f64> {
     (window.is_window_active() && !super::motion::reduced(cx)).then(super::motion::now)
+}
+
+/// Paints the 4 track-list bars directly as quads centered in `bounds`, used by the sibling
+/// overlay so animating the active row's bars never invalidates `TrackList`'s view cache (#82).
+pub fn paint_bars(bounds: Bounds<Pixels>, time: Option<f64>, window: &mut Window) {
+    let total_w = BAR_WIDTH * 4.0 + BAR_GAP * 3.0;
+    let start_x = f32::from(bounds.origin.x) + (f32::from(bounds.size.width) - total_w) * 0.5;
+    let mid_y = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
+    let brand = theme::brand();
+    for (index, (height, delay)) in HEIGHTS.into_iter().zip(DELAYS).enumerate() {
+        let BarPose { scale, opacity } = match time {
+            Some(time) => bars::sample(time, delay),
+            None => bars::resting(delay),
+        };
+        let h = height * scale;
+        let x = start_x + index as f32 * (BAR_WIDTH + BAR_GAP);
+        window.paint_quad(
+            fill(
+                Bounds::new(point(px(x), px(mid_y - h * 0.5)), size(px(BAR_WIDTH), px(h))),
+                brand.opacity(opacity),
+            )
+            .corner_radii(px(BAR_RADIUS)),
+        );
+    }
 }
 
 #[derive(IntoElement)]

@@ -18,7 +18,7 @@ pub fn now() -> f64 {
 pub fn animation(transition: Transition) -> Animation {
     let length = transition.length(0.0);
     Animation::new(Duration::from_secs_f64(length.max(0.001)))
-        .with_easing(move |t| transition.progress(f64::from(t) * length, 0.0) as f32)
+        .with_easing(move |t| transition.progress_with_length(f64::from(t) * length, 0.0, length) as f32)
 }
 
 /// The app's Reduce motion setting: when enabled, transitions and fades complete immediately.
@@ -62,6 +62,7 @@ impl Track {
         Self { delay, ..self }
     }
 
+    #[cfg(test)]
     fn length(&self, reduced: bool) -> f64 {
         if reduced {
             0.0
@@ -70,7 +71,17 @@ impl Track {
         }
     }
 
+    #[cfg(test)]
     fn progress(&self, elapsed: f64, reduced: bool) -> f32 {
+        let len = if reduced {
+            0.0
+        } else {
+            self.transition.length(0.0)
+        };
+        self.progress_with_length(elapsed, reduced, len)
+    }
+
+    fn progress_with_length(&self, elapsed: f64, reduced: bool, track_len: f64) -> f32 {
         if reduced {
             return 1.0;
         }
@@ -78,7 +89,8 @@ impl Track {
         if elapsed <= 0.0 {
             0.0
         } else {
-            self.transition.progress(elapsed, 0.0) as f32
+            self.transition
+                .progress_with_length(elapsed, 0.0, track_len) as f32
         }
     }
 }
@@ -99,9 +111,20 @@ where
 {
     use gpui_kit::AnimationExt;
     let reduced = reduced(cx);
+    let track_lengths: Vec<f64> = tracks
+        .iter()
+        .map(|track| {
+            if reduced {
+                0.0
+            } else {
+                track.transition.length(0.0)
+            }
+        })
+        .collect();
     let length = tracks
         .iter()
-        .map(|track| track.length(reduced))
+        .zip(&track_lengths)
+        .map(|(track, &len)| if reduced { 0.0 } else { track.delay + len })
         .fold(0.001, f64::max);
     element.with_animation(
         id,
@@ -110,9 +133,14 @@ where
             let elapsed = f64::from(t) * length;
             tracks
                 .iter()
+                .zip(&track_lengths)
                 .enumerate()
-                .fold(element, |element, (index, track)| {
-                    animator(element, index, track.progress(elapsed, reduced))
+                .fold(element, |element, (index, (track, &track_len))| {
+                    animator(
+                        element,
+                        index,
+                        track.progress_with_length(elapsed, reduced, track_len),
+                    )
                 })
         },
     )
