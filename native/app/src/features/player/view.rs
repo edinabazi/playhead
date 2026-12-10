@@ -4,34 +4,30 @@
 //! edge (`SoundDock`), which the root view lays out.
 
 use gpui_kit::{
-    canvas, deferred, div, prelude::*, px, AnyElement, Bounds, Context, Entity, IntoElement,
-    ParentElement, Pixels, Render, Styled, Window,
+    canvas, deferred, div, prelude::*, px, Bounds, Context, Entity, IntoElement, ParentElement,
+    Pixels, Render, Styled, Window,
 };
 use playhead_model::actions::toggle_favorite;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use playhead_model::{failure, format};
+use playhead_model::format;
 
 use super::cast_button::CastButton;
 use super::comment_composer::CommentComposer;
-use super::comments::CommentLayer;
-use super::error::PlaybackError;
 use super::levels::LevelsMeter;
 use super::levels_motion::LevelsMotion;
-use super::loop_region::DragState;
-use super::markers::MarkerLayer;
 use super::now_playing::{NowPlaying, NowPlayingActions};
 use super::signal_path::{SignalPathEvent, SignalPathPopover};
 use super::sleep_button::SleepButton;
 use super::sound::SoundDock;
 use super::transport::Transport;
-use super::waveform::{ScrubPreview, WaveformStrip};
+use super::waveform_view::WaveformView;
 use crate::features::tracks::row_menu::{self, RowMenuState};
 use crate::features::tracks::{RowAction, TrackList};
 use crate::stores::{IntegrationsStore, LibraryStore, LyricsStore, PlaybackStore};
-use crate::theme::{self, TextStyle, TypeStyled};
+use crate::theme;
 use crate::widgets::menu::{self, MenuMotion, Placement};
 use crate::window as frame;
 
@@ -44,12 +40,9 @@ pub struct Player {
     lyrics: Entity<LyricsStore>,
     tracks: Entity<TrackList>,
     levels: Entity<LevelsMeter>,
-    markers: Entity<MarkerLayer>,
-    comments: Entity<CommentLayer>,
+    waveform: Entity<WaveformView>,
     comment_composer: Entity<CommentComposer>,
     sound: Entity<SoundDock>,
-    loop_drag: DragState,
-    scrub: Entity<Option<ScrubPreview>>,
     signal_path: Option<Entity<SignalPathPopover>>,
     signal_path_closed_at: Option<Instant>,
     levels_motion: LevelsMotion,
@@ -76,14 +69,12 @@ impl Player {
         let integrations = playback.read(cx).integrations().clone();
         cx.observe(&integrations, |_, _, cx| cx.notify()).detach();
         let levels = cx.new(|cx| LevelsMeter::new(playback.clone(), cx));
-        let markers = cx.new(|_| MarkerLayer::new(library.clone(), playback.clone()));
-        let comments =
-            cx.new(|cx| CommentLayer::new(library.clone(), playback.clone(), integrations.clone(), cx));
+        let waveform = cx.new(|cx| {
+            WaveformView::new(library.clone(), playback.clone(), integrations.clone(), cx)
+        });
         let comment_composer =
             cx.new(|cx| CommentComposer::new(playback.clone(), integrations.clone(), cx));
         let levels_open = library.read(cx).shell().settings.level_meters_shown();
-        let scrub = cx.new(|_| None);
-        cx.observe(&scrub, |_, _, cx| cx.notify()).detach();
         Self {
             library,
             playback,
@@ -91,12 +82,9 @@ impl Player {
             lyrics,
             tracks,
             levels,
-            markers,
-            comments,
+            waveform,
             comment_composer,
             sound,
-            loop_drag: DragState::default(),
-            scrub,
             signal_path: None,
             signal_path_closed_at: None,
             levels_motion: LevelsMotion::new(levels_open),
@@ -274,85 +262,6 @@ impl Player {
         }
     }
 
-    fn waveform(&self, cx: &mut Context<Self>) -> AnyElement {
-        let playback = self.playback.read(cx);
-        let status = playback.status().clone();
-        let track = playback.track().cloned();
-        let duration = if status.duration > 0.0 {
-            status.duration
-        } else {
-            track.as_ref().map_or(0.0, |track| track.duration)
-        };
-        let track_id = track.as_ref().map(|track| track.id.clone());
-        let scrub_fraction = self
-            .scrub
-            .read(cx)
-            .as_ref()
-            .filter(|preview| preview.track_id == track_id)
-            .map(|preview| preview.fraction);
-        let display_position = scrub_fraction.map_or(status.position, |at| at * duration);
-        let progress = if let Some(at) = scrub_fraction {
-            at.clamp(0.0, 1.0) as f32
-        } else if duration > 0.0 {
-            (status.position / duration).clamp(0.0, 1.0) as f32
-        } else {
-            0.0
-        };
-        let error = playback.error().map(failure::classify);
-        let strip = WaveformStrip {
-            waveform: if error.is_some() {
-                None
-            } else {
-                playback.waveform().cloned()
-            },
-            waveform_arrived_at: playback.waveform_arrived_at(),
-            progress,
-            markers: self.markers.clone(),
-            comments: self.comments.clone(),
-            duration,
-            loading: status.loading || playback.waveform().is_none(),
-            track_id,
-            has_track: track.is_some(),
-            section: playback.section(),
-            section_bars: playback.section_bars(),
-            marker_range: {
-                let range = playback.active_marker_range(cx);
-                range.is_active().then_some(range)
-            },
-            drag: self.loop_drag.clone(),
-            scrub: self.scrub.clone(),
-            playback: self.playback.clone(),
-        };
-        let retry = self.playback.clone();
-        // The waveform is a canvas in Electron, and canvases never drag the window.
-        frame::no_drag(div())
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .relative()
-                    .child(strip)
-                    .children(error.map(|failure| PlaybackError {
-                        failure,
-                        on_retry: Box::new(move |_, _, cx| {
-                            retry.update(cx, |playback, cx| playback.retry(cx))
-                        }),
-                    })),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .pt(px(theme::SPACE_2))
-                    .text_style(TextStyle::Caption)
-                    .text_color(theme::muted())
-                    .child(format::duration(display_position))
-                    .child(format::duration(duration)),
-            )
-            .into_any_element()
-    }
-
     fn transport(&self, cx: &mut Context<Self>) -> Transport {
         let playback = self.playback.read(cx);
         let shell = self.library.read(cx).shell();
@@ -435,7 +344,7 @@ impl Render for Player {
                 )
             })
             .child(self.now_playing(cx))
-            .child(self.waveform(cx))
+            .child(self.waveform.clone())
             .child(self.transport(cx))
             .children(signal_popover)
     }

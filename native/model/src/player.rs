@@ -383,6 +383,20 @@ impl Player {
         &self.status
     }
 
+    /// Current heard position extrapolated to now without waiting for the next `poll()`.
+    pub fn live_position(&self) -> f64 {
+        if self.loading || self.token == 0 {
+            return self.status.position;
+        }
+        if let Some(engine) = &self.engine {
+            let (token, position) = engine.live_position();
+            if token == self.token {
+                return position;
+            }
+        }
+        self.status.position
+    }
+
     /// Reads the engine's status and events; call once per frame.
     pub fn poll(&mut self) -> Vec<PlayerEvent> {
         let Some(engine) = &self.engine else {

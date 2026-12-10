@@ -24,6 +24,7 @@ mod view;
 mod volume;
 pub(crate) mod waveform;
 mod waveform_motion;
+mod waveform_view;
 
 pub use sound::{dock as sound_dock, DockEvent, SoundDock};
 pub use view::Player;

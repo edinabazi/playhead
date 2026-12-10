@@ -1,0 +1,273 @@
+//! Isolated waveform section (`WaveformStrip` + playback error + elapsed/total time row).
+//!
+//! Owns its own steady playhead timer reading `PlaybackStore::live_position()` so smooth playhead
+//! motion stays decoupled from `PlaybackStore`'s 5 Hz status notifications (#80, #81) and never
+//! varies based on window focus or `BarsTicker`.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui_kit::{
+    div, prelude::*, px, App, Context, Entity, IntoElement, ParentElement, Render, Styled,
+    Subscription, Task, Window,
+};
+use playhead_model::marker_range::MarkerRange;
+use playhead_model::playback_loop::PlaybackLoop;
+use playhead_model::{failure, format};
+
+use super::comments::CommentLayer;
+use super::error::PlaybackError;
+use super::loop_region::DragState;
+use super::markers::MarkerLayer;
+use super::waveform::{ScrubPreview, WaveformStrip};
+use crate::stores::{IntegrationsStore, LibraryStore, PlaybackStore};
+use crate::theme::{self, TextStyle, TypeStyled};
+use crate::window as frame;
+
+/// Steady playhead repaint cadence (~30 Hz) while actively playing.
+const PLAYHEAD_TICK: Duration = Duration::from_millis(33);
+/// Stop the background playhead timer after this many consecutive ticks with no `render` call
+/// (e.g. minimized window, hidden app, mini-player, or onboarding). The next `render` restarts it.
+const MAX_MISSED_RENDERS: u8 = 3;
+
+/// Non-position state of `PlaybackStore` that requires an immediate `WaveformView` redraw even
+/// while the steady playhead timer is running.
+#[derive(Clone, Debug, PartialEq)]
+struct WaveformSnapshot {
+    track_id: Option<String>,
+    playing: bool,
+    loading: bool,
+    buffering: bool,
+    has_waveform: bool,
+    duration_bits: u64,
+    error: Option<String>,
+    section: Option<PlaybackLoop>,
+    section_bars: Option<String>,
+    marker_range: Option<MarkerRange>,
+}
+
+impl WaveformSnapshot {
+    fn of(pb: &PlaybackStore, cx: &App) -> Self {
+        let status = pb.status();
+        let track = pb.track();
+        let duration = if status.duration > 0.0 {
+            status.duration
+        } else {
+            track.map_or(0.0, |t| t.duration)
+        };
+        let range = pb.active_marker_range(cx);
+        Self {
+            track_id: track.map(|t| t.id.clone()),
+            playing: pb.is_playing(),
+            loading: status.loading,
+            buffering: status.buffering,
+            has_waveform: pb.waveform().is_some(),
+            duration_bits: duration.to_bits(),
+            error: pb.error().map(str::to_string),
+            section: pb.section(),
+            section_bars: pb.section_bars(),
+            marker_range: range.is_active().then_some(range),
+        }
+    }
+}
+
+pub struct WaveformView {
+    playback: Entity<PlaybackStore>,
+    markers: Entity<MarkerLayer>,
+    comments: Entity<CommentLayer>,
+    loop_drag: DragState,
+    scrub: Entity<Option<ScrubPreview>>,
+    playhead_task: Option<Task<()>>,
+    playhead_running: Rc<Cell<bool>>,
+    missed_renders: Rc<Cell<u8>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl WaveformView {
+    pub fn new(
+        library: Entity<LibraryStore>,
+        playback: Entity<PlaybackStore>,
+        integrations: Entity<IntegrationsStore>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let markers = cx.new(|_| MarkerLayer::new(library.clone(), playback.clone()));
+        let comments = cx
+            .new(|cx| CommentLayer::new(library.clone(), playback.clone(), integrations, cx));
+        let scrub = cx.new(|_| None);
+        let mut last_snapshot = WaveformSnapshot::of(playback.read(cx), cx);
+        let mut last_pos = playback.read(cx).live_position();
+        let mut last_marker_range = last_snapshot.marker_range;
+        let subscriptions = vec![
+            cx.observe(&scrub, |_, _, cx| cx.notify()),
+            cx.observe(&library, move |this, _, cx| {
+                let range = this.playback.read(cx).active_marker_range(cx);
+                let next = range.is_active().then_some(range);
+                if next != last_marker_range {
+                    last_marker_range = next;
+                    cx.notify();
+                }
+            }),
+            cx.observe(&playback, move |this, playback, cx| {
+                let pb = playback.read(cx);
+                let next = WaveformSnapshot::of(pb, cx);
+                let pos = pb.live_position();
+                let snapshot_changed = next != last_snapshot;
+                // Detect seeks/wraps even while the steady playhead timer is running so the cursor
+                // jumps immediately without waiting for the next tick. When the timer has paused
+                // (e.g. while the window was covered), poking on PlaybackStore's 5 Hz tick ensures
+                // `render` runs and restarts the 30 Hz timer as soon as the window is uncovered.
+                let jumped = pos < last_pos || (pos - last_pos).abs() > 0.5;
+                let moved_while_stopped =
+                    !this.playhead_running.get() && (pos - last_pos).abs() > 1e-4;
+                last_snapshot = next;
+                last_pos = pos;
+                if snapshot_changed || jumped || moved_while_stopped {
+                    cx.notify();
+                }
+            }),
+        ];
+        Self {
+            playback,
+            markers,
+            comments,
+            loop_drag: DragState::default(),
+            scrub,
+            playhead_task: None,
+            playhead_running: Rc::new(Cell::new(false)),
+            missed_renders: Rc::new(Cell::new(0)),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn should_tick(&self, cx: &App) -> bool {
+        let pb = self.playback.read(cx);
+        let status = pb.status();
+        pb.is_playing()
+            && !status.loading
+            && !status.buffering
+            && pb.error().is_none()
+            && pb.waveform().is_some()
+    }
+
+    fn ensure_ticker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.should_tick(cx) {
+            self.playhead_task = None;
+            self.playhead_running.set(false);
+            return;
+        }
+        if self.playhead_running.get() {
+            return;
+        }
+        self.playhead_running.set(true);
+        let running = self.playhead_running.clone();
+        self.playhead_task = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(PLAYHEAD_TICK).await;
+                let keep_going = this
+                    .update(cx, |this, cx| {
+                        if !this.should_tick(cx) {
+                            return false;
+                        }
+                        let missed = this.missed_renders.get();
+                        if missed >= MAX_MISSED_RENDERS {
+                            return false;
+                        }
+                        this.missed_renders.set(missed.saturating_add(1));
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+            running.set(false);
+        }));
+    }
+}
+
+impl Render for WaveformView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.missed_renders.set(0);
+        self.ensure_ticker(window, cx);
+
+        let playback = self.playback.read(cx);
+        let status = playback.status().clone();
+        let track = playback.track().cloned();
+        let duration = if status.duration > 0.0 {
+            status.duration
+        } else {
+            track.as_ref().map_or(0.0, |track| track.duration)
+        };
+        let live_position = playback.live_position();
+        let track_id = track.as_ref().map(|track| track.id.clone());
+        let scrub_fraction = self
+            .scrub
+            .read(cx)
+            .as_ref()
+            .filter(|preview| preview.track_id == track_id)
+            .map(|preview| preview.fraction);
+        let display_position = scrub_fraction.map_or(live_position, |at| at * duration);
+        let progress = if let Some(at) = scrub_fraction {
+            at.clamp(0.0, 1.0) as f32
+        } else if duration > 0.0 {
+            (live_position / duration).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        let error = playback.error().map(failure::classify);
+        let strip = WaveformStrip {
+            waveform: if error.is_some() {
+                None
+            } else {
+                playback.waveform().cloned()
+            },
+            waveform_arrived_at: playback.waveform_arrived_at(),
+            progress,
+            markers: self.markers.clone(),
+            comments: self.comments.clone(),
+            duration,
+            loading: status.loading || playback.waveform().is_none(),
+            track_id,
+            has_track: track.is_some(),
+            section: playback.section(),
+            section_bars: playback.section_bars(),
+            marker_range: {
+                let range = playback.active_marker_range(cx);
+                range.is_active().then_some(range)
+            },
+            drag: self.loop_drag.clone(),
+            scrub: self.scrub.clone(),
+            playback: self.playback.clone(),
+        };
+        let retry = self.playback.clone();
+        // The waveform is a canvas in Electron, and canvases never drag the window.
+        frame::no_drag(div())
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .relative()
+                    .child(strip)
+                    .children(error.map(|failure| PlaybackError {
+                        failure,
+                        on_retry: Box::new(move |_, _, cx| {
+                            retry.update(cx, |playback, cx| playback.retry(cx))
+                        }),
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .pt(px(theme::SPACE_2))
+                    .text_style(TextStyle::Caption)
+                    .text_color(theme::muted())
+                    .child(format::duration(display_position))
+                    .child(format::duration(duration)),
+            )
+    }
+}

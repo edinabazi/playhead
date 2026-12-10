@@ -366,6 +366,15 @@ impl PlaybackStore {
         }
     }
 
+    /// Live heard playback position extrapolated to now for smooth playhead rendering.
+    pub fn live_position(&self) -> f64 {
+        if self.is_casting() {
+            self.cast_status.position
+        } else {
+            self.player.live_position()
+        }
+    }
+
     pub fn track(&self) -> Option<&LibraryTrack> {
         self.track.as_ref()
     }

@@ -500,7 +500,8 @@ impl PlaybackEngine {
         }
     }
 
-    pub fn status(&self) -> PlaybackStatus {
+    /// Heard position `(token, seconds)` extrapolated to now, without consuming meter peaks.
+    pub fn live_position(&self) -> (u64, f64) {
         let shared = &self.shared;
         let token = shared.token.load(Ordering::Relaxed);
         let playing = shared.playing.load(Ordering::Relaxed);
@@ -521,11 +522,24 @@ impl PlaybackEngine {
         if duration > 0.0 {
             position = position.min(duration);
         }
+        (token, position.max(0.0))
+    }
+
+    pub fn status(&self) -> PlaybackStatus {
+        let shared = &self.shared;
+        let (token, position) = self.live_position();
+        let playing = shared.playing.load(Ordering::Relaxed);
+        let duration = f64::from_bits(shared.duration_bits.load(Ordering::Relaxed));
+        let advancing = if playing {
+            f64::from_bits(shared.advancing_bits.load(Ordering::Relaxed))
+        } else {
+            0.0
+        };
         let reduction = f32::from_bits(shared.reduction.swap(0, Ordering::Relaxed));
         PlaybackStatus {
             token,
             playing,
-            position: position.max(0.0),
+            position,
             duration,
             advancing,
             buffering: playing && shared.starved.load(Ordering::Relaxed),

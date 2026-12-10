@@ -14,19 +14,17 @@ use super::{
     PlaybackEvent, PlaybackStore, LIMITER_ACTIVE_DB, POLL_ACTIVE, POLL_IDLE, POSITION_SAVE,
 };
 
-/// Minimum interval between steady-playback UI redraws (~15 Hz ceiling for very short tracks).
-const POSITION_NOTIFY_MIN: Duration = Duration::from_millis(66);
-/// Maximum interval between steady-playback UI redraws (5 Hz floor for synced lyrics/progress).
+/// Maximum interval between steady-playback store notifications (5 Hz for synced lyrics and the
+/// compact pocket scrubber). The main waveform playhead runs on its own isolated high-rate ticker
+/// (`WaveformView`) so smooth cursor motion never forces full-player/store observers to wake up.
 const POSITION_NOTIFY_MAX: Duration = Duration::from_millis(200);
-/// Reference waveform width in logical pixels for deciding when the playhead visibly moved.
-const WAVEFORM_NOTIFY_PX: f64 = 900.0;
 
-/// Whether a polled `PlayerStatus` change needs to wake UI observers.
+/// Whether a polled `PlayerStatus` change needs to wake `PlaybackStore` observers.
 ///
 /// Engine ticks run at 30 Hz (`POLL_ACTIVE`) for snappy transitions, loops, and open level meters,
 /// but `peak_left`/`peak_right`/`limiter_reduction_db` are read directly by `LevelsMeter` (and
-/// `limiter_active()` notifies on its own). Notifying the whole window on every 33 ms tick even
-/// when the waveform cursor moved less than a pixel caused constant ~40% CPU usage (#80).
+/// `limiter_active()` notifies on its own), while the main waveform playhead reads
+/// `PlaybackStore::live_position()` on its own isolated view timer (#80, #81).
 fn should_notify_status(
     before: &PlayerStatus,
     now: &PlayerStatus,
@@ -53,14 +51,7 @@ fn should_notify_status(
     if now.position.floor() != last_notified_pos.floor() {
         return true;
     }
-    if elapsed_since_notify < POSITION_NOTIFY_MIN {
-        return false;
-    }
-    if elapsed_since_notify >= POSITION_NOTIFY_MAX {
-        return true;
-    }
-    // Redraw once the playhead has moved ~1 logical pixel across a wide waveform.
-    now.duration > 0.0 && (now.position - last_notified_pos).abs() >= now.duration / WAVEFORM_NOTIFY_PX
+    elapsed_since_notify >= POSITION_NOTIFY_MAX
 }
 
 impl PlaybackStore {
@@ -394,8 +385,8 @@ mod tests {
     }
 
     #[test]
-    fn steady_playback_paces_redraws_by_pixel_movement() {
-        // On a 210 s track, 33 ms moves < 0.15 px and must not redraw.
+    fn steady_playback_paces_store_notifications_to_5hz() {
+        // Routine 33 ms engine ticks within the same second do not wake store observers.
         let before = playing_status(10.10, 210.0);
         let tiny = playing_status(10.133, 210.0);
         assert!(!should_notify_status(
@@ -404,22 +395,13 @@ mod tests {
             10.10,
             Duration::from_millis(33)
         ));
-        // After 200 ms (5 Hz floor), redraws resume for smooth progress & synced lyrics.
+        // After 200 ms (5 Hz floor), store observers wake for synced lyrics & pocket scrubber.
         let after_200ms = playing_status(10.30, 210.0);
         assert!(should_notify_status(
             &before,
             &after_200ms,
             10.10,
             Duration::from_millis(200)
-        ));
-        // On a short 20 s track, 70 ms moves > 3 px, so it notifies smoothly up to ~15 Hz.
-        let short_before = playing_status(5.10, 20.0);
-        let short_after = playing_status(5.17, 20.0);
-        assert!(should_notify_status(
-            &short_before,
-            &short_after,
-            5.10,
-            Duration::from_millis(70)
         ));
     }
 }
