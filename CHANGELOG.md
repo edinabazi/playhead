@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-beta.9
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### Fixes
+
+- Cut visible-window playback CPU usage by ~3× while keeping playhead motion smooth — cached static waveform bars into Retina GPU sprites (3 primitives per frame instead of 300–500), cached spring settle durations so idle buttons stop running physics loops every frame, moved the track list's animated now-playing bars onto a sibling overlay so the track list stays cached during playback, and stepped playhead redraw cadence (15/20/30 Hz) based on physical pixel speed ([#82](https://github.com/edinabazi/playhead/issues/82), thanks @wex288)
+
 ## 1.0.0-beta.8
 
 > **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
