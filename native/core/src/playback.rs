@@ -3,6 +3,7 @@
 //! preamp → 10-band peaking EQ → boost → limiter → -1 dBFS ceiling) so settings take effect
 //! immediately. The Electron side drives it like a media element: load, play, pause, seek, rate.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -11,8 +12,7 @@ use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use serde::Serialize;
 use signalsmith_stretch::Stretch;
 
@@ -45,6 +45,9 @@ const MAX_MEMORY_PLAY_BYTES: u64 = 512 * 1024 * 1024;
 /// Everything between the decoder and the device is stereo; the device mapping happens last.
 const CHANNELS: usize = 2;
 const RING_SECONDS: f64 = 2.0;
+/// Minimum free frames in the 2-second ring before the worker wakes to decode another batch.
+/// At 48 kHz, 8192 frames is ~170 ms (still leaving >1.8 s buffered), cutting worker wakeups ~15x.
+const REFILL_FRAMES: usize = 8192;
 const MARKER_CAPACITY: usize = 1024;
 const GAIN_SMOOTHING_SECONDS: f64 = 0.015;
 const TRANSPORT_FADE_SECONDS: f64 = 0.005;
@@ -150,6 +153,88 @@ pub struct PlaybackStatus {
 }
 
 pub type EventSink = Arc<dyn Fn(PlaybackEvent) + Send + Sync>;
+pub type EventWaker = Arc<dyn Fn() + Send + Sync>;
+
+/// Zero-spin command queue for the playback worker thread.
+///
+/// Unlike `crossbeam_channel::Receiver::recv_timeout`, which runs a spin + `yield_now` backoff
+/// loop on every timeout cycle, a mutex + condvar parks immediately in the kernel with ~0% idle
+/// CPU while waking instantaneously when a command arrives.
+struct CommandQueue {
+    state: Mutex<(VecDeque<Command>, bool)>,
+    wake: Condvar,
+}
+
+enum RecvResult {
+    Command(Command),
+    Timeout,
+    Disconnected,
+}
+
+impl CommandQueue {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new((VecDeque::new(), false)),
+            wake: Condvar::new(),
+        }
+    }
+
+    fn send(&self, command: Command) {
+        let mut state = self.state.lock();
+        if !state.1 {
+            state.0.push_back(command);
+            self.wake.notify_one();
+        }
+    }
+
+    fn close(&self) {
+        let mut state = self.state.lock();
+        state.1 = true;
+        self.wake.notify_one();
+    }
+
+    fn try_recv(&self) -> RecvResult {
+        let mut state = self.state.lock();
+        if let Some(cmd) = state.0.pop_front() {
+            RecvResult::Command(cmd)
+        } else if state.1 {
+            RecvResult::Disconnected
+        } else {
+            RecvResult::Timeout
+        }
+    }
+
+    fn recv(&self) -> Option<Command> {
+        let mut state = self.state.lock();
+        loop {
+            if let Some(cmd) = state.0.pop_front() {
+                return Some(cmd);
+            }
+            if state.1 {
+                return None;
+            }
+            self.wake.wait(&mut state);
+        }
+    }
+
+    fn recv_timeout(&self, timeout: Duration) -> RecvResult {
+        let mut state = self.state.lock();
+        if let Some(cmd) = state.0.pop_front() {
+            return RecvResult::Command(cmd);
+        }
+        if state.1 {
+            return RecvResult::Disconnected;
+        }
+        let _ = self.wake.wait_for(&mut state, timeout);
+        if let Some(cmd) = state.0.pop_front() {
+            RecvResult::Command(cmd)
+        } else if state.1 {
+            RecvResult::Disconnected
+        } else {
+            RecvResult::Timeout
+        }
+    }
+}
 
 enum Command {
     Load {
@@ -262,6 +347,7 @@ struct Shared {
 
     events: Mutex<Vec<PlaybackEvent>>,
     sink: Mutex<Option<EventSink>>,
+    waker: Mutex<Option<EventWaker>>,
     signal_path: Mutex<SignalPath>,
 }
 
@@ -292,6 +378,7 @@ impl Shared {
             track_ended: AtomicBool::new(false),
             events: Mutex::new(Vec::new()),
             sink: Mutex::new(None),
+            waker: Mutex::new(None),
             signal_path: Mutex::new(SignalPath::default()),
         }
     }
@@ -305,9 +392,14 @@ impl Shared {
         match sink {
             Some(sink) => sink(event),
             None => {
-                let mut events = self.events.lock();
-                if events.len() < 256 {
-                    events.push(event);
+                {
+                    let mut events = self.events.lock();
+                    if events.len() < 256 {
+                        events.push(event);
+                    }
+                }
+                if let Some(waker) = self.waker.lock().clone() {
+                    waker();
                 }
             }
         }
@@ -325,18 +417,19 @@ impl Shared {
 /// status go through shared state, so they never wait on decoding.
 pub struct PlaybackEngine {
     shared: Arc<Shared>,
-    commands: Sender<Command>,
+    commands: Arc<CommandQueue>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl PlaybackEngine {
     pub fn new() -> Result<Self> {
         let shared = Arc::new(Shared::new());
-        let (commands, receiver) = crossbeam_channel::unbounded();
+        let commands = Arc::new(CommandQueue::new());
         let worker_shared = shared.clone();
+        let worker_commands = commands.clone();
         let thread = thread::Builder::new()
             .name("playhead-playback".into())
-            .spawn(move || Engine::new(worker_shared, receiver).run())
+            .spawn(move || Engine::new(worker_shared, worker_commands).run())
             .map_err(|error| CoreError::Other(error.to_string()))?;
         Ok(Self { shared, commands, thread: Some(thread) })
     }
@@ -344,6 +437,12 @@ impl PlaybackEngine {
     /// Delivers events as they happen instead of queueing them for `take_events`.
     pub fn set_event_sink(&self, sink: Option<EventSink>) {
         *self.shared.sink.lock() = sink;
+    }
+
+    /// Registers a lightweight wakeup callback fired whenever an event is queued for `take_events`,
+    /// so UI stores can react immediately without high-rate polling.
+    pub fn set_event_waker(&self, waker: Option<EventWaker>) {
+        *self.shared.waker.lock() = waker;
     }
 
     pub fn take_events(&self) -> Vec<PlaybackEvent> {
@@ -502,6 +601,13 @@ impl PlaybackEngine {
 
     /// Heard position `(token, seconds)` extrapolated to now, without consuming meter peaks.
     pub fn live_position(&self) -> (u64, f64) {
+        let (token, position, _) = self.live_playback();
+        (token, position)
+    }
+
+    /// Heard position and media advancement rate `(token, seconds, advancing)` extrapolated to now,
+    /// without consuming meter peaks.
+    pub fn live_playback(&self) -> (u64, f64, f64) {
         let shared = &self.shared;
         let token = shared.token.load(Ordering::Relaxed);
         let playing = shared.playing.load(Ordering::Relaxed);
@@ -522,20 +628,25 @@ impl PlaybackEngine {
         if duration > 0.0 {
             position = position.min(duration);
         }
-        (token, position.max(0.0))
+        (token, position.max(0.0), advancing)
+    }
+
+    /// Atomically reads and resets `(peak_left, peak_right, limiter_reduction_db)` for open level
+    /// meters without running a full `status()` poll.
+    pub fn take_peaks(&self) -> (f32, f32, f32) {
+        let shared = &self.shared;
+        let left = f32::from_bits(shared.peak_left.swap(0, Ordering::Relaxed));
+        let right = f32::from_bits(shared.peak_right.swap(0, Ordering::Relaxed));
+        let reduction = f32::from_bits(shared.reduction.swap(0, Ordering::Relaxed));
+        (left, right, -reduction)
     }
 
     pub fn status(&self) -> PlaybackStatus {
         let shared = &self.shared;
-        let (token, position) = self.live_position();
+        let (token, position, advancing) = self.live_playback();
         let playing = shared.playing.load(Ordering::Relaxed);
         let duration = f64::from_bits(shared.duration_bits.load(Ordering::Relaxed));
-        let advancing = if playing {
-            f64::from_bits(shared.advancing_bits.load(Ordering::Relaxed))
-        } else {
-            0.0
-        };
-        let reduction = f32::from_bits(shared.reduction.swap(0, Ordering::Relaxed));
+        let (peak_left, peak_right, limiter_reduction_db) = self.take_peaks();
         PlaybackStatus {
             token,
             playing,
@@ -544,22 +655,24 @@ impl PlaybackEngine {
             advancing,
             buffering: playing && shared.starved.load(Ordering::Relaxed),
             ended: shared.track_ended.load(Ordering::Relaxed),
-            peak_left: f32::from_bits(shared.peak_left.swap(0, Ordering::Relaxed)),
-            peak_right: f32::from_bits(shared.peak_right.swap(0, Ordering::Relaxed)),
-            limiter_reduction_db: -reduction,
+            peak_left,
+            peak_right,
+            limiter_reduction_db,
             sample_rate: shared.sample_rate.load(Ordering::Relaxed),
         }
     }
 
     fn send(&self, command: Command) {
-        let _ = self.commands.send(command);
+        self.commands.send(command);
     }
 }
 
 impl Drop for PlaybackEngine {
     fn drop(&mut self) {
         self.set_event_sink(None);
-        let _ = self.commands.send(Command::Shutdown);
+        self.set_event_waker(None);
+        self.commands.send(Command::Shutdown);
+        self.commands.close();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -1324,7 +1437,7 @@ struct Crossfade {
 
 struct Engine {
     shared: Arc<Shared>,
-    commands: Receiver<Command>,
+    commands: Arc<CommandQueue>,
     host: cpal::Host,
     output: Option<Output>,
     preferred_output_device: Option<String>,
@@ -1343,7 +1456,7 @@ struct Engine {
 }
 
 impl Engine {
-    fn new(shared: Arc<Shared>, commands: Receiver<Command>) -> Self {
+    fn new(shared: Arc<Shared>, commands: Arc<CommandQueue>) -> Self {
         Self {
             shared,
             commands,
@@ -1370,9 +1483,9 @@ impl Engine {
             let busy = self.wants_to_produce();
             let command = if busy {
                 match self.commands.try_recv() {
-                    Ok(command) => Some(command),
-                    Err(TryRecvError::Empty) => None,
-                    Err(TryRecvError::Disconnected) => break,
+                    RecvResult::Command(command) => Some(command),
+                    RecvResult::Timeout => None,
+                    RecvResult::Disconnected => break,
                 }
             } else {
                 let playing = self.shared.playing.load(Ordering::Relaxed);
@@ -1380,19 +1493,15 @@ impl Engine {
                 if !playing && !output_running && self.output_retry_at.is_none() {
                     // Completely idle: park the thread until the next playback command arrives.
                     match self.commands.recv() {
-                        Ok(command) => Some(command),
-                        Err(_) => break,
+                        Some(command) => Some(command),
+                        None => break,
                     }
                 } else {
-                    let wait = if playing {
-                        Duration::from_millis(10)
-                    } else {
-                        Duration::from_millis(50)
-                    };
+                    let wait = self.idle_wait_duration(playing, output_running);
                     match self.commands.recv_timeout(wait) {
-                        Ok(command) => Some(command),
-                        Err(RecvTimeoutError::Timeout) => None,
-                        Err(RecvTimeoutError::Disconnected) => break,
+                        RecvResult::Command(command) => Some(command),
+                        RecvResult::Timeout => None,
+                        RecvResult::Disconnected => break,
                     }
                 }
             };
@@ -1409,6 +1518,47 @@ impl Engine {
         }
         self.output = None;
         coreaudio_hal::restore_sample_rates();
+    }
+
+    /// Computes how long the worker can sleep cleanly on its condvar before needing to refill the
+    /// 2-second ring buffer or perform housekeeping (EOF, gapless handoff, device poll, idle close).
+    fn idle_wait_duration(&self, playing: bool, output_running: bool) -> Duration {
+        let now = Instant::now();
+        let mut wait = if playing {
+            let draining_end = self.track.as_ref().is_some_and(|t| t.end_pushed);
+            if draining_end || self.crossfade.is_some() {
+                // Crisp EOF and gapless/crossfade transition announcement.
+                Duration::from_millis(40)
+            } else if let Some(output) = self.output.as_ref() {
+                let free = output.free_frames();
+                if free >= REFILL_FRAMES {
+                    Duration::from_millis(15)
+                } else {
+                    let needed = REFILL_FRAMES - free;
+                    let secs = needed as f64 / (output.sample_rate.max(8000) as f64);
+                    Duration::from_secs_f64(secs.clamp(0.02, 0.15))
+                }
+            } else {
+                Duration::from_millis(50)
+            }
+        } else if output_running {
+            // Waiting for `IDLE_STREAM_TIMEOUT` after pause: sleep straight to the deadline.
+            self.paused_at
+                .map(|at| IDLE_STREAM_TIMEOUT.saturating_sub(now.duration_since(at)))
+                .unwrap_or(Duration::ZERO)
+                .clamp(Duration::from_millis(10), Duration::from_millis(500))
+        } else {
+            Duration::from_millis(250)
+        };
+
+        if let Some(retry_at) = self.output_retry_at {
+            wait = wait.min(retry_at.saturating_duration_since(now).max(Duration::from_millis(10)));
+        }
+        if playing && self.output.is_some() && self.preferred_output_device.is_none() {
+            let until_poll = DEVICE_POLL_INTERVAL.saturating_sub(now.duration_since(self.last_device_poll));
+            wait = wait.min(until_poll.max(Duration::from_millis(10)));
+        }
+        wait
     }
 
     fn handle(&mut self, command: Command) -> bool {
@@ -1982,8 +2132,8 @@ impl Engine {
         if pending > 0 {
             return output.free_frames() > 0;
         }
-        // Wait for a little room so decoding happens in reasonable chunks.
-        track.eof || output.free_frames() >= 2048
+        // Wait for a reasonable batch of room so decoding happens in fewer, larger bursts.
+        track.eof || output.free_frames() >= REFILL_FRAMES
     }
 
     fn produce(&mut self) {

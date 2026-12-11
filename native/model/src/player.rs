@@ -383,18 +383,39 @@ impl Player {
         &self.status
     }
 
+    /// Registers a wakeup callback fired whenever the engine queues an event for `poll()`.
+    pub fn set_event_waker(&self, waker: Option<playhead_core::playback::EventWaker>) {
+        if let Some(engine) = &self.engine {
+            engine.set_event_waker(waker);
+        }
+    }
+
     /// Current heard position extrapolated to now without waiting for the next `poll()`.
     pub fn live_position(&self) -> f64 {
+        self.live_playback().0
+    }
+
+    /// Current heard `(position, advancing_rate)` extrapolated to now without consuming meter peaks.
+    pub fn live_playback(&self) -> (f64, f64) {
         if self.loading || self.token == 0 {
-            return self.status.position;
+            return (self.status.position, 0.0);
         }
         if let Some(engine) = &self.engine {
-            let (token, position) = engine.live_position();
+            let (token, position, advancing) = engine.live_playback();
             if token == self.token {
-                return position;
+                return (position, advancing);
             }
         }
-        self.status.position
+        (self.status.position, 0.0)
+    }
+
+    /// Atomically reads and resets `(peak_left, peak_right, limiter_reduction_db)` directly from
+    /// the audio engine for open level meters.
+    pub fn take_peaks(&self) -> (f32, f32, f32) {
+        self.engine
+            .as_ref()
+            .map(PlaybackEngine::take_peaks)
+            .unwrap_or((0.0, 0.0, 0.0))
     }
 
     /// Reads the engine's status and events; call once per frame.

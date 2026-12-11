@@ -86,6 +86,12 @@ impl SoundDock {
         self.panel.is_some()
     }
 
+    /// True while the Sound card is floating over the page (narrow window), so native layers
+    /// fall back to GPUI paint and sit cleanly beneath it.
+    pub fn is_floating_open(&self) -> bool {
+        self.floating && (self.panel.is_some() || self.leaving.is_some())
+    }
+
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
         if self.panel.is_some() {
             self.close(cx);

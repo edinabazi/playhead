@@ -41,6 +41,10 @@ impl PlayheadApp {
             frame::resize_animated(window, size(px(WIDTH), px(HEIGHT)), animate);
         }
         if let Ok(views) = &self.views {
+            let mini = self.mini_player;
+            views
+                .pocket
+                .update(cx, |pocket, cx| pocket.set_visible(mini, cx));
             crate::telemetry::track(
                 &views.library,
                 "mini_player_toggled",

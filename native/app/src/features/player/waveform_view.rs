@@ -6,7 +6,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{
     div, prelude::*, px, App, Context, Entity, IntoElement, ParentElement, Render, Styled,
@@ -20,7 +20,7 @@ use super::comments::CommentLayer;
 use super::error::PlaybackError;
 use super::loop_region::DragState;
 use super::markers::MarkerLayer;
-use super::waveform::{ScrubPreview, WaveformSpriteCache, WaveformStrip};
+use super::waveform::{ScrubPreview, ScrubThrottle, WaveformSpriteCache, WaveformStrip};
 use crate::stores::{IntegrationsStore, LibraryStore, PlaybackStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::window as frame;
@@ -90,13 +90,19 @@ impl WaveformSnapshot {
 }
 
 pub struct WaveformView {
+    library: Entity<LibraryStore>,
     playback: Entity<PlaybackStore>,
+    integrations: Entity<IntegrationsStore>,
     markers: Entity<MarkerLayer>,
     comments: Entity<CommentLayer>,
     loop_drag: DragState,
     scrub: Entity<Option<ScrubPreview>>,
+    scrub_throttle: ScrubThrottle,
     sprite_cache: WaveformSpriteCache,
     physical_width: Rc<Cell<f32>>,
+    /// True when the native macOS Core Animation layer owns steady playhead motion, so no GPUI
+    /// high-rate timer is needed.
+    using_native: Rc<Cell<bool>>,
     playhead_task: Option<Task<()>>,
     playhead_running: Rc<Cell<bool>>,
     missed_renders: Rc<Cell<u8>>,
@@ -111,8 +117,14 @@ impl WaveformView {
         cx: &mut Context<Self>,
     ) -> Self {
         let markers = cx.new(|_| MarkerLayer::new(library.clone(), playback.clone()));
-        let comments = cx
-            .new(|cx| CommentLayer::new(library.clone(), playback.clone(), integrations, cx));
+        let comments = cx.new(|cx| {
+            CommentLayer::new(
+                library.clone(),
+                playback.clone(),
+                integrations.clone(),
+                cx,
+            )
+        });
         let scrub = cx.new(|_| None);
         let mut last_snapshot = WaveformSnapshot::of(playback.read(cx), cx);
         let mut last_pos = playback.read(cx).live_position();
@@ -132,28 +144,29 @@ impl WaveformView {
                 let next = WaveformSnapshot::of(pb, cx);
                 let pos = pb.live_position();
                 let snapshot_changed = next != last_snapshot;
-                // Detect seeks/wraps even while the steady playhead timer is running so the cursor
-                // jumps immediately without waiting for the next tick. When the timer has paused
-                // (e.g. while the window was covered), poking on PlaybackStore's 5 Hz tick ensures
-                // `render` runs and restarts the 30 Hz timer as soon as the window is uncovered.
                 let jumped = pos < last_pos || (pos - last_pos).abs() > 0.5;
+                let second_changed = pos.floor() != last_pos.floor();
                 let moved_while_stopped =
                     !this.playhead_running.get() && (pos - last_pos).abs() > 1e-4;
                 last_snapshot = next;
                 last_pos = pos;
-                if snapshot_changed || jumped || moved_while_stopped {
+                if snapshot_changed || jumped || second_changed || moved_while_stopped {
                     cx.notify();
                 }
             }),
         ];
         Self {
+            library,
             playback,
+            integrations,
             markers,
             comments,
             loop_drag: DragState::default(),
             scrub,
+            scrub_throttle: ScrubThrottle::new(Instant::now()),
             sprite_cache: WaveformSpriteCache::default(),
             physical_width: Rc::new(Cell::new(0.0)),
+            using_native: Rc::new(Cell::new(false)),
             playhead_task: None,
             playhead_running: Rc::new(Cell::new(false)),
             missed_renders: Rc::new(Cell::new(0)),
@@ -161,7 +174,35 @@ impl WaveformView {
         }
     }
 
+    fn has_waveform_overlays(&self, cx: &App) -> bool {
+        let pb = self.playback.read(cx);
+        if pb.section().is_some() {
+            return true;
+        }
+        let Some(track) = pb.track() else {
+            return false;
+        };
+        let shell = self.library.read(cx).shell();
+        if !shell.markers(&track.id).is_empty() {
+            return true;
+        }
+        if shell.settings.soundcloud.comments_enabled
+            && track.is_soundcloud()
+            && !self
+                .integrations
+                .read(cx)
+                .soundcloud_comments_for(&track.id)
+                .is_empty()
+        {
+            return true;
+        }
+        false
+    }
+
     fn should_tick(&self, cx: &App) -> bool {
+        if self.using_native.get() {
+            return false;
+        }
         let pb = self.playback.read(cx);
         let status = pb.status();
         pb.is_playing()
@@ -226,17 +267,27 @@ impl WaveformView {
 impl Render for WaveformView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.missed_renders.set(0);
-        self.ensure_ticker(window, cx);
+        self.scrub_throttle.clear_pending();
+
+        let native_host = frame::native_layers::host(window, cx);
+        let allow_native = frame::native_layers::SUPPORTED
+            && native_host.read(cx).allowed()
+            && !self.has_waveform_overlays(cx);
+        let (live_position, advancing) = self.playback.read(cx).live_playback();
 
         let playback = self.playback.read(cx);
         let status = playback.status().clone();
         let track = playback.track().cloned();
+        let playing = playback.is_playing() && !status.loading && !status.buffering;
         let duration = if status.duration > 0.0 {
             status.duration
         } else {
             track.as_ref().map_or(0.0, |track| track.duration)
         };
-        let live_position = playback.live_position();
+        let error = playback.error().map(failure::classify);
+        let can_use_native = allow_native && error.is_none() && playback.waveform().is_some();
+        self.using_native.set(can_use_native);
+
         let track_id = track.as_ref().map(|track| track.id.clone());
         let scrub_fraction = self
             .scrub
@@ -252,7 +303,6 @@ impl Render for WaveformView {
         } else {
             0.0
         };
-        let error = playback.error().map(failure::classify);
         let strip = WaveformStrip {
             waveform: if error.is_some() {
                 None
@@ -261,6 +311,12 @@ impl Render for WaveformView {
             },
             waveform_arrived_at: playback.waveform_arrived_at(),
             progress,
+            position: display_position,
+            advancing,
+            playing,
+            scrubbing: scrub_fraction.is_some(),
+            allow_native: can_use_native,
+            native_host,
             markers: self.markers.clone(),
             comments: self.comments.clone(),
             duration,
@@ -275,10 +331,12 @@ impl Render for WaveformView {
             },
             drag: self.loop_drag.clone(),
             scrub: self.scrub.clone(),
+            scrub_throttle: self.scrub_throttle.clone(),
             sprite_cache: self.sprite_cache.clone(),
             physical_width: self.physical_width.clone(),
             playback: self.playback.clone(),
         };
+        self.ensure_ticker(window, cx);
         let retry = self.playback.clone();
         // The waveform is a canvas in Electron, and canvases never drag the window.
         frame::no_drag(div())

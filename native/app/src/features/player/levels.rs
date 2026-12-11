@@ -102,9 +102,11 @@ impl LevelsMeter {
         let now = self.started.elapsed().as_secs_f64();
         let delta = now - self.last;
         self.last = now;
-        let status = self.playback.read(cx).status();
+        let pb = self.playback.read(cx);
+        let status = pb.status();
         let playing = status.playing;
-        let peaks = [status.peak_left, status.peak_right];
+        let (live_left, live_right, _) = pb.take_peaks();
+        let peaks = [live_left.max(status.peak_left), live_right.max(status.peak_right)];
         let before = self.channels;
         for (channel, peak) in self.channels.iter_mut().zip(peaks) {
             *channel = channel.step(playing.then_some(peak as f64), now, delta);

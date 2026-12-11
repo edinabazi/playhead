@@ -6,6 +6,8 @@ mod scrubber;
 mod up_next;
 mod volume;
 
+use std::time::Instant;
+
 use gpui_kit::{
     div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, IntoElement, ParentElement,
     Render, Styled, Subscription, Window,
@@ -16,13 +18,13 @@ use playhead_model::settings::RepeatMode;
 use playhead_model::{format, queue};
 
 use crate::features::player::play_button;
-use crate::features::player::waveform::ScrubPreview;
+use crate::features::player::waveform::{ScrubPreview, ScrubThrottle};
 use crate::stores::{LibraryStore, PlaybackStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::artwork::Artwork;
 use crate::widgets::heart::FavoriteHeart;
 use crate::widgets::{Icon, IconButton};
-use crate::window::no_drag;
+use crate::window::{self as frame, no_drag};
 use scrubber::Scrubber;
 use up_next::UpNextRow;
 use volume::VolumeLine;
@@ -75,6 +77,11 @@ impl PocketSnapshot {
         } else {
             0.0
         };
+        let scrubber_px = if frame::native_layers::SUPPORTED && pb.waveform().is_some() {
+            0
+        } else {
+            (progress * 260.0).round() as i32
+        };
         Self {
             track_id: track.map(|t| t.id.clone()),
             playing: pb.is_playing(),
@@ -83,7 +90,7 @@ impl PocketSnapshot {
             volume_pct: (pb.volume() * 100.0).round() as i32,
             muted: pb.is_muted(),
             shown_second: position.floor() as i64,
-            scrubber_px: (progress * 260.0).round() as i32,
+            scrubber_px,
         }
     }
 }
@@ -92,11 +99,15 @@ pub struct PocketPlayer {
     library: Entity<LibraryStore>,
     playback: Entity<PlaybackStore>,
     layout: Layout,
+    /// False while the main window is in full mode (so the hidden mini-player entity never wakes
+    /// GPUI on playback ticks).
+    visible: bool,
     /// The queue items after the playing one, with their tracks, and the item ids they were
     /// loaded for.
     up_next: Vec<(String, LibraryTrack)>,
     up_next_for: Vec<String>,
     scrub: Entity<Option<ScrubPreview>>,
+    scrub_throttle: ScrubThrottle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -111,25 +122,48 @@ impl PocketPlayer {
     ) -> Self {
         let scrub = cx.new(|_| None);
         let mut last_snapshot = PocketSnapshot::of(playback.read(cx));
+        let visible = layout == Layout::Panel;
         let subscriptions = vec![
-            cx.observe(&playback, move |_, playback, cx| {
+            cx.observe(&playback, move |this, playback, cx| {
+                if !this.visible {
+                    return;
+                }
                 let next = PocketSnapshot::of(playback.read(cx));
                 if next != last_snapshot {
                     last_snapshot = next;
                     cx.notify();
                 }
             }),
-            cx.observe(&library, |_, _, cx| cx.notify()),
-            cx.observe(&scrub, |_, _, cx| cx.notify()),
+            cx.observe(&library, |this, _, cx| {
+                if this.visible {
+                    cx.notify();
+                }
+            }),
+            cx.observe(&scrub, |this, _, cx| {
+                if this.visible {
+                    cx.notify();
+                }
+            }),
         ];
         Self {
             library,
             playback,
             layout,
+            visible,
             up_next: Vec::new(),
             up_next_for: Vec::new(),
             scrub,
+            scrub_throttle: ScrubThrottle::new(Instant::now()),
             _subscriptions: subscriptions,
+        }
+    }
+
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.visible != visible {
+            self.visible = visible;
+            if visible {
+                cx.notify();
+            }
         }
     }
 
@@ -286,9 +320,17 @@ impl PocketPlayer {
             )
     }
 
-    fn progress(&self, track: Option<&LibraryTrack>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn progress(
+        &self,
+        track: Option<&LibraryTrack>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let native_host = frame::native_layers::host(window, cx);
         let playback = self.playback.read(cx);
         let status = playback.status();
+        let (live_position, advancing) = playback.live_playback();
+        let playing = playback.is_playing() && !status.loading && !status.buffering;
         let duration = if status.duration > 0.0 {
             status.duration
         } else {
@@ -302,7 +344,7 @@ impl PocketPlayer {
             .filter(|preview| preview.track_id == track_id)
             .map(|preview| preview.fraction);
         let position = scrub_fraction
-            .map_or(status.position, |at| at * duration)
+            .map_or(live_position, |at| at * duration)
             .clamp(0.0, duration.max(0.0));
         let progress = if let Some(at) = scrub_fraction {
             at.clamp(0.0, 1.0) as f32
@@ -332,6 +374,11 @@ impl PocketPlayer {
             .child(Scrubber {
                 waveform: playback.waveform().cloned(),
                 progress,
+                position,
+                duration,
+                advancing,
+                playing,
+                scrubbing: scrub_fraction.is_some(),
                 height: if self.layout == Layout::Mini {
                     34.0
                 } else {
@@ -340,6 +387,8 @@ impl PocketPlayer {
                 enabled: track.is_some() && duration > 0.0,
                 track_id,
                 scrub: self.scrub.clone(),
+                scrub_throttle: self.scrub_throttle.clone(),
+                native_host,
                 playback: self.playback.clone(),
             })
             .child(
@@ -511,13 +560,15 @@ fn footer_button(
 
 impl Render for PocketPlayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.visible = true;
+        self.scrub_throttle.clear_pending();
         let track = self.playback.read(cx).track().cloned();
         let core = div()
             .flex()
             .flex_col()
             .gap(px(theme::SPACE_6))
             .child(self.header(track.as_ref(), cx))
-            .child(self.progress(track.as_ref(), cx))
+            .child(self.progress(track.as_ref(), window, cx))
             .child(self.transport(window, cx))
             .child(self.volume(cx));
         if self.layout == Layout::Mini {

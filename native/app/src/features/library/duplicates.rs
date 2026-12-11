@@ -295,8 +295,11 @@ impl DuplicatesDialog {
                                 badge(word, theme::danger())
                                     .id(SharedString::from(format!("dup-flag-{}", track.id)))
                                     .tooltip(move |window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(sentence.clone())
-                                            .build(window, cx)
+                                        crate::widgets::tooltip::component_tooltip(
+                                            sentence.clone(),
+                                            window,
+                                            cx,
+                                        )
                                     })
                             })),
                     )

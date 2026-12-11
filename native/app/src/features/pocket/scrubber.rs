@@ -12,9 +12,10 @@ use gpui_kit::{
 };
 use playhead_model::waveform::Waveform;
 
-use crate::features::player::waveform::ScrubPreview;
+use crate::features::player::waveform::{ScrubPreview, ScrubThrottle};
 use crate::stores::PlaybackStore;
 use crate::theme;
+use crate::window::native_layers::{NativeLayerHost, WaveformLayerSpec};
 
 const BAR: f32 = 2.0;
 const GAP: f32 = 1.5;
@@ -27,10 +28,17 @@ const DOT: f32 = 9.0;
 pub struct Scrubber {
     pub waveform: Option<Arc<Waveform>>,
     pub progress: f32,
+    pub position: f64,
+    pub duration: f64,
+    pub advancing: f64,
+    pub playing: bool,
+    pub scrubbing: bool,
     pub height: f32,
     pub enabled: bool,
     pub track_id: Option<String>,
     pub scrub: Entity<Option<ScrubPreview>>,
+    pub scrub_throttle: ScrubThrottle,
+    pub native_host: Entity<NativeLayerHost>,
     pub playback: Entity<PlaybackStore>,
 }
 
@@ -120,11 +128,26 @@ impl RenderOnce for Scrubber {
         let (down_scrub, move_scrub, up_scrub) =
             (self.scrub.clone(), self.scrub.clone(), self.scrub);
         let (move_playback, up_playback) = (self.playback.clone(), self.playback);
-        let (down_track_id, move_track_id, up_track_id) = (
+        let (down_track_id, move_track_id, up_track_id, paint_track_id) = (
+            self.track_id.clone(),
             self.track_id.clone(),
             self.track_id.clone(),
             self.track_id,
         );
+        let (position, duration, advancing, playing, scrubbing) = (
+            self.position,
+            self.duration,
+            self.advancing,
+            self.playing,
+            self.scrubbing,
+        );
+        let (paint_native, down_native, move_native) = (
+            self.native_host.clone(),
+            self.native_host.clone(),
+            self.native_host,
+        );
+        let (down_throttle, move_throttle) =
+            (self.scrub_throttle.clone(), self.scrub_throttle);
         div()
             .id("pocket-scrubber")
             .relative()
@@ -133,12 +156,42 @@ impl RenderOnce for Scrubber {
             .child(
                 canvas(
                     move |bounds, _, _| paint_at.set(bounds),
-                    move |bounds, _, window, _| {
-                        match (&waveform, enabled) {
-                            (Some(waveform), true) => {
-                                paint_bars(bounds, waveform, progress, window)
+                    move |bounds, _, window, cx| {
+                        let painted_native = match (&waveform, enabled) {
+                            (Some(waveform), true) => paint_native.update(cx, |host, _| {
+                                host.sync_waveform(
+                                    WaveformLayerSpec {
+                                        bounds,
+                                        scale: window.scale_factor(),
+                                        track_id: paint_track_id.as_deref(),
+                                        waveform,
+                                        duration,
+                                        position,
+                                        advancing,
+                                        playing,
+                                        scrubbing,
+                                        marker_range: None,
+                                        ink: theme::ink(),
+                                        unplayed: theme::line_strong(),
+                                        brand: theme::brand(),
+                                        bar_width: BAR,
+                                        bar_gap: GAP,
+                                        bar_radius: BAR / 2.0,
+                                        cursor_width: CURSOR,
+                                        corner_radius: 0.0,
+                                    },
+                                    window,
+                                )
+                            }),
+                            _ => false,
+                        };
+                        if !painted_native {
+                            match (&waveform, enabled) {
+                                (Some(waveform), true) => {
+                                    paint_bars(bounds, waveform, progress, window)
+                                }
+                                _ => paint_line(bounds, progress, enabled, window),
                             }
-                            _ => paint_line(bounds, progress, enabled, window),
                         }
                         if !enabled {
                             return;
@@ -146,6 +199,8 @@ impl RenderOnce for Scrubber {
                         let move_scrub = move_scrub.clone();
                         let move_playback = move_playback.clone();
                         let move_track_id = move_track_id.clone();
+                        let move_native = move_native.clone();
+                        let move_throttle = move_throttle.clone();
                         window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                             if phase != DispatchPhase::Capture || move_scrub.read(cx).is_none() {
                                 return;
@@ -168,12 +223,18 @@ impl RenderOnce for Scrubber {
                                 return;
                             }
                             let at = fraction(bounds, event.position.x);
+                            let native_moved =
+                                move_native.update(cx, |host, _| host.scrub_waveform(at));
+                            let notify = move_throttle.should_notify(at, duration, native_moved);
                             move_scrub.update(cx, |s, cx| {
                                 if let Some(preview) = s.as_mut() {
                                     preview.fraction = at;
-                                    cx.notify();
+                                    if notify {
+                                        cx.notify();
+                                    }
                                 }
                             });
+                            cx.stop_propagation();
                         });
                         let up_scrub = up_scrub.clone();
                         let up_playback = up_playback.clone();
@@ -208,6 +269,8 @@ impl RenderOnce for Scrubber {
                     .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                         let at = fraction(down_at.get(), event.position.x);
+                        let _ = down_native.update(cx, |host, _| host.scrub_waveform(at));
+                        down_throttle.note_press(at, duration);
                         down_scrub.update(cx, |s, cx| {
                             *s = Some(ScrubPreview {
                                 track_id: down_track_id.clone(),

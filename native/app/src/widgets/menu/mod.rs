@@ -10,7 +10,7 @@ mod presence;
 mod view;
 
 pub use entry::{MenuEntry, MenuItem, MenuMotion, MenuSpec};
-pub use host::{close, host, install, is_open, open, toggle, MenuHost, Placement};
+pub use host::{any_open, close, host, install, is_open, open, toggle, MenuHost, Placement};
 pub use playhead_model::menu_position::Align;
 
 use gpui_kit::{actions, App, KeyBinding};

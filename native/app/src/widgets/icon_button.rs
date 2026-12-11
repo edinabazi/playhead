@@ -178,7 +178,7 @@ impl RenderOnce for IconButton {
             );
         } else if let Some(title) = self.title {
             button = button.tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+                tooltip::component_tooltip(title.clone(), window, cx)
             });
         }
         if let Some(handler) = self.on_click.filter(|_| !self.disabled) {

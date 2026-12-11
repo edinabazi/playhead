@@ -87,7 +87,7 @@ pub fn overlay(
                 .hover(|button| button.bg(theme::brand()))
                 .child(icon(Icon::X, CLEAR_ICON, theme::on_brand()))
                 .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+                    crate::widgets::tooltip::component_tooltip(title.clone(), window, cx)
                 })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, _, cx| {

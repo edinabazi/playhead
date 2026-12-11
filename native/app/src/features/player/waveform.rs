@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{
     canvas, div, fill, point, prelude::*, px, size, App, Bounds, ContentMask, Corners,
@@ -22,6 +23,7 @@ use super::markers::MarkerLayer;
 use super::waveform_motion;
 use crate::stores::PlaybackStore;
 use crate::theme;
+use crate::window::native_layers::{NativeLayerHost, WaveformLayerSpec};
 
 /// The playhead's width.
 const CURSOR_WIDTH: f32 = 2.0;
@@ -34,12 +36,66 @@ const SKIPPED_BAR_ALPHA: f32 = 0.35;
 
 pub const WAVEFORM_HEIGHT: f32 = 60.0;
 
+/// Minimum interval between GPUI elapsed-time text redraws during an active native-layer scrub
+/// drag, so the Core Animation playhead tracks the pointer at 120 Hz while GPUI stays cool (#83).
+const SCRUB_TEXT_INTERVAL: Duration = Duration::from_millis(125);
+
 /// Pending seek position while the user drags on the waveform; committed on mouse release so
 /// playback does not stutter while scrubbing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScrubPreview {
     pub track_id: Option<String>,
     pub fraction: f64,
+}
+
+/// Coalesces high-rate mouse-drag events so scrubbing never floods GPUI with redundant full-window
+/// redraws (#83).
+#[derive(Clone)]
+pub struct ScrubThrottle {
+    pending: Rc<Cell<bool>>,
+    last_second: Rc<Cell<i64>>,
+    last_notify: Rc<Cell<Instant>>,
+}
+
+impl ScrubThrottle {
+    pub fn new(now: Instant) -> Self {
+        Self {
+            pending: Rc::new(Cell::new(false)),
+            last_second: Rc::new(Cell::new(-1)),
+            last_notify: Rc::new(Cell::new(now - SCRUB_TEXT_INTERVAL)),
+        }
+    }
+
+    pub fn clear_pending(&self) {
+        self.pending.set(false);
+    }
+
+    pub fn note_press(&self, fraction: f64, duration: f64) {
+        self.pending.set(true);
+        self.last_second.set((fraction * duration).floor() as i64);
+        self.last_notify.set(Instant::now());
+    }
+
+    /// Returns whether this drag sample should trigger a GPUI `cx.notify()`.
+    /// When `native_handled` is true, Core Animation already moved the playhead at 120 Hz, so GPUI
+    /// only needs to redraw when the displayed integer second rolls over (throttled to ~15 Hz).
+    /// Otherwise (Windows/Linux/overlay fallback), coalesces to at most 1 notify per rendered frame.
+    pub fn should_notify(&self, fraction: f64, duration: f64, native_handled: bool) -> bool {
+        if self.pending.get() {
+            return false;
+        }
+        if native_handled {
+            let sec = (fraction * duration).floor() as i64;
+            if sec == self.last_second.get() || self.last_notify.get().elapsed() < SCRUB_TEXT_INTERVAL
+            {
+                return false;
+            }
+            self.last_second.set(sec);
+            self.last_notify.set(Instant::now());
+        }
+        self.pending.set(true);
+        true
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -73,6 +129,12 @@ pub struct WaveformStrip {
     /// does not replay a stale appear sweep for a track that started earlier.
     pub waveform_arrived_at: Option<f64>,
     pub progress: f32,
+    pub position: f64,
+    pub advancing: f64,
+    pub playing: bool,
+    pub scrubbing: bool,
+    pub allow_native: bool,
+    pub native_host: Entity<NativeLayerHost>,
     pub markers: Entity<MarkerLayer>,
     pub comments: Entity<CommentLayer>,
     pub duration: f64,
@@ -87,6 +149,7 @@ pub struct WaveformStrip {
     pub marker_range: Option<MarkerRange>,
     pub drag: DragState,
     pub scrub: Entity<Option<ScrubPreview>>,
+    pub scrub_throttle: ScrubThrottle,
     pub sprite_cache: WaveformSpriteCache,
     /// Updated on prepaint with the strip's physical pixel width (`logical_width * scale_factor`)
     /// so `WaveformView` can pace playhead redraws to `<= 1` physical pixel per frame (#82).
@@ -428,6 +491,20 @@ impl RenderOnce for WaveformStrip {
         );
         let sprite_cache = self.sprite_cache;
         let physical_width = self.physical_width;
+        let (position, advancing, playing, scrubbing, allow_native) = (
+            self.position,
+            self.advancing,
+            self.playing,
+            self.scrubbing,
+            self.allow_native,
+        );
+        let (paint_native, down_native, move_native) = (
+            self.native_host.clone(),
+            self.native_host.clone(),
+            self.native_host,
+        );
+        let (down_throttle, move_throttle) =
+            (self.scrub_throttle.clone(), self.scrub_throttle);
         strip
             .id("waveform")
             .child(
@@ -437,21 +514,49 @@ impl RenderOnce for WaveformStrip {
                         physical_width
                             .set(f32::from(bounds.size.width) * window.scale_factor());
                     },
-                    move |bounds, _, window, _| {
+                    move |bounds, _, window, cx| {
                         let settled = front >= 1.0 + sweep::SOFT;
-                        if !settled
-                            || !paint_cached_bars(
-                                CachedBarsPaint {
-                                    bounds,
-                                    waveform: &waveform,
-                                    track_id: paint_track_id.as_deref(),
-                                    progress,
-                                    duration,
-                                    marker_range,
-                                    sprite_cache: &sprite_cache,
-                                },
-                                window,
-                            )
+                        let painted_native = settled
+                            && allow_native
+                            && paint_native.update(cx, |host, _| {
+                                host.sync_waveform(
+                                    WaveformLayerSpec {
+                                        bounds,
+                                        scale: window.scale_factor(),
+                                        track_id: paint_track_id.as_deref(),
+                                        waveform: &waveform,
+                                        duration,
+                                        position,
+                                        advancing,
+                                        playing,
+                                        scrubbing,
+                                        marker_range,
+                                        ink: theme::ink(),
+                                        unplayed: theme::line_strong(),
+                                        brand: theme::brand(),
+                                        bar_width: BAR_WIDTH,
+                                        bar_gap: BAR_GAP,
+                                        bar_radius: BAR_RADIUS,
+                                        cursor_width: CURSOR_WIDTH,
+                                        corner_radius: theme::RADIUS_XS,
+                                    },
+                                    window,
+                                )
+                            });
+                        if !painted_native
+                            && (!settled
+                                || !paint_cached_bars(
+                                    CachedBarsPaint {
+                                        bounds,
+                                        waveform: &waveform,
+                                        track_id: paint_track_id.as_deref(),
+                                        progress,
+                                        duration,
+                                        marker_range,
+                                        sprite_cache: &sprite_cache,
+                                    },
+                                    window,
+                                ))
                         {
                             paint_bars(
                                 bounds,
@@ -467,6 +572,8 @@ impl RenderOnce for WaveformStrip {
                         let move_scrub = move_scrub.clone();
                         let move_playback = move_playback.clone();
                         let move_track_id = move_track_id.clone();
+                        let move_native = move_native.clone();
+                        let move_throttle = move_throttle.clone();
                         window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                             if phase != DispatchPhase::Capture {
                                 return;
@@ -512,12 +619,18 @@ impl RenderOnce for WaveformStrip {
                                 return;
                             }
                             let at = fraction(bounds, event.position.x);
+                            let native_moved =
+                                move_native.update(cx, |host, _| host.scrub_waveform(at));
+                            let notify = move_throttle.should_notify(at, duration, native_moved);
                             move_scrub.update(cx, |s, cx| {
                                 if let Some(preview) = s.as_mut() {
                                     preview.fraction = at;
-                                    cx.notify();
+                                    if notify {
+                                        cx.notify();
+                                    }
                                 }
                             });
+                            cx.stop_propagation();
                         });
                         let up_drag = up_drag.clone();
                         let up_scrub = up_scrub.clone();
@@ -562,6 +675,8 @@ impl RenderOnce for WaveformStrip {
                 if event.modifiers.shift && duration > 0.0 {
                     down_drag.set(Some((LoopDrag::Create, at * duration)));
                 } else {
+                    let _ = down_native.update(cx, |host, _| host.scrub_waveform(at));
+                    down_throttle.note_press(at, duration);
                     down_scrub.update(cx, |s, cx| {
                         *s = Some(ScrubPreview {
                             track_id: down_track_id.clone(),

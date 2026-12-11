@@ -2,9 +2,12 @@
 //! source and options, any problem with a Retry, then the lines or an empty state. Dropping one
 //! `.lrc` file on it uses that file.
 
+use std::time::Duration;
+
 use gpui_kit::{
     div, point, prelude::*, px, AnimationExt, AnyElement, Context, ElementId, Entity,
-    ExternalPaths, FontWeight, IntoElement, Render, ScrollHandle, Styled, Subscription, Window,
+    ExternalPaths, FontWeight, IntoElement, Render, ScrollHandle, Styled, Subscription, Task,
+    Window,
 };
 
 use playhead_model::lyrics::{self, Lyrics};
@@ -33,6 +36,8 @@ pub struct LyricsPanel {
     pub(super) active: Option<usize>,
     /// Scroll to the active line after the next layout.
     scroll_pending: bool,
+    /// Lightweight timer that wakes right at the next synced lyric line while open and playing.
+    sync_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -46,9 +51,13 @@ impl LyricsPanel {
             cx.observe(&lyrics, |this, _, cx| {
                 this.scroll_pending = true;
                 this.update_active(cx);
+                this.sync_timer(cx);
                 cx.notify();
             }),
-            cx.observe(&playback, |this, _, cx| this.update_active(cx)),
+            cx.observe(&playback, |this, _, cx| {
+                this.update_active(cx);
+                this.sync_timer(cx);
+            }),
         ];
         Self {
             lyrics,
@@ -57,6 +66,7 @@ impl LyricsPanel {
             following: true,
             active: None,
             scroll_pending: true,
+            sync_task: None,
             _subscriptions: subscriptions,
         }
     }
@@ -66,9 +76,53 @@ impl LyricsPanel {
         result.lyrics.as_ref().filter(|lyrics| lyrics.synced)
     }
 
+    /// Schedules a wakeup for the next synced lyric timestamp while the panel is open and playing.
+    fn sync_timer(&mut self, cx: &mut Context<Self>) {
+        let should_run = self.lyrics.read(cx).is_open()
+            && self.synced_lyrics(cx).is_some()
+            && self.playback.read(cx).is_playing();
+        if !should_run {
+            self.sync_task = None;
+            return;
+        }
+        if self.sync_task.is_some() {
+            return;
+        }
+        self.sync_task = Some(cx.spawn(async move |this, cx| loop {
+            let delay = this
+                .update(cx, |this, cx| {
+                    if !this.lyrics.read(cx).is_open() || !this.playback.read(cx).is_playing() {
+                        return None;
+                    }
+                    this.update_active(cx);
+                    let (pos, rate) = this.playback.read(cx).live_playback();
+                    let rate = rate.max(0.25);
+                    let next_time = this.synced_lyrics(cx).and_then(|lyrics| {
+                        let start = this.active.map_or(0, |i| i + 1);
+                        lyrics.lines.get(start..)?.iter().find_map(|line| line.time)
+                    });
+                    let secs = match next_time {
+                        Some(t) if t > pos => ((t - pos) / rate + 0.015).clamp(0.05, 0.5),
+                        _ => 0.25,
+                    };
+                    Some(Duration::from_secs_f64(secs))
+                })
+                .ok()
+                .flatten();
+            let Some(delay) = delay else {
+                let _ = this.update(cx, |this, _| this.sync_task = None);
+                break;
+            };
+            cx.background_executor().timer(delay).await;
+        }));
+    }
+
     /// Re-renders only when the playing line changes, as `LyricLines` does.
     fn update_active(&mut self, cx: &mut Context<Self>) {
-        let time = self.playback.read(cx).status().position;
+        if !self.lyrics.read(cx).is_open() {
+            return;
+        }
+        let time = self.playback.read(cx).live_position();
         let active = self
             .synced_lyrics(cx)
             .and_then(|lyrics| lyrics::active_index(&lyrics.lines, time));

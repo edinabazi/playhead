@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use futures::StreamExt;
 use gpui_kit::{Context, Entity, EventEmitter, Subscription, Task};
 use playhead_core::cast::{CastDevice, CastSession};
 use playhead_core::playback::{OutputDeviceInfo, SignalPath};
@@ -98,8 +99,11 @@ pub struct PlaybackStore {
     _loudness_task: Option<Task<()>>,
     _settings: Subscription,
     _library_events: Subscription,
-    /// Adaptive poll task: 33 ms while active, 250 ms while decaying, stopped completely at rest.
+    /// Adaptive poll task: event-driven via engine waker, whole-second aligned during steady
+    /// playback, 33 ms near loop/marker boundaries or loading, stopped completely at rest.
     poll: Option<Task<()>>,
+    poll_gen: u64,
+    _engine_events: Option<Task<()>>,
     idle_quiet_ticks: u8,
     /// Disk-backed staging copies for network/external drive playback fallback.
     copies: Arc<PlaybackCopies>,
@@ -253,6 +257,8 @@ impl PlaybackStore {
             _settings: settings_observer,
             _library_events: library_events,
             poll: None,
+            poll_gen: 0,
+            _engine_events: None,
             idle_quiet_ticks: 0,
             copies: Arc::new(PlaybackCopies::new(std::env::temp_dir())),
             copy_attempted: false,
@@ -291,6 +297,19 @@ impl PlaybackStore {
             _open_files_task: None,
             _integrations_sub: integrations_observer,
         };
+        let (wake_tx, mut wake_rx) = futures::channel::mpsc::unbounded::<()>();
+        this.player.set_event_waker(Some(Arc::new(move || {
+            let _ = wake_tx.unbounded_send(());
+        })));
+        this._engine_events = Some(cx.spawn(async move |this, cx| {
+            while wake_rx.next().await.is_some() {
+                while wake_rx.try_recv().is_ok() {}
+                let ok = this.update(cx, |this, cx| this.wake_poll(cx)).is_ok();
+                if !ok {
+                    break;
+                }
+            }
+        }));
         this.prune_external_session(cx);
         if !crate::platform::open_files::has_pending() {
             this.restore_session(cx);
@@ -339,19 +358,28 @@ impl PlaybackStore {
             .or_else(|| self.integrations.read(cx).soundcloud_track(track_id).cloned())
     }
 
-    /// Starts or wakes the adaptive polling loop so idle playback uses zero timers/CPU.
+    /// Starts or resets the adaptive polling loop so state changes (play, seek, loop, engine
+    /// events) are processed immediately while idle playback uses zero timers/CPU.
     pub(super) fn wake_poll(&mut self, cx: &mut Context<Self>) {
         self.idle_quiet_ticks = 0;
-        if self.poll.is_some() {
-            return;
-        }
+        self.poll_gen = self.poll_gen.wrapping_add(1);
+        let gen = self.poll_gen;
         self.poll = Some(cx.spawn(async move |this, cx| loop {
             let delay = this
-                .update(cx, |this, cx| this.tick(cx))
+                .update(cx, |this, cx| {
+                    if this.poll_gen != gen {
+                        return None;
+                    }
+                    this.tick(cx)
+                })
                 .ok()
                 .flatten();
             let Some(delay) = delay else {
-                let _ = this.update(cx, |this, _| this.poll = None);
+                let _ = this.update(cx, |this, _| {
+                    if this.poll_gen == gen {
+                        this.poll = None;
+                    }
+                });
                 break;
             };
             cx.background_executor().timer(delay).await;
@@ -368,10 +396,26 @@ impl PlaybackStore {
 
     /// Live heard playback position extrapolated to now for smooth playhead rendering.
     pub fn live_position(&self) -> f64 {
+        self.live_playback().0
+    }
+
+    /// Live heard `(position, advancing_rate)` extrapolated to now without consuming meter peaks.
+    pub fn live_playback(&self) -> (f64, f64) {
         if self.is_casting() {
-            self.cast_status.position
+            let rate = if self.cast_status.playing { 1.0 } else { 0.0 };
+            (self.cast_status.position, rate)
         } else {
-            self.player.live_position()
+            self.player.live_playback()
+        }
+    }
+
+    /// Atomically reads and resets `(peak_left, peak_right, limiter_reduction_db)` directly from
+    /// the audio engine for open level meters.
+    pub fn take_peaks(&self) -> (f32, f32, f32) {
+        if self.is_casting() {
+            (0.0, 0.0, 0.0)
+        } else {
+            self.player.take_peaks()
         }
     }
 
@@ -438,6 +482,9 @@ impl PlaybackStore {
             }
             self.section = section;
             self.sync_gapless_next(cx);
+            if self.section.is_some() && self.is_playing() {
+                self.wake_poll(cx);
+            }
             cx.notify();
         }
     }

@@ -473,7 +473,11 @@ impl PlayheadApp {
         }
     }
 
-    fn main_content(&self, cx: &Context<Self>) -> AnyElement {
+    fn main_content(
+        &self,
+        native_host: Entity<frame::native_layers::NativeLayerHost>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         use playhead_model::records::SourceType;
         match &self.views {
             Ok(views) => {
@@ -496,6 +500,7 @@ impl PlayheadApp {
                     }
                     _ => {
                         let active_bars = views.tracks.read(cx).active_bars();
+                        let bars_host = native_host;
                         div()
                             .flex()
                             .flex_col()
@@ -516,21 +521,36 @@ impl PlayheadApp {
                                                 let Some(geom) = active_bars.get() else {
                                                     return;
                                                 };
-                                                let time =
-                                                    crate::widgets::now_playing::bars_time(
-                                                        window, cx,
-                                                    );
                                                 let mask = geom
                                                     .clip
                                                     .intersect(&window.content_mask().bounds);
-                                                window.with_content_mask(
-                                                    Some(ContentMask { bounds: mask }),
-                                                    |window| {
-                                                        crate::widgets::now_playing::paint_bars(
-                                                            geom.slot, time, window,
+                                                if mask.is_empty() {
+                                                    return;
+                                                }
+                                                let reduced = crate::widgets::motion::reduced(cx);
+                                                let used_native = !reduced
+                                                    && bars_host.update(cx, |host, _| {
+                                                        host.sync_bars(
+                                                            geom.slot,
+                                                            mask,
+                                                            theme::brand(),
+                                                            window,
+                                                        )
+                                                    });
+                                                if !used_native {
+                                                    let time =
+                                                        crate::widgets::now_playing::bars_time(
+                                                            window, cx,
                                                         );
-                                                    },
-                                                );
+                                                    window.with_content_mask(
+                                                        Some(ContentMask { bounds: mask }),
+                                                        |window| {
+                                                            crate::widgets::now_playing::paint_bars(
+                                                                geom.slot, time, window,
+                                                            );
+                                                        },
+                                                    );
+                                                }
                                             },
                                         )
                                         .absolute()
@@ -578,6 +598,19 @@ impl PlayheadApp {
 impl Render for PlayheadApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sound_dock = self.sound_dock(window, cx);
+        let allow_native = self.onboarding.is_none()
+            && self.dialogs.is_empty()
+            && !crate::widgets::menu::any_open(cx)
+            && !crate::widgets::tooltip::any_active()
+            && !cx.has_active_drag()
+            && self.views.as_ref().ok().is_none_or(|views| {
+                views.toasts.read(cx).items().is_empty()
+                    && !views.player.read(cx).has_open_popover()
+                    && !views.sound_dock.read(cx).is_floating_open()
+            });
+        let native_host = frame::native_layers::host(window, cx);
+        native_host.update(cx, |host, _| host.begin_frame(allow_native));
+        let end_host = native_host.clone();
         let transparency = self.app_transparency(cx);
         let sidebar_width = self.sidebar_width;
         let dragging_sidebar = self.sidebar_drag.is_some();
@@ -653,7 +686,7 @@ impl Render for PlayheadApp {
                             .flex_1()
                             .min_w_0()
                             .pt(px(PAGE_TOP))
-                            .child(self.main_content(cx))
+                            .child(self.main_content(native_host.clone(), cx))
                             // The page's top inset moves the window, as a title bar would.
                             .child(
                                 frame::caption_strip(div())
@@ -738,7 +771,17 @@ impl Render for PlayheadApp {
             .on_action(cx.listener(|this, _: &ToggleMiniPlayer, window, cx| {
                 this.toggle_mini_player(window, cx)
             }))
-            .children(self.overlays());
+            .children(self.overlays())
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, _, cx| {
+                        end_host.update(cx, |host, _| host.end_frame());
+                    },
+                )
+                .absolute()
+                .size_0(),
+            );
         frame::client_decorations(shell.into_any_element(), !self.mini_player, window)
     }
 }

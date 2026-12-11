@@ -33,6 +33,52 @@ use crate::window as frame;
 
 const REOPEN_GUARD: Duration = Duration::from_millis(300);
 
+/// Non-position state of `PlaybackStore` that affects what `Player` (NowPlaying + Transport)
+/// renders, so routine 1 Hz elapsed-second ticks never force `Player` to re-render.
+#[derive(Clone, Debug, PartialEq)]
+struct PlayerSnapshot {
+    track_id: Option<String>,
+    track_changed_at_bits: Option<u64>,
+    playing: bool,
+    loading: bool,
+    limiter: bool,
+    volume_bits: u64,
+    muted: bool,
+    sleep: Option<playhead_model::sleep::SleepTimer>,
+    is_preview: bool,
+    is_casting: bool,
+    cast_label: Option<String>,
+    cast_discovering: bool,
+    cast_devices_len: usize,
+    output_device: Option<String>,
+    output_devices_len: usize,
+    error: Option<String>,
+}
+
+impl PlayerSnapshot {
+    fn of(pb: &PlaybackStore) -> Self {
+        let status = pb.status();
+        Self {
+            track_id: pb.track().map(|t| t.id.clone()),
+            track_changed_at_bits: pb.track_changed_at().map(f64::to_bits),
+            playing: pb.is_playing(),
+            loading: status.loading,
+            limiter: pb.limiter_active(),
+            volume_bits: pb.volume().to_bits(),
+            muted: pb.is_muted(),
+            sleep: pb.sleep_timer(),
+            is_preview: pb.is_preview(),
+            is_casting: pb.is_casting(),
+            cast_label: pb.active_cast_label(),
+            cast_discovering: pb.is_discovering_cast(),
+            cast_devices_len: pb.cast_devices().len(),
+            output_device: pb.selected_output_device().map(str::to_string),
+            output_devices_len: pb.output_devices().len(),
+            error: pb.error().map(str::to_string),
+        }
+    }
+}
+
 pub struct Player {
     library: Entity<LibraryStore>,
     playback: Entity<PlaybackStore>,
@@ -63,7 +109,15 @@ impl Player {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&sound, |_, _, cx| cx.notify()).detach();
-        cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        let mut last_playback = PlayerSnapshot::of(playback.read(cx));
+        cx.observe(&playback, move |_, playback, cx| {
+            let next = PlayerSnapshot::of(playback.read(cx));
+            if next != last_playback {
+                last_playback = next;
+                cx.notify();
+            }
+        })
+        .detach();
         cx.observe(&lyrics, |_, _, cx| cx.notify()).detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         let integrations = playback.read(cx).integrations().clone();
@@ -91,6 +145,10 @@ impl Player {
             section: Rc::default(),
             info_slot_width: Rc::new(Cell::new(px(0.0))),
         }
+    }
+
+    pub fn has_open_popover(&self) -> bool {
+        self.signal_path.is_some()
     }
 
     pub fn toggle_sound(&mut self, cx: &mut Context<Self>) {

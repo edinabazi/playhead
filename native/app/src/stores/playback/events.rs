@@ -14,17 +14,19 @@ use super::{
     PlaybackEvent, PlaybackStore, LIMITER_ACTIVE_DB, POLL_ACTIVE, POLL_IDLE, POSITION_SAVE,
 };
 
-/// Maximum interval between steady-playback store notifications (5 Hz for synced lyrics and the
-/// compact pocket scrubber). The main waveform playhead runs on its own isolated high-rate ticker
-/// (`WaveformView`) so smooth cursor motion never forces full-player/store observers to wake up.
-const POSITION_NOTIFY_MAX: Duration = Duration::from_millis(200);
+/// Maximum polling interval while DSP processing (EQ/boost/crossfeed) is active, so the LIM
+/// badge reacts promptly without waking 30x/s when DSP is bypassed.
+const POLL_DSP_LIMITER: Duration = Duration::from_millis(150);
+/// Lead window before an A/B loop or named end-marker where polling tightens to `POLL_ACTIVE`
+/// for sample-accurate wrap/advance.
+const BOUNDARY_LEAD_SECONDS: f64 = 0.15;
 
 /// Whether a polled `PlayerStatus` change needs to wake `PlaybackStore` observers.
 ///
-/// Engine ticks run at 30 Hz (`POLL_ACTIVE`) for snappy transitions, loops, and open level meters,
-/// but `peak_left`/`peak_right`/`limiter_reduction_db` are read directly by `LevelsMeter` (and
-/// `limiter_active()` notifies on its own), while the main waveform playhead reads
-/// `PlaybackStore::live_position()` on its own isolated view timer (#80, #81).
+/// Engine events wake `PlaybackStore` immediately via `EventWaker`; during steady playback,
+/// observers only need a wakeup on whole-second rollovers (for elapsed-time text), discrete state
+/// changes, or seeks/wraps. Smooth playhead motion and open level meters/synced lyrics run on
+/// their own isolated mechanisms.
 fn should_notify_status(
     before: &PlayerStatus,
     now: &PlayerStatus,
@@ -42,16 +44,54 @@ fn should_notify_status(
     if (now.position - before.position).abs() <= f64::EPSILON {
         return false;
     }
-    // Immediate redraw on seeks, loop wraps, or resets.
-    let jumped = now.position < before.position || (now.position - before.position).abs() > 0.25;
+    // Immediate redraw on backward seeks/wraps or forward jumps well beyond normal playback
+    // advancement (max playback rate is 2x).
+    let max_normal_advance = elapsed_since_notify.as_secs_f64() * 2.0 + 0.25;
+    let jumped = now.position < before.position || (now.position - before.position) > max_normal_advance;
     if jumped {
         return true;
     }
-    // Always redraw when the displayed whole second rolls over.
-    if now.position.floor() != last_notified_pos.floor() {
-        return true;
+    // Redraw once per displayed whole second (e.g. "0:01" -> "0:02").
+    now.position.floor() != last_notified_pos.floor()
+}
+
+/// Computes the next adaptive wakeup delay during active playback:
+/// aligned to the next whole-second rollover (<= 1 Hz), tightened near loop/marker boundaries,
+/// sleep deadlines, or while DSP limiter monitoring is active.
+fn steady_poll_delay(
+    position: f64,
+    advancing: f64,
+    boundary_end: Option<f64>,
+    sleep_until: Option<Instant>,
+    dsp_processing: bool,
+) -> Duration {
+    let rate = advancing.max(0.25);
+    let frac = position.max(0.0).fract();
+    // Aim ~10 ms past the integer second boundary so `position.floor()` has rolled over on wake.
+    let to_next_second = ((1.0 - frac) / rate + 0.01).clamp(0.05, 1.0);
+    let mut delay = Duration::from_secs_f64(to_next_second);
+
+    if let Some(end) = boundary_end {
+        let until_end = (end - position) / rate;
+        if until_end <= BOUNDARY_LEAD_SECONDS {
+            delay = delay.min(POLL_ACTIVE);
+        } else {
+            let lead = (until_end - BOUNDARY_LEAD_SECONDS * 0.6).max(POLL_ACTIVE.as_secs_f64());
+            delay = delay.min(Duration::from_secs_f64(lead));
+        }
     }
-    elapsed_since_notify >= POSITION_NOTIFY_MAX
+
+    if let Some(until) = sleep_until {
+        let remaining = until
+            .saturating_duration_since(Instant::now())
+            .max(POLL_ACTIVE);
+        delay = delay.min(remaining);
+    }
+
+    if dsp_processing {
+        delay = delay.min(POLL_DSP_LIMITER);
+    }
+    delay
 }
 
 impl PlaybackStore {
@@ -117,10 +157,10 @@ impl PlaybackStore {
             self.remember_position(cx);
         }
         self.record_play_once_heard(cx);
-        let status = self.player.status();
+        let status = self.player.status().clone();
         if should_notify_status(
             &before,
-            status,
+            &status,
             self.last_notified_position,
             self.last_notified_at.elapsed(),
         ) {
@@ -128,9 +168,33 @@ impl PlaybackStore {
             self.last_notified_at = Instant::now();
             cx.notify();
         }
-        if status.playing || status.loading || status.buffering || self.limiter_active() {
+        if status.loading || status.buffering || self.limiter_active() {
             self.idle_quiet_ticks = 0;
             return Some(POLL_ACTIVE);
+        }
+        if status.playing {
+            self.idle_quiet_ticks = 0;
+            let (_, advancing) = self.player.live_playback();
+            let boundary_end = self.section.map(|s| s.end).or_else(|| {
+                self.marker_end_armed
+                    .then(|| self.active_marker_range(cx).end)
+                    .flatten()
+            });
+            let sleep_until = match self.sleep {
+                Some(SleepTimer::Until(at)) => Some(at),
+                _ => None,
+            };
+            let sound = self.library.read(cx).shell().settings.sound();
+            let dsp_processing = sound.equalizer.enabled
+                || sound.crossfeed_enabled
+                || sound.volume_boost_enabled;
+            return Some(steady_poll_delay(
+                status.position,
+                advancing,
+                boundary_end,
+                sleep_until,
+                dsp_processing,
+            ));
         }
         if self.sleep.is_some() {
             return Some(POLL_IDLE);
@@ -385,8 +449,7 @@ mod tests {
     }
 
     #[test]
-    fn steady_playback_paces_store_notifications_to_5hz() {
-        // Routine 33 ms engine ticks within the same second do not wake store observers.
+    fn steady_playback_notifies_only_on_whole_second_rollover() {
         let before = playing_status(10.10, 210.0);
         let tiny = playing_status(10.133, 210.0);
         assert!(!should_notify_status(
@@ -395,13 +458,31 @@ mod tests {
             10.10,
             Duration::from_millis(33)
         ));
-        // After 200 ms (5 Hz floor), store observers wake for synced lyrics & pocket scrubber.
-        let after_200ms = playing_status(10.30, 210.0);
+        let later_same_sec = playing_status(10.85, 210.0);
+        assert!(!should_notify_status(
+            &before,
+            &later_same_sec,
+            10.10,
+            Duration::from_millis(750)
+        ));
+        let next_sec = playing_status(11.01, 210.0);
         assert!(should_notify_status(
             &before,
-            &after_200ms,
+            &next_sec,
             10.10,
-            Duration::from_millis(200)
+            Duration::from_millis(910)
         ));
+    }
+
+    #[test]
+    fn steady_poll_delay_aligns_to_second_and_tightens_near_boundary() {
+        let normal = steady_poll_delay(10.2, 1.0, None, None, false);
+        assert!(normal >= Duration::from_millis(750) && normal <= Duration::from_millis(850));
+
+        let near_loop = steady_poll_delay(10.9, 1.0, Some(11.0), None, false);
+        assert_eq!(near_loop, POLL_ACTIVE);
+
+        let with_dsp = steady_poll_delay(10.2, 1.0, None, None, true);
+        assert_eq!(with_dsp, POLL_DSP_LIMITER);
     }
 }

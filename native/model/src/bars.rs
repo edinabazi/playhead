@@ -3,15 +3,15 @@
 
 use std::time::Duration;
 
-const CYCLE_SECONDS: f64 = 2.18;
+pub const CYCLE_SECONDS: f64 = 2.18;
 const RESTING_TIME_SECONDS: f64 = 0.6;
-/// How often the bars move; a continuous animation would redraw the window every frame.
+/// How often the bars move in GPUI fallback mode (non-macOS or under an active overlay).
 pub const TICK: Duration = Duration::from_millis(100);
 /// Each bar's offset into the cycle, left to right.
 pub const DELAYS: [f64; 4] = [0.22, 0.0, 0.33, 0.11];
 
 /// `(at, scale, opacity)`.
-const KEYFRAMES: [(f64, f32, f32); 7] = [
+pub const KEYFRAMES: [(f64, f32, f32); 7] = [
     (0.0, 0.5, 0.55),
     (0.17, 0.78, 0.78),
     (0.31, 0.43, 0.58),

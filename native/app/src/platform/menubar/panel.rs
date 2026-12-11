@@ -118,7 +118,11 @@ fn place_ns(ns: &NSWindow, anchor: NSRect, height: f32) {
 }
 
 impl Render for Panel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let allow_native = !crate::widgets::tooltip::any_active() && !cx.has_active_drag();
+        let native_host = crate::window::native_layers::host(window, cx);
+        native_host.update(cx, |host, _| host.begin_frame(allow_native));
+        let end_host = native_host;
         let anchor = self.anchor;
         let fitted = self.fitted.clone();
         div()
@@ -192,6 +196,16 @@ impl Render for Panel {
                         .absolute()
                         .size_full(),
                     ),
+            )
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, _, cx| {
+                        end_host.update(cx, |host, _| host.end_frame());
+                    },
+                )
+                .absolute()
+                .size_0(),
             )
     }
 }

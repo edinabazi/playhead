@@ -72,6 +72,14 @@ pub fn is_open(owner: &str, cx: &App) -> bool {
     })
 }
 
+/// True while any menu is open or playing its closing transition.
+pub fn any_open(cx: &App) -> bool {
+    host(cx).is_some_and(|host| {
+        let host = host.read(cx);
+        host.open.is_some() || !host.closing.is_empty()
+    })
+}
+
 /// Opens `owner`'s menu, closing any other.
 pub fn open(
     owner: impl Into<SharedString>,

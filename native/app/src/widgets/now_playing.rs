@@ -18,9 +18,9 @@ const BAR_WIDTH: f32 = 2.0;
 const BAR_RADIUS: f32 = 1.0;
 const BAR_GAP: f32 = 1.5;
 
-/// The time to draw the bars at: none in the background or under Reduce Motion, where they rest.
-pub fn bars_time(window: &Window, cx: &App) -> Option<f64> {
-    (window.is_window_active() && !super::motion::reduced(cx)).then(super::motion::now)
+/// The time to draw the bars at: consistent focused and unfocused, resting under Reduce Motion.
+pub fn bars_time(_window: &Window, cx: &App) -> Option<f64> {
+    (!super::motion::reduced(cx)).then(super::motion::now)
 }
 
 /// Paints the 4 track-list bars directly as quads centered in `bounds`, used by the sibling

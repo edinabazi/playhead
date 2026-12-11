@@ -4,6 +4,7 @@ mod decorations;
 mod drag;
 mod frame;
 pub mod native;
+pub mod native_layers;
 mod state;
 
 pub use decorations::{client_decorations, CAPTION_HEIGHT};

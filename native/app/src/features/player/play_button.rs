@@ -117,7 +117,7 @@ pub fn play_button(
         )
         .child(icon(&state, morph, icon_scale, y, !playing, enabled))
         .tooltip(move |window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
+            crate::widgets::tooltip::component_tooltip(label, window, cx)
         });
     if enabled {
         let set = |f: fn(&mut PlayState)| {
