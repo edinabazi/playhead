@@ -286,7 +286,9 @@ impl Render for WaveformView {
         };
         let error = playback.error().map(failure::classify);
         let can_use_native = allow_native && error.is_none() && playback.waveform().is_some();
-        self.using_native.set(can_use_native);
+        if !can_use_native {
+            self.using_native.set(false);
+        }
 
         let track_id = track.as_ref().map(|track| track.id.clone());
         let scrub_fraction = self
@@ -316,6 +318,7 @@ impl Render for WaveformView {
             playing,
             scrubbing: scrub_fraction.is_some(),
             allow_native: can_use_native,
+            using_native: self.using_native.clone(),
             native_host,
             markers: self.markers.clone(),
             comments: self.comments.clone(),

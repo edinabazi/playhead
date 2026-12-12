@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-beta.12
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### Fixes
+
+- Fixed a waveform flash when hovering over playback controls or clicking Pause on macOS. Tooltips now leave the waveform on Core Animation unless they overlap it ([#84](https://github.com/edinabazi/playhead/issues/84), thanks @wex288)
+
 ## 1.0.0-beta.11
 
 > **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.

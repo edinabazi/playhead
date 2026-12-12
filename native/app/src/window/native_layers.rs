@@ -14,8 +14,9 @@
 //!   same `Window::draw` pass) hides any unclaimed layer immediately so switching to Mini-Player,
 //!   Lyrics, Browser, Onboarding, or scrolling off-screen never leaves a stale layer behind.
 //! - **Overlay yield**: whenever any GPUI overlay could sit above the waveform or bars (dialogs,
-//!   menus, tooltips, toasts, signal-path popover, floating Sound dock, active drag, onboarding),
-//!   `allow_native` is `false` and GPUI paints them into Metal behind the overlay seamlessly.
+//!   menus, toasts, signal-path popover, floating Sound dock, active drag, onboarding),
+//!   `allow_native` is `false` and GPUI paints them into Metal behind the overlay.
+//!   Tooltips yield only the layers they overlap, based on this window’s prepaint bounds.
 //! - **Atomic live resize**: GPUI sets `presents_with_transaction = true` during live resize, so
 //!   updating `CALayer` frames inside `CATransaction` (`disableActions = true`) during GPUI paint
 //!   commits atomically with the Metal frame.
@@ -238,6 +239,7 @@ mod mac {
     pub struct NativeLayerHost {
         frame_gen: u64,
         allow_native: bool,
+        tooltip: Option<Bounds<Pixels>>,
         waveform: Option<WaveformLayers>,
         waveform_claimed_gen: u64,
         bars: Option<BarsLayers>,
@@ -249,6 +251,7 @@ mod mac {
             Self {
                 frame_gen: 0,
                 allow_native: true,
+                tooltip: None,
                 waveform: None,
                 waveform_claimed_gen: 0,
                 bars: None,
@@ -261,6 +264,7 @@ mod mac {
             if self.frame_gen == 0 {
                 self.frame_gen = 1;
             }
+            self.tooltip = None;
             self.allow_native = allow_native;
             if !self.allowed() {
                 self.hide_all();
@@ -268,7 +272,15 @@ mod mac {
         }
 
         pub fn allowed(&self) -> bool {
-            self.allow_native && !crate::widgets::tooltip::any_active()
+            self.allow_native
+        }
+
+        pub fn set_tooltip_bounds(&mut self, bounds: Bounds<Pixels>) {
+            self.tooltip = Some(bounds);
+        }
+
+        fn allows_layer(&self, bounds: Bounds<Pixels>) -> bool {
+            self.allowed() && !self.tooltip.is_some_and(|tip| tip.intersects(&bounds))
         }
 
         fn hide_all(&mut self) {
@@ -319,7 +331,7 @@ mod mac {
         }
 
         pub fn sync_waveform(&mut self, spec: WaveformLayerSpec<'_>, window: &Window) -> bool {
-            if !self.allowed() {
+            if !self.allows_layer(spec.bounds) {
                 if self.waveform.as_ref().is_some_and(|w| w.visible) {
                     with_no_actions(|| {
                         if let Some(wf) = self.waveform.as_mut() {
@@ -487,7 +499,8 @@ mod mac {
             brand: Hsla,
             window: &Window,
         ) -> bool {
-            if !self.allowed() {
+            let visible_rect = slot.intersect(&clip);
+            if !self.allows_layer(visible_rect) {
                 if self.bars.as_ref().is_some_and(|b| b.visible) {
                     with_no_actions(|| {
                         if let Some(bars) = self.bars.as_mut() {
@@ -497,7 +510,6 @@ mod mac {
                 }
                 return false;
             }
-            let visible_rect = slot.intersect(&clip);
             if visible_rect.is_empty() {
                 return false;
             }
@@ -988,5 +1000,38 @@ mod mac {
         let played = make_bgra_premul_cgimage(w_px, h_px, &played_buf)?;
         let unplayed = make_bgra_premul_cgimage(w_px, h_px, &unplayed_buf)?;
         Some((played, unplayed))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use gpui_kit::{point, px, size};
+
+        #[test]
+        fn tooltip_only_displaces_overlapping_layers_in_its_window_and_frame() {
+            let mut host = NativeLayerHost::new();
+            let waveform = Bounds::new(point(px(0.), px(50.)), size(px(500.), px(60.)));
+            let bars = Bounds::new(point(px(10.), px(200.)), size(px(16.), px(16.)));
+            host.begin_frame(true);
+            host.set_tooltip_bounds(Bounds::new(point(px(215.), px(180.)), size(px(70.), px(40.))));
+            assert!(host.allows_layer(waveform));
+            assert!(host.allows_layer(bars));
+
+            host.begin_frame(true);
+            host.set_tooltip_bounds(bars);
+            assert!(host.allows_layer(waveform));
+            assert!(!host.allows_layer(bars));
+            assert!(NativeLayerHost::new().allows_layer(bars));
+
+            host.begin_frame(true);
+            assert!(host.allows_layer(bars));
+            host.set_tooltip_bounds(waveform);
+            assert!(!host.allows_layer(waveform));
+            assert!(host.allows_layer(bars));
+
+            host.begin_frame(false);
+            assert!(!host.allows_layer(waveform));
+            assert!(!host.allows_layer(bars));
+        }
     }
 }

@@ -119,7 +119,7 @@ fn place_ns(ns: &NSWindow, anchor: NSRect, height: f32) {
 
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let allow_native = !crate::widgets::tooltip::any_active() && !cx.has_active_drag();
+        let allow_native = !cx.has_active_drag();
         let native_host = crate::window::native_layers::host(window, cx);
         native_host.update(cx, |host, _| host.begin_frame(allow_native));
         let end_host = native_host;

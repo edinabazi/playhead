@@ -601,7 +601,6 @@ impl Render for PlayheadApp {
         let allow_native = self.onboarding.is_none()
             && self.dialogs.is_empty()
             && !crate::widgets::menu::any_open(cx)
-            && !crate::widgets::tooltip::any_active()
             && !cx.has_active_drag()
             && self.views.as_ref().ok().is_none_or(|views| {
                 views.toasts.read(cx).items().is_empty()

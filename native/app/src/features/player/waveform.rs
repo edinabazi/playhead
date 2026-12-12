@@ -134,6 +134,7 @@ pub struct WaveformStrip {
     pub playing: bool,
     pub scrubbing: bool,
     pub allow_native: bool,
+    pub using_native: Rc<Cell<bool>>,
     pub native_host: Entity<NativeLayerHost>,
     pub markers: Entity<MarkerLayer>,
     pub comments: Entity<CommentLayer>,
@@ -498,6 +499,7 @@ impl RenderOnce for WaveformStrip {
             self.scrubbing,
             self.allow_native,
         );
+        let using_native = self.using_native;
         let (paint_native, down_native, move_native) = (
             self.native_host.clone(),
             self.native_host.clone(),
@@ -543,6 +545,11 @@ impl RenderOnce for WaveformStrip {
                                     window,
                                 )
                             });
+                        // Tooltip overlap is known only after prepaint. Reconcile the
+                        // playhead timer once when the actual renderer changes.
+                        if using_native.replace(painted_native) != painted_native {
+                            window.request_animation_frame();
+                        }
                         if !painted_native
                             && (!settled
                                 || !paint_cached_bars(

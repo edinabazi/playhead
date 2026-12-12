@@ -7,7 +7,6 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use gpui_kit::{
@@ -23,50 +22,38 @@ use crate::theme::{self, TextStyle, TypeStyled};
 const DELAY: Duration = Duration::from_millis(200);
 const MARGIN: f32 = 16.0;
 
-/// Number of currently mounted tooltip views, so native macOS compositor layers yield immediately
-/// whenever any tooltip is visible and always sit behind it.
-static ACTIVE_TOOLTIPS: AtomicUsize = AtomicUsize::new(0);
-
-pub fn any_active() -> bool {
-    ACTIVE_TOOLTIPS.load(Ordering::Relaxed) > 0
-}
-
-struct ActiveTooltipGuard;
-
-impl ActiveTooltipGuard {
-    fn new() -> Self {
-        ACTIVE_TOOLTIPS.fetch_add(1, Ordering::Relaxed);
-        Self
-    }
-}
-
-impl Drop for ActiveTooltipGuard {
-    fn drop(&mut self) {
-        ACTIVE_TOOLTIPS.fetch_sub(1, Ordering::Relaxed);
-    }
+// GPUI prepaints the visible tooltip before painting the window. Record its final
+// position (including edge snapping) so only layers underneath it yield to Metal.
+fn tooltip_bounds() -> impl IntoElement {
+    canvas(
+        |bounds, window, cx| {
+            #[cfg(target_os = "macos")]
+            crate::window::native_layers::host(window, cx).update(cx, |host, _| {
+                host.set_tooltip_bounds(bounds.dilate(px(theme::SHADOW_OVERLAY_BLUR / 2.0)));
+            });
+            #[cfg(not(target_os = "macos"))]
+            let _ = (bounds, window, cx);
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }
 
 struct TrackedComponentTooltip {
     inner: AnyView,
-    _guard: ActiveTooltipGuard,
 }
 
 impl Render for TrackedComponentTooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        self.inner.clone()
+        div().relative().child(self.inner.clone()).child(tooltip_bounds())
     }
 }
 
-/// Builds a `gpui_kit::component::tooltip::Tooltip` while registering its lifetime with
-/// [`any_active`] so native compositor layers stay behind it.
 pub fn component_tooltip(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> AnyView {
     let text: SharedString = text.into();
     let inner = gpui_kit::component::tooltip::Tooltip::new(text).build(window, cx);
-    cx.new(|_| TrackedComponentTooltip {
-        inner,
-        _guard: ActiveTooltipGuard::new(),
-    })
-    .into()
+    cx.new(|_| TrackedComponentTooltip { inner }).into()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -95,7 +82,6 @@ struct TooltipView {
     source: Source,
     side: Side,
     offset: f32,
-    _guard: ActiveTooltipGuard,
 }
 
 /// The pill's width: the Caption medium label, its padding and a 1 px border each side.
@@ -165,7 +151,8 @@ impl Render for TooltipView {
                 theme::shadow_overlay(),
             )
             .blur_radius(px(theme::SHADOW_OVERLAY_BLUR / 2.0))])
-            .child(text);
+            .child(text)
+            .child(tooltip_bounds());
         let pill = if motion::reduced(cx) {
             pill.into_any_element()
         } else {
@@ -255,7 +242,6 @@ where
                     source: Source::Live(slot),
                     side,
                     offset,
-                    _guard: ActiveTooltipGuard::new(),
                 }
             })
             .into()
@@ -285,7 +271,6 @@ where
                 source,
                 side,
                 offset,
-                _guard: ActiveTooltipGuard::new(),
             })
             .into()
         })
