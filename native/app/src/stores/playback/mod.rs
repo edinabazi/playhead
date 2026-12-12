@@ -86,6 +86,7 @@ pub struct PlaybackStore {
     /// Last resolved end-marker timestamp for the active track, so live edits to markers or
     /// settings re-arm against the current playhead position.
     marker_end_seen: Option<f64>,
+    waveform_seek: Option<WaveformSeek>,
     last_position_save: Instant,
     waveform_cancel: Option<Arc<AtomicBool>>,
     _waveform_task: Option<Task<()>>,
@@ -242,6 +243,7 @@ impl PlaybackStore {
             section: None,
             marker_end_armed: false,
             marker_end_seen: None,
+            waveform_seek: None,
             last_position_save: Instant::now(),
             waveform_cancel: None,
             _waveform_task: None,
@@ -438,6 +440,7 @@ impl PlaybackStore {
     pub(super) fn set_track(&mut self, track: Option<LibraryTrack>) {
         let changed = self.track.as_ref().map(|t| t.id.as_str())
             != track.as_ref().map(|t| t.id.as_str());
+        self.waveform_seek = None;
         self.track = track;
         if changed {
             self.track_changed_at = Some(crate::widgets::motion::now());
@@ -1015,6 +1018,18 @@ impl PlaybackStore {
         cx.notify();
     }
 
+    /// While the output ring restarts, a callback may still report the old position, or
+    /// the new position with zero rate. Neither should interrupt the native sweep (#84).
+    pub fn waveform_playback(&self) -> (f64, f64) {
+        let live = self.live_playback();
+        if let Some(seek) = &self.waveform_seek {
+            if !self.is_casting() {
+                return seek.clock(self.status(), live, seek.at.elapsed());
+            }
+        }
+        live
+    }
+
     /// Seeks to a fraction of the track.
     pub fn seek_fraction(&mut self, fraction: f64, cx: &mut Context<Self>) {
         let duration = self
@@ -1023,17 +1038,7 @@ impl PlaybackStore {
             .max(self.track.as_ref().map_or(0.0, |t| t.duration));
         if duration > 0.0 {
             let target = fraction.clamp(0.0, 1.0) * duration;
-            let range = self.active_marker_range(cx);
-            self.marker_end_seen = range.end;
-            self.marker_end_armed = range.should_arm_end(target);
-            if self.is_casting() {
-                self.cast_seek(target, cx);
-            } else {
-                self.player.seek(target);
-                self.sync_gapless_next(cx);
-            }
-            self.wake_poll(cx);
-            cx.notify();
+            self.seek_target(target, cx);
         }
     }
 
@@ -1041,17 +1046,7 @@ impl PlaybackStore {
     pub fn seek_to(&mut self, seconds: f64, cx: &mut Context<Self>) {
         if self.track.is_some() {
             let target = seconds.max(0.0);
-            let range = self.active_marker_range(cx);
-            self.marker_end_seen = range.end;
-            self.marker_end_armed = range.should_arm_end(target);
-            if self.is_casting() {
-                self.cast_seek(target, cx);
-            } else {
-                self.player.seek(target);
-                self.sync_gapless_next(cx);
-            }
-            self.wake_poll(cx);
-            cx.notify();
+            self.seek_target(target, cx);
         }
     }
 
@@ -1066,7 +1061,10 @@ impl PlaybackStore {
     }
 
     pub fn seek_by(&mut self, seconds: f64, cx: &mut Context<Self>) {
-        let target = (self.status().position + seconds).max(0.0);
+        self.seek_target((self.status().position + seconds).max(0.0), cx);
+    }
+
+    fn seek_target(&mut self, target: f64, cx: &mut Context<Self>) {
         let range = self.active_marker_range(cx);
         self.marker_end_seen = range.end;
         self.marker_end_armed = range.should_arm_end(target);
@@ -1074,6 +1072,18 @@ impl PlaybackStore {
             self.cast_seek(target, cx);
         } else {
             self.player.seek(target);
+            if crate::window::native_layers::SUPPORTED {
+                self.waveform_seek = Some(WaveformSeek {
+                    at: Instant::now(),
+                    target: self.player.status().position,
+                    // Match the effective tempo without cloning all DSP settings.
+                    rate: if self.equalizer_tool {
+                        self.shell(cx).settings.playback.playback_rate.clamp(0.5, 2.0)
+                    } else {
+                        1.0
+                    },
+                });
+            }
             self.sync_gapless_next(cx);
         }
         self.wake_poll(cx);
@@ -1189,5 +1199,82 @@ impl PlaybackStore {
                 )
             })
         });
+    }
+}
+
+struct WaveformSeek {
+    at: Instant,
+    target: f64,
+    rate: f64,
+}
+
+impl WaveformSeek {
+    // Only bridge the output restart. No timer or extra redraw is scheduled.
+    const GRACE: Duration = Duration::from_millis(100);
+
+    fn clock(&self, status: &PlayerStatus, live: (f64, f64), elapsed: Duration) -> (f64, f64) {
+        if elapsed >= Self::GRACE {
+            return live;
+        }
+        if !status.playing || status.loading || status.buffering {
+            return (self.target, 0.0);
+        }
+        let furthest = self.target + Self::GRACE.as_secs_f64() * live.1;
+        if live.1 > 0.0 && (self.target..=furthest).contains(&live.0) {
+            live
+        } else {
+            (self.target, self.rate)
+        }
+    }
+}
+
+#[cfg(test)]
+mod waveform_tests {
+    use super::*;
+
+    #[test]
+    fn seek_bridges_zero_rate_and_stale_callbacks_only_until_audio_catches_up() {
+        let seek = WaveformSeek {
+            at: Instant::now(),
+            target: 42.0,
+            rate: 1.5,
+        };
+        let status = PlayerStatus {
+            playing: true,
+            ..Default::default()
+        };
+        let early = Duration::from_millis(15);
+        for sample in [(42.0, 0.0), (5.0, 1.5), (95.0, 1.5)] {
+            assert_eq!(seek.clock(&status, sample, early), (42.0, 1.5));
+        }
+        let resumed = (42.01, 1.0);
+        assert_eq!(seek.clock(&status, resumed, early), resumed);
+        let stalled = (42.05, 0.0);
+        assert_eq!(seek.clock(&status, stalled, WaveformSeek::GRACE), stalled);
+    }
+
+    #[test]
+    fn seek_does_not_animate_paused_loading_or_buffering_audio() {
+        let seek = WaveformSeek {
+            at: Instant::now(),
+            target: 42.0,
+            rate: 1.0,
+        };
+        for (playing, loading, buffering) in [
+            (false, false, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            let status = PlayerStatus {
+                playing,
+                loading,
+                buffering,
+                ..Default::default()
+            };
+            assert_eq!(
+                seek.clock(&status, (12.0, 1.0), Duration::ZERO),
+                (42.0, 0.0)
+            );
+        }
     }
 }

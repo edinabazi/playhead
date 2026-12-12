@@ -273,7 +273,7 @@ impl Render for WaveformView {
         let allow_native = frame::native_layers::SUPPORTED
             && native_host.read(cx).allowed()
             && !self.has_waveform_overlays(cx);
-        let (live_position, advancing) = self.playback.read(cx).live_playback();
+        let (live_position, advancing) = self.playback.read(cx).waveform_playback();
 
         let playback = self.playback.read(cx);
         let status = playback.status().clone();

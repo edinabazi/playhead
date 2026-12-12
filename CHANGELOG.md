@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-beta.11
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### Fixes
+
+- Fixed a brief playhead freeze and occasional waveform flicker after clicking to seek on macOS. Playback still uses Core Animation for low CPU usage ([#84](https://github.com/edinabazi/playhead/issues/84), thanks @wex288)
+
 ## 1.0.0-beta.10
 
 > **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.

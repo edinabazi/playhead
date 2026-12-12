@@ -329,7 +329,7 @@ impl PocketPlayer {
         let native_host = frame::native_layers::host(window, cx);
         let playback = self.playback.read(cx);
         let status = playback.status();
-        let (live_position, advancing) = playback.live_playback();
+        let (live_position, advancing) = playback.waveform_playback();
         let playing = playback.is_playing() && !status.loading && !status.buffering;
         let duration = if status.duration > 0.0 {
             status.duration
