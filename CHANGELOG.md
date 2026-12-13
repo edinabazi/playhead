@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0-beta.13
+
+This is the final release candidate for Playhead 1.0. Please [report any upgrade issues](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) and include your previous version and operating system.
+
+### Fixes
+
+- Playhead now imports older Electron libraries automatically on first launch, including playlists, favorites, markers and saved BPM analysis. It keeps the original files and saves a backup before importing. Existing SQLite libraries take priority.
+- Windows updates now reuse the installed copy of Playhead without asking you to choose a folder. The installer only cleans up known Electron files in a verified Playhead installation.
+
+If you used SoundCloud or Last.fm in the Electron app, you may need to reconnect your account in Settings.
+
 ## 1.0.0-beta.12
 
 > **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.

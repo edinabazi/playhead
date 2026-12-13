@@ -266,6 +266,37 @@ jobs:
           if ($env:CHANNEL) { $manifestArgs += @("--channel", $env:CHANNEL) }
           $manifestArgs += @("Playhead-win-x64.exe")
           node @manifestArgs
+      - name: Test an in-place upgrade from Electron 0.4.1
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $key = 'HKCU:\Software\6443223e-e205-5362-809b-86c9d98c7f63'
+          if (Test-Path $key) { throw 'Expected a clean Windows runner' }
+          $old = Join-Path $env:RUNNER_TEMP 'Playhead-0.4.1.exe'
+          curl.exe -fsSL --retry 3 -o $old 'https://github.com/edinabazi/playhead/releases/download/v0.4.1/Playhead-win-x64.exe'
+          if ((Get-FileHash $old).Hash -ne '4d6499317484b98cf5a3a8ca7ff3e2e2a7a83ed0842c123d8769f3996efb1dcc') {
+            throw 'Unexpected Electron installer checksum'
+          }
+          $setup = Start-Process $old -ArgumentList '/S' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw 'Electron installation failed' }
+          $dir = Get-ItemPropertyValue $key InstallLocation
+          if (!(Test-Path "$dir\resources\app.asar")) { throw 'Missing Electron app' }
+          $keep = 'keep.json','keep.dll','LICENSE.keep','resources\keep.txt','locales\keep.pak'
+          foreach ($name in $keep) { Set-Content "$dir\$name" 'keep' }
+          # Omit --force-run on the headless runner. Electron does not pass /S.
+          $update = Start-Process 'release\Playhead-win-x64.exe' -ArgumentList '--updated' -PassThru
+          if (!$update.WaitForExit(60000)) { throw 'Upgrade did not finish silently' }
+          if ($update.ExitCode -ne 0) { throw "Upgrade failed ($($update.ExitCode))" }
+          if ((Get-FileHash "$dir\Playhead.exe").Hash -ne (Get-FileHash 'native\target\release\Playhead.exe').Hash) {
+            throw 'Native binary did not replace Electron in place'
+          }
+          if ((Test-Path "$dir\resources\app.asar") -or (Test-Path "$dir\ffmpeg.dll")) {
+            throw 'Electron cleanup failed'
+          }
+          foreach ($name in $keep) {
+            if ((Get-Content "$dir\$name") -ne 'keep') { throw "Modified unrelated file $name" }
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: playhead-gpui-windows

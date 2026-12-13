@@ -259,3 +259,117 @@ fn shuffle_keys_from_columns_match_the_records() {
     assert!(!keys.is_empty());
     assert_eq!(keys, expected);
 }
+
+fn legacy_json() -> String {
+    let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
+    let mut library = fixture["state"].clone();
+    for track in fixture["tracks"].as_array().unwrap() {
+        library["tracks"][track["id"].as_str().unwrap()] = track.clone();
+    }
+    library.to_string()
+}
+
+#[test]
+fn legacy_import_preserves_files_and_only_runs_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let json = legacy_json();
+    std::fs::write(root.join("library.json"), &json).unwrap();
+    std::fs::write(root.join("library.json.bak"), r#"{"tracks":{}}"#).unwrap();
+    let journal = r#"{"trackId":"track-b","bpm":117}
+{"trackId":"track-b","bpm":128}
+{"trackId":"track-b","bpm":-1}
+{"trackId":"gone","bpm":100}
+{"trackId":"partial"#;
+    std::fs::write(root.join("track-analysis.jsonl"), journal).unwrap();
+    let path = root.join("library.sqlite");
+    let mut store = Store::open(&path).unwrap();
+    store.import_legacy_library(root).unwrap();
+    let mut shell = store.load_shell().unwrap();
+    assert_eq!(store.summary().unwrap().track_count, 2);
+    assert_eq!(shell.folders.len(), 1);
+    assert_eq!(shell.playlists[0].name, "Warmup");
+    assert!(shell.is_favorite("track-a"));
+    assert_eq!(shell.markers("track-a")[0].label, "Drop");
+    assert_eq!(shell.settings.appearance.app_transparency, 80.0);
+    let track = store.track("track-b").unwrap().unwrap();
+    assert_eq!(track.bpm, Some(128.0));
+    assert_eq!(track.bpm_source.as_deref(), Some("analysis"));
+    shell.playlists[0].name = "Edited".into();
+    store.save(&shell, &[ShellKey::Playlists]).unwrap();
+    drop(store);
+
+    let mut store = Store::open(&path).unwrap();
+    store.import_legacy_library(root).unwrap();
+    assert_eq!(store.load_shell().unwrap().playlists[0].name, "Edited");
+    assert_eq!(
+        std::fs::read_to_string(root.join("library.json")).unwrap(),
+        json
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("library.json.bak")).unwrap(),
+        r#"{"tracks":{}}"#
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("track-analysis.jsonl")).unwrap(),
+        journal
+    );
+    let snapshots: Vec<_> = std::fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("library-before-1.0-")
+        })
+        .collect();
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(std::fs::read_to_string(&snapshots[0]).unwrap(), json);
+}
+
+#[test]
+fn legacy_import_retries_after_damage_and_recovers_from_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("library.sqlite");
+    let mut store = Store::open(&path).unwrap();
+    store.import_legacy_library(root).unwrap();
+    std::fs::write(root.join("library.json"), r#"{"tracks":[]}"#).unwrap();
+    std::fs::write(root.join("library.json.bak"), "{").unwrap();
+    assert!(store.import_legacy_library(root).is_err());
+    drop(store);
+    assert!(!LibraryDb::open(&path).unwrap().is_initialized().unwrap());
+    std::fs::write(root.join("library.json.bak"), legacy_json()).unwrap();
+    let mut store = Store::open(&path).unwrap();
+    store.import_legacy_library(root).unwrap();
+    assert_eq!(store.summary().unwrap().track_count, 2);
+    assert!(LibraryDb::open(&path).unwrap().is_initialized().unwrap());
+}
+
+#[test]
+fn legacy_import_never_replaces_existing_sqlite_data() {
+    for patch in [
+        LibraryPatch {
+            replace_tracks: true,
+            ..Default::default()
+        },
+        LibraryPatch {
+            state: vec![("playlists".into(), "[]".into())],
+            ..Default::default()
+        },
+        LibraryPatch {
+            upserts: vec![("new".into(), r#"{"id":"new","path":"/new"}"#.into())],
+            ..Default::default()
+        },
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.sqlite");
+        std::fs::write(dir.path().join("library.json"), legacy_json()).unwrap();
+        LibraryDb::open(&path).unwrap().apply(&patch).unwrap();
+        let mut store = Store::open(&path).unwrap();
+        let before = store.export_json().unwrap();
+        store.import_legacy_library(dir.path()).unwrap();
+        assert_eq!(store.export_json().unwrap(), before);
+    }
+}

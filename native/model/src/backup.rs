@@ -88,7 +88,10 @@ pub struct ImportedBackup {
 }
 
 pub fn parse(text: &str) -> Result<ImportedBackup> {
-    let mut value: Value = serde_json::from_str(text)?;
+    parse_value(serde_json::from_str(text)?)
+}
+
+pub(crate) fn parse_value(mut value: Value) -> Result<ImportedBackup> {
     let tracks = match value.get_mut("tracks").map(Value::take) {
         Some(Value::Object(map)) => map
             .into_iter()

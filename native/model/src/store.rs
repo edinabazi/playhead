@@ -1,5 +1,7 @@
 //! Typed access to `library.sqlite` through the core database.
 
+mod legacy;
+
 use std::path::Path;
 
 use playhead_core::library::{

@@ -470,6 +470,18 @@ impl LibraryDb {
         Ok(value.is_some())
     }
 
+    /// Native installs can save individual rows without ever writing a full replacement.
+    /// A missing schema marker alone is therefore insufficient for a legacy import.
+    pub fn can_import_legacy_library(&self) -> Result<bool> {
+        Ok(self.connection.query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM meta WHERE key = 'schema')
+                AND NOT EXISTS (SELECT 1 FROM tracks)
+                AND NOT EXISTS (SELECT 1 FROM state)",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn track_count(&self) -> Result<u64> {
         Ok(self
             .connection

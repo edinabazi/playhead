@@ -7,6 +7,8 @@ Unicode true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
+!include "StrFunc.nsh"
+${StrTok}
 
 !ifndef APP_VERSION
   !define APP_VERSION "1.0.0"
@@ -29,7 +31,6 @@ Unicode true
 Name "Playhead"
 OutFile "${OUT_FILE}"
 InstallDir "$LOCALAPPDATA\Programs\playhead"
-InstallDirRegKey HKCU "${APP_REG_KEY}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
@@ -45,7 +46,8 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "English"
 
 Var ForceRun
-Var Updated
+Var InstalledDir
+Var StagedExe
 Var LnkPath
 
 ; The AppUserModelID Electron 0.4 used (`app.setAppUserModelId`) and the app sets for its process
@@ -113,15 +115,31 @@ Function .onInit
   ${GetOptions} $0 "--force-run" $1
   IfErrors +2 0
     StrCpy $ForceRun "1"
-  StrCpy $Updated "0"
-  ${GetOptions} $0 "--updated" $1
-  IfErrors +2 0
-    StrCpy $Updated "1"
+  ; electron-builder records the directory in APP_REG_KEY. Native installers also
+  ; write it under the uninstall key. Never trust a directory argument for updates.
+  ReadRegStr $InstalledDir HKCU "${APP_REG_KEY}" "InstallLocation"
+  ${If} $InstalledDir == ""
+    ReadRegStr $InstalledDir HKCU "${UNINST_KEY}" "InstallLocation"
+  ${EndIf}
+  ${If} $InstalledDir != ""
+    ${If} ${FileExists} "$InstalledDir\Playhead.exe"
+    ${AndIf} ${FileExists} "$InstalledDir\Uninstall Playhead.exe"
+      StrCpy $INSTDIR "$InstalledDir"
+    ${Else}
+      StrCpy $InstalledDir ""
+    ${EndIf}
+  ${EndIf}
 
-  ; Reuse an existing 0.4.x install directory if recorded in the uninstall key.
-  ReadRegStr $2 HKCU "${UNINST_KEY}" "InstallLocation"
-  StrCmp $2 "" +2 0
-    StrCpy $INSTDIR $2
+  ; Electron passes --updated without /S. Skip the wizard in both updaters.
+  ${GetOptions} $0 "--updated" $1
+  ${IfNot} ${Errors}
+    ${If} $InstalledDir == ""
+      MessageBox MB_OK|MB_ICONSTOP "Playhead could not find a registered installation. Please run the full installer manually."
+      SetErrorLevel 1
+      Abort
+    ${EndIf}
+    SetSilent silent
+  ${EndIf}
 FunctionEnd
 
 ; Per-user file association macros: adds Playhead to Explorer "Open with" and Windows Default Apps
@@ -139,46 +157,84 @@ FunctionEnd
   DeleteRegValue HKCU "Software\Classes\${EXT}\OpenWithProgids" "${AUDIO_PROGID}"
 !macroend
 
-Section "Install"
-  SetOutPath "$INSTDIR"
+Function RemoveElectronFiles
+  ; Only called for a registered Playhead install with Electron's app archive.
+  ; Leave unrelated files and any nonempty directories in place.
+  Delete "$INSTDIR\resources\app.asar"
+  Delete "$INSTDIR\resources\app-update.yml"
+  Delete "$INSTDIR\resources\elevate.exe"
+  Delete "$INSTDIR\resources\playhead-icon.png"
+  Delete "$INSTDIR\resources\playhead.ico"
+  Delete "$INSTDIR\resources\native\playhead.node"
+  RMDir "$INSTDIR\resources\native"
+  RMDir "$INSTDIR\resources"
+  Delete "$INSTDIR\LICENSE.electron.txt"
+  Delete "$INSTDIR\LICENSES.chromium.html"
+  Delete "$INSTDIR\chrome_100_percent.pak"
+  Delete "$INSTDIR\chrome_200_percent.pak"
+  Delete "$INSTDIR\resources.pak"
+  Delete "$INSTDIR\d3dcompiler_47.dll"
+  Delete "$INSTDIR\dxcompiler.dll"
+  Delete "$INSTDIR\dxil.dll"
+  Delete "$INSTDIR\ffmpeg.dll"
+  Delete "$INSTDIR\icudtl.dat"
+  Delete "$INSTDIR\libEGL.dll"
+  Delete "$INSTDIR\libGLESv2.dll"
+  Delete "$INSTDIR\snapshot_blob.bin"
+  Delete "$INSTDIR\v8_context_snapshot.bin"
+  Delete "$INSTDIR\vk_swiftshader.dll"
+  Delete "$INSTDIR\vk_swiftshader_icd.json"
+  Delete "$INSTDIR\vulkan-1.dll"
+  StrCpy $0 "af am ar bg bn ca cs da de el en-GB en-US es-419 es et fa fi fil fr gu he hi hr hu id it ja kn ko lt lv ml mr ms nb nl pl pt-BR pt-PT ro ru sk sl sr sv sw ta te th tr uk ur vi zh-CN zh-TW"
+  StrCpy $1 0
+  ${Do}
+    ${StrTok} $2 $0 " " $1 "0"
+    ${If} $2 == ""
+      ${Break}
+    ${EndIf}
+    Delete "$INSTDIR\locales\$2.pak"
+    IntOp $1 $1 + 1
+  ${Loop}
+  RMDir "$INSTDIR\locales"
+FunctionEnd
 
-  ; Launched by the app's updater (`--updated`), which quits right after starting this: give it
-  ; up to 10 s to finish writing the library before forcing it.
-  ${If} $Updated == "1"
-    StrCpy $2 0
-    ${Do}
-      nsExec::Exec 'cmd /c tasklist /NH /FI "IMAGENAME eq Playhead.exe" | find /I "Playhead.exe"'
-      Pop $1
-      ${If} $1 != "0"
-        ${Break}
-      ${EndIf}
-      IntOp $2 $2 + 1
-      ${If} $2 >= 50
-        ${Break}
-      ${EndIf}
-      Sleep 200
-    ${Loop}
+Section "Install"
+  ${If} $INSTDIR != $InstalledDir
+    ${If} ${FileExists} "$INSTDIR\Playhead.exe"
+    ${OrIf} ${FileExists} "$INSTDIR\Uninstall Playhead.exe"
+      MessageBox MB_OK|MB_ICONSTOP "This folder already contains an unregistered copy of Playhead. Choose an empty folder."
+      SetErrorLevel 1
+      Abort
+    ${EndIf}
   ${EndIf}
 
-  ; Stop any running Playhead instance before replacing files.
-  nsExec::ExecToLog 'taskkill /F /IM Playhead.exe /T'
-  Sleep 500
+  ; Stage on the same volume. Windows refuses to replace an executable that is
+  ; still running. Wait for a clean exit without killing unrelated processes.
+  SetOutPath "$INSTDIR"
+  ClearErrors
+  GetTempFileName $StagedExe "$INSTDIR"
+  IfErrors install_failed
+  File "/oname=$StagedExe" "${BINARY_PATH}"
+  IfErrors install_failed
+  StrCpy $2 0
+  ${Do}
+    ; MOVEFILE_REPLACE_EXISTING
+    System::Call 'kernel32::MoveFileExW(w "$StagedExe", w "$INSTDIR\Playhead.exe", i 1) i .r1'
+    ${If} $1 != 0
+      ${Break}
+    ${EndIf}
+    IntOp $2 $2 + 1
+    ${If} $2 >= 50
+      Goto install_failed
+    ${EndIf}
+    Sleep 200
+  ${Loop}
 
-  ; Clean out Electron 0.4 leftovers so the directory holds only the native binary.
-  RMDir /r "$INSTDIR\resources"
-  RMDir /r "$INSTDIR\locales"
-  Delete "$INSTDIR\*.dll"
-  Delete "$INSTDIR\*.pak"
-  Delete "$INSTDIR\*.dat"
-  Delete "$INSTDIR\*.bin"
-  Delete "$INSTDIR\*.json"
-  Delete "$INSTDIR\LICENSE*"
-  Delete "$INSTDIR\LICENSES.chromium.html"
-  Delete "$INSTDIR\Playhead.exe"
-
-  File "/oname=Playhead.exe" "${BINARY_PATH}"
+  ${If} $INSTDIR == $InstalledDir
+  ${AndIf} ${FileExists} "$INSTDIR\resources\app.asar"
+    Call RemoveElectronFiles
+  ${EndIf}
   File "/oname=playhead.ico" "${ICON_PATH}"
-
   WriteUninstaller "$INSTDIR\Uninstall Playhead.exe"
 
   ; Start Menu & Desktop shortcuts
@@ -245,6 +301,13 @@ Section "Install"
 do_launch:
   Exec '"$INSTDIR\Playhead.exe"'
 skip_launch:
+  Goto install_done
+install_failed:
+  Delete "$StagedExe"
+  MessageBox MB_OK|MB_ICONSTOP "Playhead could not be installed. Close Playhead, check the folder is writable and try again."
+  SetErrorLevel 1
+  Abort
+install_done:
 SectionEnd
 
 Section "Uninstall"

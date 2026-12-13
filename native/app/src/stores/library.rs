@@ -63,6 +63,7 @@ impl EventEmitter<LibraryEvent> for LibraryStore {}
 impl LibraryStore {
     pub fn open(paths: DataPaths) -> playhead_model::Result<Self> {
         let mut store = Store::open_with_cache(&paths.library_db(), PAGE_CACHE_KIB)?;
+        store.import_legacy_library(&paths.root)?;
         let mut shell = store.load_shell()?;
         // Electron keeps the session beside the database and prefers that copy.
         library_runtime::apply(&paths.library_runtime(), &mut shell);
