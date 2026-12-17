@@ -179,7 +179,7 @@ impl TrackRow {
 
     fn title_cell(&self, width: Option<f32>) -> impl IntoElement {
         let show_artist = !self.layout.has(TrackColumn::Artist);
-        ColumnLayout::cell(TrackColumn::Title, width)
+        self.layout.cell(TrackColumn::Title, width)
             .flex()
             .items_center()
             .gap(px(theme::ART_TEXT_GAP))
@@ -223,7 +223,7 @@ impl TrackRow {
             && !self.active
             && ((column == TrackColumn::Bpm && self.bpm_matched)
                 || (column == TrackColumn::Key && self.key_matched));
-        ColumnLayout::cell(column, width)
+        self.layout.cell(column, width)
             .truncate()
             .text_style(TextStyle::Caption)
             .text_color(if highlight_cell {

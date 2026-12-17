@@ -29,14 +29,14 @@ impl Render for ResizeGhost {
 }
 
 /// The 8 px grip over the gap to the right of a header cell.
-pub fn handle(column: TrackColumn, list: &Entity<TrackList>) -> impl IntoElement {
+pub fn handle(column: TrackColumn, inset: f32, list: &Entity<TrackList>) -> impl IntoElement {
     let group = SharedString::from(format!("resize-{}", column.id()));
     let list = list.clone();
     let mut grip = div()
         .id(group.clone())
         .absolute()
         .top_0()
-        .right(px(-HANDLE_WIDTH))
+        .right(px(inset - HANDLE_WIDTH))
         .h(px(HANDLE_HEIGHT))
         .w(px(HANDLE_WIDTH))
         .flex()
@@ -74,6 +74,7 @@ pub fn handle(column: TrackColumn, list: &Entity<TrackList>) -> impl IntoElement
 /// resizing another column first can fix the title where it was.
 pub fn on_move(
     column: TrackColumn,
+    inset: f32,
     list: &Entity<TrackList>,
 ) -> impl Fn(&DragMoveEvent<ResizeColumn>, &mut Window, &mut App) + 'static {
     let list = list.clone();
@@ -81,7 +82,8 @@ pub fn on_move(
         let ResizeColumn(dragged) = *event.drag(cx);
         let bounds = event.bounds;
         if dragged == column {
-            let width = f32::from(event.event.position.x - bounds.left());
+            // The last grip sits before the header tools, inside the full row cell.
+            let width = f32::from(event.event.position.x - bounds.left()) + inset;
             list.update(cx, |list, cx| list.resize_column(column, Some(width), cx));
         } else if column == TrackColumn::Title {
             let width = f32::from(bounds.size.width);
