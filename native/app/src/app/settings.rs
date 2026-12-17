@@ -8,7 +8,7 @@ use playhead_model::actions::Tone;
 use playhead_model::settings::{AdvancedAction, SessionSettings};
 
 use super::PlayheadApp;
-use crate::features::dialogs::{ConfirmDialog, NetworkSourceDialog};
+use crate::features::dialogs::{ConfirmDialog, ListenBrainzDialog, NetworkSourceDialog};
 use crate::features::settings::{SettingsDialog, SettingsHooks, SettingsStores};
 use crate::stores::ToastStore;
 
@@ -62,6 +62,18 @@ impl PlayheadApp {
                 move |folder_id, window, cx| {
                     app.update(cx, |this, cx| {
                         this.remove_folder_dialog(&folder_id, window, cx)
+                    })
+                    .ok();
+                }
+            }),
+            connect_listenbrainz: Rc::new({
+                let app = app.clone();
+                move |window, cx| {
+                    app.update(cx, |this, cx| {
+                        let Ok(views) = &this.views else { return };
+                        let store = views.integrations.clone();
+                        let dialog = cx.new(|cx| ListenBrainzDialog::new(store, window, cx));
+                        this.show_dialog(dialog, window, cx);
                     })
                     .ok();
                 }

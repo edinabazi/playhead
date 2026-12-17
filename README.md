@@ -146,13 +146,14 @@ All integrations are off by default and completely optional:
 
 - **SoundCloud:** browse likes and playlists, drag tracks into playlists, create/rename/delete playlists, search SoundCloud with `Tab`, view & post waveform comments, sync likes, and optionally continue playing similar tracks.
 - **Last.fm:** scrobble completed plays and optionally sync Loved tracks.
+- **ListenBrainz** (native 1.0) supports scrobbling and Now Playing independently. In **Settings → Accounts**, connect with your [user token](https://listenbrainz.org/settings/). For a compatible self-hosted server, enter its HTTPS API URL under **Advanced**. Playhead keeps the token in the system credential store. Offline listens retry automatically with their original timestamps. Turning off scrobbling pauses retries, and disconnecting clears the local queue.
 - **Discord Rich Presence:** display the currently playing track as your Discord status.
 
 ## Privacy
 
 Playhead is local-first by design.
 
-It does not require a Playhead account, does not upload your library to the cloud, and does not serve ads. Optional integrations (SoundCloud, Last.fm, Discord) only communicate with their respective services when you explicitly connect or enable them.
+It does not require a Playhead account, does not upload your library to the cloud, and does not serve ads. Optional integrations (SoundCloud, Last.fm, ListenBrainz, Discord) only communicate with their respective services when you explicitly connect or enable them.
 
 Optional, minimal telemetry can be disabled anytime in **Settings** (and self-built releases run without a telemetry key by default).
 

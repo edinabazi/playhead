@@ -1,4 +1,4 @@
-//! Last.fm and SoundCloud integrations state, background auth flows, scrobbling/loving,
+//! Last.fm, ListenBrainz and SoundCloud integrations state, background auth flows, scrobbling/loving,
 //! SoundCloud collections/tracks caching, artwork prefetching, and stream resolution.
 
 use std::collections::{HashMap, HashSet};
@@ -14,6 +14,7 @@ use playhead_core::soundcloud::{
     SoundCloudTrackRecord, SoundCloudTranscoding,
 };
 
+mod listenbrainz;
 #[path = "integrations_sc.rs"]
 mod sc;
 use playhead_model::actions::Tone;
@@ -36,7 +37,7 @@ pub enum IntegrationsEvent {
 }
 
 struct ScrobbleTracker {
-    track_id: String,
+    play_id: u64,
     payload: LastFmTrackPayload,
     duration: f64,
     started_at_unix: u64,
@@ -47,11 +48,80 @@ struct ScrobbleTracker {
     scrobbled: bool,
 }
 
+impl ScrobbleTracker {
+    // Keep a clock per connected service so connecting or disconnecting one can't
+    // credit earlier playback to a new account or reset the other service.
+    fn update<'a>(slot: &'a mut Option<Self>, playback: &PlaybackStore) -> Option<&'a mut Self> {
+        let Some(track) = playback.track() else {
+            *slot = None;
+            return None;
+        };
+        let status = playback.status();
+        let playing = playback.is_playing()
+            && !status.loading
+            && !status.buffering
+            && (playback.is_casting() || status.track_id.as_deref() == Some(&track.id));
+        let duration = status.duration.max(track.duration);
+        let now = Instant::now();
+        if slot
+            .as_ref()
+            .is_none_or(|s| s.play_id != playback.play_id())
+        {
+            *slot = None;
+            if !playing {
+                return None;
+            }
+            *slot = Some(Self {
+                play_id: playback.play_id(),
+                payload: track_to_payload(track)?,
+                duration,
+                started_at_unix: lastfm::unix_now(),
+                played_secs: 0.0,
+                last_playing: false,
+                last_tick: now,
+                now_playing_sent: false,
+                scrobbled: false,
+            });
+        }
+        let tracker = slot.as_mut()?;
+        tracker.duration = tracker.duration.max(duration);
+        tracker.tick(now, playing);
+        Some(tracker)
+    }
+
+    fn tick(&mut self, now: Instant, playing: bool) {
+        let elapsed = now.duration_since(self.last_tick).as_secs_f64();
+        // Never credit sleep, paused time or a seek's position delta.
+        if self.last_playing && elapsed <= 5.0 {
+            self.played_secs += elapsed;
+        }
+        self.last_playing = playing;
+        self.last_tick = now;
+    }
+
+    /// Don't credit time spent with sharing off, or send a previously submitted play again.
+    fn resume_scrobbling(&mut self) {
+        self.played_secs = 0.0;
+        self.last_tick = Instant::now();
+        self.started_at_unix = lastfm::unix_now();
+    }
+
+    fn now_playing_due(&mut self) -> bool {
+        self.last_playing && !std::mem::replace(&mut self.now_playing_sent, true)
+    }
+
+    fn listen_due(&mut self, threshold: Option<f64>) -> bool {
+        threshold.is_some_and(|secs| self.played_secs >= secs)
+            && !std::mem::replace(&mut self.scrobbled, true)
+    }
+}
+
 pub struct IntegrationsStore {
     paths: DataPaths,
     library: Entity<LibraryStore>,
     playback: Option<Entity<PlaybackStore>>,
 
+    listenbrainz: listenbrainz::Session,
     lastfm: LastFmStatus,
     lastfm_busy: bool,
     _lastfm_task: Option<Task<()>>,
@@ -113,6 +183,7 @@ impl IntegrationsStore {
             paths,
             library,
             playback: None,
+            listenbrainz: Default::default(),
             lastfm,
             lastfm_busy: false,
             _lastfm_task: None,
@@ -144,6 +215,7 @@ impl IntegrationsStore {
             _deep_link_task: None,
         };
 
+        this.restore_listenbrainz(cx);
         // Flush any queued Last.fm scrobbles on startup if connected.
         if this.lastfm.connected && this.lastfm.queued_actions > 0 {
             this.flush_lastfm_queue(cx);
@@ -159,7 +231,7 @@ impl IntegrationsStore {
         this
     }
 
-    /// Attaches `PlaybackStore` once created so Last.fm Now Playing and scrobbling track playback.
+    /// Attaches `PlaybackStore` once created so both scrobblers can track playback.
     pub fn attach_playback(&mut self, playback: Entity<PlaybackStore>, cx: &mut Context<Self>) {
         let sub = cx.observe(&playback, |this, _, cx| this.on_playback_changed(cx));
         self.playback = Some(playback);
@@ -816,7 +888,7 @@ impl IntegrationsStore {
             .flatten()
             .or_else(|| self.soundcloud_track_index.get(track_id).cloned());
         let Some(track) = track else { return };
-        let Some(payload) = track_to_lastfm_payload(&track) else {
+        let Some(payload) = track_to_payload(&track) else {
             return;
         };
         let state_path = self.paths.lastfm_state();
@@ -838,76 +910,20 @@ impl IntegrationsStore {
     }
 
     fn on_playback_changed(&mut self, cx: &mut Context<Self>) {
+        if !self.lastfm.connected && self.listenbrainz.account.is_none() {
+            return;
+        }
+        let Some(playback) = self.playback.clone() else {
+            return;
+        };
+        self.track_listenbrainz(&playback, cx);
         if !self.lastfm.connected {
-            self.scrobble = None;
             return;
         }
-        let Some(playback_entity) = self.playback.clone() else {
+        let Some(tracker) = ScrobbleTracker::update(&mut self.scrobble, playback.read(cx)) else {
             return;
         };
-        let (track, playing, duration) = {
-            let pb = playback_entity.read(cx);
-            let status = pb.status();
-            let track = pb.track().cloned();
-            let dur = status
-                .duration
-                .max(track.as_ref().map_or(0.0, |t| t.duration));
-            (track, pb.is_playing(), dur)
-        };
-        let Some(track) = track else {
-            self.scrobble = None;
-            return;
-        };
-        let scrobbling_enabled = self
-            .library
-            .read(cx)
-            .shell()
-            .settings
-            .lastfm
-            .scrobbling_enabled;
-
-        let now = Instant::now();
-        let switched = self
-            .scrobble
-            .as_ref()
-            .is_none_or(|s| s.track_id != track.id);
-        if switched {
-            let Some(payload) = track_to_lastfm_payload(&track) else {
-                self.scrobble = None;
-                return;
-            };
-            self.scrobble = Some(ScrobbleTracker {
-                track_id: track.id.clone(),
-                payload,
-                duration,
-                started_at_unix: lastfm::unix_now(),
-                played_secs: 0.0,
-                last_playing: playing,
-                last_tick: now,
-                now_playing_sent: false,
-                scrobbled: false,
-            });
-        }
-
-        let Some(tracker) = self.scrobble.as_mut() else {
-            return;
-        };
-        if duration > tracker.duration {
-            tracker.duration = duration;
-        }
-        if tracker.last_playing {
-            let dt = now.duration_since(tracker.last_tick).as_secs_f64();
-            // Guard against huge sleep jumps (> 5s between ticks).
-            if dt > 0.0 && dt <= 5.0 {
-                tracker.played_secs += dt;
-            }
-        }
-        tracker.last_playing = playing;
-        tracker.last_tick = now;
-
-        // Send Now Playing once playback actually starts for this track.
-        if playing && !tracker.now_playing_sent {
-            tracker.now_playing_sent = true;
+        if tracker.now_playing_due() {
             let state_path = self.paths.lastfm_state();
             let payload = tracker.payload.clone();
             cx.background_executor()
@@ -919,36 +935,38 @@ impl IntegrationsStore {
                 .detach();
         }
 
-        // Scrobble once played_secs reaches Last.fm's threshold.
-        if scrobbling_enabled && !tracker.scrobbled {
-            if let Some(threshold) = lastfm::scrobble_threshold_secs(tracker.duration) {
-                if tracker.played_secs >= threshold {
-                    tracker.scrobbled = true;
-                    let state_path = self.paths.lastfm_state();
-                    let queue_path = self.paths.lastfm_queue();
-                    let payload = tracker.payload.clone();
-                    let ts = tracker.started_at_unix;
-                    let task = cx.background_executor().spawn(async move {
-                        lastfm::scrobble(&state_path, &queue_path, &payload, ts)
-                    });
-                    cx.spawn(async move |this, cx| {
-                        if let Ok(queued) = task.await {
-                            let _ = this.update(cx, |this, cx| {
-                                if this.lastfm.queued_actions != queued {
-                                    this.lastfm.queued_actions = queued;
-                                    cx.notify();
-                                }
-                            });
+        if self
+            .library
+            .read(cx)
+            .shell()
+            .settings
+            .lastfm
+            .scrobbling_enabled
+            && tracker.listen_due(lastfm::scrobble_threshold_secs(tracker.duration))
+        {
+            let state_path = self.paths.lastfm_state();
+            let queue_path = self.paths.lastfm_queue();
+            let payload = tracker.payload.clone();
+            let ts = tracker.started_at_unix;
+            let task = cx
+                .background_executor()
+                .spawn(async move { lastfm::scrobble(&state_path, &queue_path, &payload, ts) });
+            cx.spawn(async move |this, cx| {
+                if let Ok(queued) = task.await {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.lastfm.queued_actions != queued {
+                            this.lastfm.queued_actions = queued;
+                            cx.notify();
                         }
-                    })
-                    .detach();
+                    });
                 }
-            }
+            })
+            .detach();
         }
     }
 }
 
-fn track_to_lastfm_payload(track: &LibraryTrack) -> Option<LastFmTrackPayload> {
+fn track_to_payload(track: &LibraryTrack) -> Option<LastFmTrackPayload> {
     let artist = track.display_artist();
     if artist == "Unknown Artist" {
         return None;
@@ -1033,4 +1051,44 @@ fn map_soundcloud_tracks(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listening_clocks_exclude_pauses_and_sleep_and_fire_once_per_service() {
+        let start = Instant::now();
+        let tracker = || ScrobbleTracker {
+            play_id: 1,
+            payload: LastFmTrackPayload::new("Example", "Test", None, None, 10.0).unwrap(),
+            duration: 10.0,
+            started_at_unix: 123,
+            played_secs: 0.0,
+            last_playing: true,
+            last_tick: start,
+            now_playing_sent: false,
+            scrobbled: false,
+        };
+        let (mut lastfm, mut brainz) = (tracker(), tracker());
+        for clock in [&mut lastfm, &mut brainz] {
+            assert!(clock.now_playing_due());
+            clock.tick(start + Duration::from_secs(3), false);
+            clock.tick(start + Duration::from_secs(7), true);
+            clock.tick(start + Duration::from_secs(70), true);
+            assert!(!clock.now_playing_due());
+            assert!(!clock.listen_due(Some(5.0)));
+            clock.tick(start + Duration::from_secs(72), true);
+        }
+        assert!(!lastfm.listen_due(lastfm::scrobble_threshold_secs(10.0)));
+        assert!(brainz.listen_due(lastfm::listen_threshold_secs(10.0)));
+        lastfm.resume_scrobbling();
+        assert!(!lastfm.listen_due(Some(5.0)));
+        brainz.resume_scrobbling();
+        brainz.tick(brainz.last_tick + Duration::from_secs(5), true);
+        assert!(!brainz.listen_due(lastfm::listen_threshold_secs(10.0)));
+        assert_eq!(lastfm::listen_threshold_secs(600.0), Some(240.0));
+        assert_eq!(lastfm::listen_threshold_secs(0.0), None);
+    }
 }

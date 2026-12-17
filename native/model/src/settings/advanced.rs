@@ -124,7 +124,7 @@ impl AdvancedAction {
             Self::ClearPlayHistory => confirm(
                 "Clear listening history?",
                 "Recently Played empties and your listening summary starts again. Play counts \
-                 and Last.fm scrobbles stay.",
+                 and scrobbles on Last.fm and ListenBrainz stay.",
                 "Clear History",
             ),
             Self::RemoveAllCuePoints => confirm(

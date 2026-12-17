@@ -17,6 +17,7 @@ pub(crate) mod fft;
 pub mod http_client;
 pub mod lastfm;
 pub mod library;
+pub mod listenbrainz;
 pub mod lossless_check;
 pub mod playback;
 pub mod playback_copy;

@@ -84,6 +84,11 @@ impl DataPaths {
         self.root.join("lastfm.json")
     }
 
+    /// Device-local account, sharing choices and pending listens. Tokens live in the OS keychain.
+    pub fn listenbrainz_state(&self) -> PathBuf {
+        self.root.join("listenbrainz.json")
+    }
+
     /// Offline queue of Last.fm scrobbles and loves (matches Electron's `lastfm-queue.json`).
     pub fn lastfm_queue(&self) -> PathBuf {
         self.root.join("lastfm-queue.json")

@@ -59,7 +59,7 @@ impl SettingsCategory {
                 }
             }
             Self::Shortcuts => "The keyboard, and how far each key moves.",
-            Self::Accounts => "Last.fm, SoundCloud and Discord.",
+            Self::Accounts => "Last.fm, ListenBrainz, SoundCloud and Discord.",
             Self::Data => "Backups, caches and starting over.",
         }
     }

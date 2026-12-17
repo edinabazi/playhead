@@ -3,12 +3,14 @@
 
 mod changelog;
 mod confirm;
+mod listenbrainz;
 mod name;
 mod network_source;
 mod smart_playlist;
 
 pub use changelog::ChangelogDialog;
 pub use confirm::ConfirmDialog;
+pub use listenbrainz::ListenBrainzDialog;
 pub use name::NameDialog;
 pub use network_source::NetworkSourceDialog;
 pub use smart_playlist::SmartPlaylistDialog;

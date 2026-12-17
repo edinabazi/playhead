@@ -71,6 +71,7 @@ pub struct PlaybackStore {
     track: Option<LibraryTrack>,
     /// Motion-clock timestamp when `track` last switched to a different track id.
     track_changed_at: Option<f64>,
+    play_id: u64,
     waveform: Option<Arc<Waveform>>,
     /// Motion-clock timestamp when `waveform` became available for the current track.
     waveform_arrived_at: Option<f64>,
@@ -234,6 +235,7 @@ impl PlaybackStore {
             player,
             track: None,
             track_changed_at: None,
+            play_id: 0,
             waveform: None,
             waveform_arrived_at: None,
             error: None,
@@ -437,10 +439,16 @@ impl PlaybackStore {
         self.waveform_arrived_at
     }
 
+    /// Distinguishes consecutive plays of the same song, including gapless repeats.
+    pub fn play_id(&self) -> u64 {
+        self.play_id
+    }
+
     pub(super) fn set_track(&mut self, track: Option<LibraryTrack>) {
         let changed = self.track.as_ref().map(|t| t.id.as_str())
             != track.as_ref().map(|t| t.id.as_str());
         self.waveform_seek = None;
+        self.play_id = self.play_id.wrapping_add(1);
         self.track = track;
         if changed {
             self.track_changed_at = Some(crate::widgets::motion::now());
@@ -1117,6 +1125,7 @@ impl PlaybackStore {
             }
             NextTrack::ListTrack(track_id) => track_id,
             NextTrack::Restart => {
+                self.play_id = self.play_id.wrapping_add(1);
                 let range = self.active_marker_range(cx);
                 let at = range.restart_position();
                 self.marker_end_seen = range.end;
@@ -1135,6 +1144,7 @@ impl PlaybackStore {
                 return;
             }
             NextTrack::Stop => {
+                self.play_id = self.play_id.wrapping_add(1);
                 let range = self.active_marker_range(cx);
                 let at = range.restart_position();
                 self.marker_end_seen = range.end;

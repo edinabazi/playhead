@@ -105,6 +105,18 @@ pub fn basic_auth_header(username: &str, password: &str) -> String {
     format!("Basic {encoded}")
 }
 
+/// A single request for clients that must never forward credentials across redirects.
+pub(crate) fn send_once(request: &HttpRequest) -> Result<HttpStreamResponse> {
+    let url = Url::parse(&request.url).map_err(|_| CoreError::Other("Invalid URL".into()))?;
+    execute_once(
+        &request.method,
+        &url,
+        &request.headers,
+        request.body.as_deref(),
+        request.timeout,
+    )
+}
+
 /// Sends an HTTP(S) request and collects the entire response body.
 pub fn send(request: &HttpRequest) -> Result<HttpResponse> {
     let mut stream = send_stream(request)?;
@@ -211,6 +223,8 @@ fn connect(url: &Url, timeout: Duration) -> Result<Transport> {
     let host = url
         .host_str()
         .ok_or_else(|| CoreError::Other("URL is missing a host".into()))?;
+    // URL host strings retain IPv6 brackets, but socket lookup and TLS expect a bare address.
+    let host = host.trim_start_matches('[').trim_end_matches(']');
     let port = url
         .port_or_known_default()
         .ok_or_else(|| CoreError::Other("URL is missing a port".into()))?;

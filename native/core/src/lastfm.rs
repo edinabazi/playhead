@@ -70,7 +70,13 @@ pub fn scrobble_threshold_secs(duration_secs: f64) -> Option<f64> {
     if !duration_secs.is_finite() || duration_secs < MIN_SCROBBLE_DURATION_SECS {
         return None;
     }
-    Some((duration_secs * 0.5).min(MAX_SCROBBLE_THRESHOLD_SECS))
+    listen_threshold_secs(duration_secs)
+}
+
+/// Shared half-track / four-minute rule before any service-specific eligibility checks.
+pub fn listen_threshold_secs(duration_secs: f64) -> Option<f64> {
+    (duration_secs.is_finite() && duration_secs > 0.0)
+        .then(|| (duration_secs * 0.5).min(MAX_SCROBBLE_THRESHOLD_SECS))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

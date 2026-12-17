@@ -1,4 +1,4 @@
-//! Accounts: Last.fm, SoundCloud and Discord, each signed in or out here.
+//! Accounts: Last.fm, ListenBrainz, SoundCloud and Discord, each signed in or out here.
 
 use gpui_kit::{
     div, prelude::*, px, AnyElement, Context, Entity, IntoElement, MouseButton, ParentElement,
@@ -97,6 +97,76 @@ fn lastfm(store: &Entity<IntegrationsStore>, cx: &mut Context<SettingsDialog>) -
         .disabled(busy)
         .on_click(move |_, _, cx| store.update(cx, |s, cx| s.start_lastfm_auth(cx)));
     account("last.fm lastfm", description, connect)
+}
+
+fn listenbrainz(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Section {
+    let store = &this.integrations;
+    let lb = store.read(cx).listenbrainz();
+    let mut controls = Vec::new();
+    let mut description = "Not connected".to_string();
+    if lb.account.is_none() || lb.needs_token() {
+        let connect = this.hooks.connect_listenbrainz.clone();
+        controls.push(
+            Button::new(
+                "lb-connect",
+                if lb.needs_token() {
+                    "Reconnect"
+                } else {
+                    "Connect"
+                },
+            )
+            .variant(ButtonVariant::Secondary)
+            .on_click(move |_, window, cx| connect(window, cx))
+            .into_any_element(),
+        );
+    }
+    if let Some(account) = &lb.account {
+        description = format!("Connected as {}", account.username);
+        if !account.queue.is_empty() {
+            description.push_str(&format!(" · {} queued", account.queue.len()));
+        }
+        let store = store.clone();
+        controls.push(
+            Button::new("lb-disconnect", "Disconnect")
+                .variant(ButtonVariant::Secondary)
+                .disabled(lb.busy)
+                .on_click(move |_, _, cx| store.update(cx, |s, cx| s.disconnect_listenbrainz(cx)))
+                .into_any_element(),
+        );
+    }
+    if let Some(error) = lb.error {
+        description = error.to_string();
+    }
+    let mut items = vec![account("ListenBrainz", description, buttons(controls))];
+    if let Some(account) = &lb.account {
+        let (scrobble, now_playing) = (account.scrobble, account.now_playing);
+        let (plays, status) = (store.clone(), store.clone());
+        items.push(
+            switch(
+                "lb-plays",
+                "Scrobble plays",
+                "Send listens to ListenBrainz after half a track or four minutes",
+                scrobble,
+                move |on, _, cx| {
+                    plays.update(cx, |s, cx| s.set_listenbrainz_sharing(*on, now_playing, cx))
+                },
+            )
+            .also("listenbrainz scrobbling"),
+        );
+        items.push(
+            switch(
+                "lb-now",
+                "Share now playing",
+                "Show what you’re playing on ListenBrainz",
+                now_playing,
+                move |on, _, cx| {
+                    status.update(cx, |s, cx| s.set_listenbrainz_sharing(scrobble, *on, cx))
+                },
+            )
+            .also("listenbrainz status"),
+        );
+    }
+    section("ListenBrainz", items)
 }
 
 /// The field for a callback the browser didn't hand back on its own.
@@ -223,6 +293,7 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
             .also("lastfm scrobbling"),
         ],
     )];
+    sections.push(listenbrainz(this, cx));
     let mut soundcloud_items = soundcloud(this, &store, cx);
     soundcloud_items.push(switch(
         "soundcloud-enabled",
