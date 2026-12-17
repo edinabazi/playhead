@@ -26,6 +26,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+#[cfg(not(target_os = "macos"))]
+use gpui_kit::Styled;
 use gpui_kit::{App, AppContext, BorrowAppContext, Bounds, Entity, Global, Hsla, Pixels, Window, WindowId};
 use playhead_model::marker_range::MarkerRange;
 use playhead_model::waveform::Waveform;
@@ -94,6 +96,7 @@ pub enum HoverScope {
 }
 
 impl HoverScope {
+    #[cfg(target_os = "macos")]
     const COUNT: usize = 4;
 
     #[inline]
@@ -110,6 +113,7 @@ pub enum PillSlot {
     Settings = 1,
 }
 
+#[cfg(target_os = "macos")]
 impl PillSlot {
     const COUNT: usize = 2;
 }
@@ -171,10 +175,6 @@ mod stub {
         pub fn end_frame(&mut self) {}
 
         pub fn allowed(&self) -> bool {
-            false
-        }
-
-        pub fn allows_pill(&self, _slot: PillSlot) -> bool {
             false
         }
 
@@ -576,7 +576,7 @@ mod mac {
         last_clip: Option<CGRect>,
         color_bgra: Option<[u8; 4]>,
         cached_cgcolor: Option<CFRetained<CGColor>>,
-        has_geometry: bool,
+        row_bounds: Option<Bounds<Pixels>>,
         visible: bool,
     }
 
@@ -597,7 +597,7 @@ mod mac {
                 last_clip: None,
                 color_bgra: None,
                 cached_cgcolor: None,
-                has_geometry: false,
+                row_bounds: None,
                 visible: false,
             }
         }
@@ -610,7 +610,7 @@ mod mac {
         }
 
         fn clear(&mut self) {
-            self.has_geometry = false;
+            self.row_bounds = None;
             self.key = None;
             self.last_rect = None;
             self.last_clip = None;
@@ -641,12 +641,6 @@ mod mac {
                 color_bgra: None,
                 cached_cgcolor: None,
             }
-        }
-
-        fn stop(&mut self) {
-            self.layer.removeAllAnimations();
-            self.layer.setOpacity(0.0);
-            self.layer.setHidden(true);
         }
     }
 
@@ -717,6 +711,13 @@ mod mac {
             let bucket = &mut self.hover_buckets[scope as usize];
             bucket.rows.clear();
             bucket.controls.clear();
+            // A cached sidebar keeps its selection. A repaint must claim it again, since
+            // collapsing a group can remove the selected row without changing the source.
+            if scope == HoverScope::Sidebar {
+                if let Some(pill) = &mut self.pills[PillSlot::Sidebar as usize] {
+                    pill.row_bounds = None;
+                }
+            }
         }
 
         fn push_hover(&mut self, scope: HoverScope, kind: HoverKind, entry: HoverEntry) {
@@ -941,21 +942,32 @@ mod mac {
             animate: bool,
             window: &Window,
         ) -> bool {
-            let allowed = self.allows_pill(slot)
-                && !self.tooltip.is_some_and(|tip| tip.intersects(&bounds));
-            if !allowed || bounds.is_empty() || clip.is_empty() {
-                if let Some(p) = self.pills[slot as usize].as_mut() {
-                    if p.visible {
-                        with_no_actions(|| p.hide());
-                    }
-                }
-                return false;
-            }
             let Some(parent) = gpui_backing_layer(window) else {
+                self.clear_pill(slot);
                 return false;
             };
-            let clip_rect = gpui_bounds_to_ca_rect(clip, &parent);
-            let pill_in_parent = gpui_bounds_to_ca_rect(bounds, &parent);
+            self.sync_pill_on_layer(slot, key, bounds, clip, animate, &parent)
+        }
+
+        fn sync_pill_on_layer(
+            &mut self,
+            slot: PillSlot,
+            key: &str,
+            bounds: Bounds<Pixels>,
+            clip: Bounds<Pixels>,
+            animate: bool,
+            parent: &CALayer,
+        ) -> bool {
+            if bounds.is_empty() || clip.is_empty() {
+                self.clear_pill(slot);
+                return false;
+            }
+            // Selection can change under a toast. Keep the hidden layer up to date because
+            // GPUI may reuse the sidebar without repainting it when the toast disappears.
+            let allowed =
+                self.allows_pill(slot) && !self.tooltip.is_some_and(|tip| tip.intersects(&bounds));
+            let clip_rect = gpui_bounds_to_ca_rect(clip, parent);
+            let pill_in_parent = gpui_bounds_to_ca_rect(bounds, parent);
             let local_rect = CGRect::new(
                 CGPoint::new(
                     pill_in_parent.origin.x - clip_rect.origin.x,
@@ -966,8 +978,10 @@ mod mac {
             let hsla = theme::wash_tint();
             let bgra = hsla_to_bgra(hsla);
             with_no_actions(|| {
-                let p = self.pills[slot as usize]
-                    .get_or_insert_with(|| PillLayer::attach(&parent));
+                let p = self.pills[slot as usize].get_or_insert_with(|| PillLayer::attach(parent));
+                if !allowed {
+                    p.hide();
+                }
                 if p.color_bgra != Some(bgra) {
                     let cg = hsla_to_cgcolor(hsla);
                     p.pill.setBackgroundColor(Some(&cg));
@@ -1026,18 +1040,18 @@ mod mac {
                 }
                 p.key = Some(key.to_string());
                 p.last_rect = Some(local_rect);
-                p.has_geometry = true;
-                if !p.visible {
+                p.row_bounds = Some(bounds);
+                if allowed && !p.visible {
                     p.clip.setHidden(false);
                     p.visible = true;
                 }
             });
-            true
+            allowed
         }
 
         pub fn clear_pill(&mut self, slot: PillSlot) {
             if let Some(p) = self.pills[slot as usize].as_mut() {
-                if p.visible || p.has_geometry {
+                if p.visible || p.last_rect.is_some() {
                     with_no_actions(|| p.clear());
                 }
             }
@@ -1052,8 +1066,8 @@ mod mac {
             window: &Window,
         ) {
             if !animate || !self.allow_settings || bounds.is_empty() {
-                if let Some(fade) = self.settings_fade.as_mut() {
-                    with_no_actions(|| fade.stop());
+                if self.settings_fade.is_some() {
+                    with_no_actions(|| self.settings_fade = None);
                 }
                 return;
             }
@@ -1161,14 +1175,13 @@ mod mac {
                 .as_ref()
                 .is_some_and(|b| b.visible && (!allowed || self.bars_claimed_gen != self.frame_gen));
             let sidebar_mounted = (self.mounted_scopes & HoverScope::Sidebar.bit()) != 0;
-            let show_sidebar_pill = allowed
-                && sidebar_mounted
-                && self.pills[PillSlot::Sidebar as usize]
-                    .as_ref()
-                    .is_some_and(|p| p.has_geometry && !p.visible);
-            let hide_sidebar_pill = self.pills[PillSlot::Sidebar as usize]
-                .as_ref()
-                .is_some_and(|p| p.visible && (!allowed || !sidebar_mounted));
+            let sidebar_pill = self.pills[PillSlot::Sidebar as usize].as_ref();
+            let sidebar_visible = sidebar_mounted
+                && sidebar_pill
+                    .and_then(|p| p.row_bounds)
+                    .is_some_and(|bounds| self.allows_layer(bounds));
+            let show_sidebar_pill = sidebar_visible && sidebar_pill.is_some_and(|p| !p.visible);
+            let hide_sidebar_pill = !sidebar_visible && sidebar_pill.is_some_and(|p| p.visible);
             let hide_settings_pill = self.pills[PillSlot::Settings as usize]
                 .as_ref()
                 .is_some_and(|p| p.visible && !self.allow_settings);
@@ -1210,9 +1223,8 @@ mod mac {
                     }
                 }
                 if stop_settings_fade {
-                    if let Some(fade) = self.settings_fade.as_mut() {
-                        fade.stop();
-                    }
+                    // Drop detaches the layer once, keeping subsequent frames transaction-free.
+                    self.settings_fade = None;
                 }
             });
         }
@@ -1901,6 +1913,60 @@ mod mac {
     mod tests {
         use super::*;
         use gpui_kit::{point, px, size};
+
+        #[test]
+        fn cached_sidebar_restores_the_selection_made_under_a_toast() {
+            let mut host = NativeLayerHost::new();
+            let parent = CALayer::new();
+            let clip = Bounds::new(point(px(0.), px(0.)), size(px(200.), px(300.)));
+            let first = Bounds::new(point(px(0.), px(10.)), size(px(200.), px(32.)));
+            let loved = Bounds::new(point(px(0.), px(50.)), first.size);
+            let slot = PillSlot::Sidebar;
+            host.begin_frame(true);
+            assert!(host.sync_pill_on_layer(slot, "first", first, clip, false, &parent));
+            host.end_frame();
+
+            host.begin_frame(false);
+            host.clear_hover_scope(HoverScope::Sidebar);
+            assert!(!host.sync_pill_on_layer(slot, "loved", loved, clip, true, &parent));
+            host.end_frame();
+            assert!(host.pills[slot as usize].as_ref().unwrap().clip.isHidden());
+
+            // Dismissing the toast reuses the sidebar without another row paint.
+            host.begin_frame(true);
+            host.end_frame();
+            let pill = host.pills[slot as usize].as_ref().unwrap();
+            assert!(!pill.clip.isHidden());
+            assert_eq!(pill.key.as_deref(), Some("loved"));
+            assert_eq!(
+                pill.pill.frame().origin.y,
+                gpui_bounds_to_ca_rect(loved, &pill.clip).origin.y
+            );
+
+            // Collapsing the group repaints the sidebar without the selected row.
+            host.begin_frame(true);
+            host.clear_hover_scope(HoverScope::Sidebar);
+            host.end_frame();
+            assert!(host.pills[slot as usize].as_ref().unwrap().clip.isHidden());
+        }
+
+        #[test]
+        fn closing_settings_detaches_the_fade_once() {
+            let mut host = NativeLayerHost::new();
+            let parent = CALayer::new();
+            host.begin_frame(false);
+            host.allow_settings_native();
+            let fade = SettingsFadeLayer::attach(&parent);
+            let layer = fade.layer.clone();
+            host.settings_fade = Some(fade);
+            host.end_frame();
+            assert!(layer.superlayer().is_some());
+
+            host.begin_frame(true);
+            host.end_frame();
+            assert!(layer.superlayer().is_none());
+            assert!(host.settings_fade.is_none());
+        }
 
         #[test]
         fn settings_can_highlight_rows_without_uncovering_playback_layers() {
