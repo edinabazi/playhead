@@ -89,6 +89,8 @@ pub struct PlaybackStore {
     marker_end_seen: Option<f64>,
     waveform_seek: Option<WaveformSeek>,
     last_position_save: Instant,
+    next_waveform: Option<analysis::UpcomingWaveform>,
+    _pending_waveform_task: Option<Task<()>>,
     waveform_cancel: Option<Arc<AtomicBool>>,
     _waveform_task: Option<Task<()>>,
     /// Measured loudness per track this session, for volume normalisation.
@@ -134,7 +136,7 @@ pub struct PlaybackStore {
     /// Async SoundCloud stream resolution generation and in-flight task.
     sc_resolve_gen: u64,
     _sc_resolve_task: Option<Task<()>>,
-    _sc_waveform_task: Option<Task<()>>,
+    sc_preloading_id: Option<String>,
     _sc_bpm_task: Option<Task<()>>,
     /// Pre-resolved stream for the upcoming SoundCloud track (instant / gapless transition).
     sc_preloaded: Option<(String, ResolvedStream)>,
@@ -247,6 +249,8 @@ impl PlaybackStore {
             marker_end_seen: None,
             waveform_seek: None,
             last_position_save: Instant::now(),
+            next_waveform: None,
+            _pending_waveform_task: None,
             waveform_cancel: None,
             _waveform_task: None,
             loudness: HashMap::new(),
@@ -285,7 +289,7 @@ impl PlaybackStore {
             _airplay_transcode_task: None,
             sc_resolve_gen: 0,
             _sc_resolve_task: None,
-            _sc_waveform_task: None,
+            sc_preloading_id: None,
             _sc_bpm_task: None,
             sc_preloaded: None,
             _sc_preload_task: None,
@@ -677,7 +681,8 @@ impl PlaybackStore {
         }
         self.sc_resolve_gen = self.sc_resolve_gen.wrapping_add(1);
         self._sc_resolve_task = None;
-        self._sc_waveform_task = None;
+        self.sc_preloading_id = None;
+        self._sc_preload_task = None;
         self._sc_bpm_task = None;
 
         let source_kind = if track.is_soundcloud() {
@@ -709,7 +714,7 @@ impl PlaybackStore {
 
         if track.is_soundcloud() {
             self.player.unload();
-            self.set_waveform(None);
+            self.load_waveform(&track, cx);
             let gen = self.sc_resolve_gen;
             let id = track.id.clone();
             self.library.update(cx, |library, cx| {
@@ -722,22 +727,6 @@ impl PlaybackStore {
                 integrations.prefetch_soundcloud_artwork(&track, None, cx);
                 integrations.ensure_soundcloud_comments(&track, cx);
             });
-            // Fetch SoundCloud waveform peaks in parallel with stream resolution.
-            let wf_task = self
-                .integrations
-                .read(cx)
-                .fetch_soundcloud_waveform(&track, cx);
-            let wf_id = id.clone();
-            self._sc_waveform_task = Some(cx.spawn(async move |this, cx| {
-                if let Some(wf) = wf_task.await {
-                    let _ = this.update(cx, |this, cx| {
-                        if this.track.as_ref().is_some_and(|t| t.id == wf_id) {
-                            this.set_waveform(Some(Arc::new(wf)));
-                            cx.notify();
-                        }
-                    });
-                }
-            }));
             let preloaded = self
                 .sc_preloaded
                 .take()
@@ -776,9 +765,6 @@ impl PlaybackStore {
                                 }
                                 ResolvedStream::LocalFile(path) => {
                                     playable.path = path.to_string_lossy().into_owned();
-                                    if this.waveform.is_none() {
-                                        this.load_waveform(&playable, cx);
-                                    }
                                     Vec::new()
                                 }
                             };
@@ -873,18 +859,61 @@ impl PlaybackStore {
     /// Pre-queues the next track in `playhead-core` for sample-accurate gapless playback or
     /// crossfade whenever local playback is active without an A/B loop or end-of-track sleep.
     pub(super) fn sync_gapless_next(&mut self, cx: &Context<Self>) {
+        let next = self.gapless_candidate(cx);
+        self.preload_waveform(next.as_ref(), cx);
+        if self.sc_preloading_id.as_deref() != next.as_ref().map(|t| t.id.as_str()) {
+            self._sc_preload_task = None;
+            self.sc_preloading_id = None;
+        }
+        let Some(track) = next else {
+            self.player.clear_next();
+            return;
+        };
+        if !track.is_soundcloud() {
+            self.player.prepare_next(&track);
+            return;
+        }
+        if let Some((_, stream)) = self.sc_preloaded.as_ref().filter(|(id, _)| *id == track.id) {
+            if let ResolvedStream::LocalFile(path) = stream {
+                let mut playable = track;
+                playable.path = path.to_string_lossy().into_owned();
+                self.player.prepare_next(&playable);
+            } else {
+                self.player.clear_next();
+            }
+            return;
+        }
+        self.player.clear_next();
+        if self.sc_preloading_id.is_some() {
+            return;
+        }
+        let resolve = self
+            .integrations
+            .read(cx)
+            .resolve_soundcloud_stream(&track, cx);
+        self.sc_preloading_id = Some(track.id.clone());
+        self._sc_preload_task = Some(cx.spawn(async move |this, cx| {
+            let result = resolve.await;
+            let _ = this.update(cx, |this, cx| {
+                this.sc_preloading_id = None;
+                if let Ok(stream) = result {
+                    this.sc_preloaded = Some((track.id, stream));
+                    // Queue only if this is still the right successor after resolution.
+                    this.sync_gapless_next(cx);
+                }
+            });
+        }));
+    }
+
+    fn gapless_candidate(&self, cx: &Context<Self>) -> Option<LibraryTrack> {
         if self.is_casting()
             || self.section.is_some()
             || self.sleep == Some(SleepTimer::EndOfTrack)
             || (self.marker_end_armed && self.active_marker_range(cx).end.is_some())
         {
-            self.player.clear_next();
-            return;
+            return None;
         }
-        let Some(current) = &self.track else {
-            self.player.clear_next();
-            return;
-        };
+        let current = self.track.as_ref()?;
         let session = &self.shell(cx).settings.session;
         let next = navigation::on_end(
             &session.queue,
@@ -894,66 +923,17 @@ impl PlaybackStore {
             &current.id,
         );
         let next_id = match next {
-            NextTrack::QueueItem { track_id, .. } | NextTrack::ListTrack(track_id) => Some(track_id),
-            NextTrack::Restart => Some(current.id.clone()),
-            NextTrack::Stop => None,
+            NextTrack::QueueItem { track_id, .. } | NextTrack::ListTrack(track_id) => track_id,
+            NextTrack::Restart => current.id.clone(),
+            NextTrack::Stop => return None,
         };
-        if let Some(next_id) = next_id {
-            if let Some(next_track) = self.lookup_track(&next_id, cx) {
-                if self.marker_range_for(&next_track, cx).start.is_some() {
-                    self._sc_preload_task = None;
-                    self.player.clear_next();
-                    return;
-                }
-                if !next_track.is_soundcloud() {
-                    self._sc_preload_task = None;
-                    self.player.prepare_next(&next_track);
-                    return;
-                }
-                // Pre-resolve the upcoming SoundCloud stream for instant / gapless transitions.
-                if let Some((pid, ResolvedStream::LocalFile(path))) = &self.sc_preloaded {
-                    if pid == &next_id {
-                        let mut playable = next_track.clone();
-                        playable.path = path.to_string_lossy().into_owned();
-                        self.player.prepare_next(&playable);
-                        return;
-                    }
-                }
-                if self
-                    .sc_preloaded
-                    .as_ref()
-                    .is_some_and(|(pid, _)| pid == &next_id)
-                {
-                    self.player.clear_next();
-                    return;
-                }
-                self.player.clear_next();
-                let resolve_task = self
-                    .integrations
-                    .read(cx)
-                    .resolve_soundcloud_stream(&next_track, cx);
-                let preload_id = next_id.clone();
-                let preload_track = next_track.clone();
-                self._sc_preload_task = Some(cx.spawn(async move |this, cx| {
-                    if let Ok(stream) = resolve_task.await {
-                        let _ = this.update(cx, |this, _| {
-                            if let ResolvedStream::LocalFile(ref path) = stream {
-                                let mut playable = preload_track.clone();
-                                playable.path = path.to_string_lossy().into_owned();
-                                this.player.prepare_next(&playable);
-                            }
-                            this.sc_preloaded = Some((preload_id, stream));
-                        });
-                    }
-                }));
-                return;
-            }
-        }
-        self._sc_preload_task = None;
-        self.player.clear_next();
+        let track = self.lookup_track(&next_id, cx)?;
+        self.marker_range_for(&track, cx)
+            .start
+            .is_none()
+            .then_some(track)
     }
 
-    /// Loads the current track again after a failure and plays it.
     /// Lets go of the playing track when it was removed from the library.
     pub fn forget(&mut self, removed: &[String], cx: &mut Context<Self>) {
         let Some(track) = &self.track else { return };
@@ -967,6 +947,12 @@ impl PlaybackStore {
             self.cast_status = PlayerStatus::default();
         }
         self.set_track(None);
+        self._pending_waveform_task = None;
+        self._waveform_task = None;
+        if let Some(cancel) = self.waveform_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.sync_gapless_next(cx);
         self.set_waveform(None);
         self.error = None;
         self.sc_preview = false;

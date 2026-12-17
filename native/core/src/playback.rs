@@ -18,6 +18,8 @@ use signalsmith_stretch::Stretch;
 
 mod chain;
 mod dop;
+#[cfg(test)]
+mod gapless_tests;
 mod signal_path;
 #[cfg(target_os = "windows")]
 mod wasapi_exclusive;
@@ -48,6 +50,8 @@ const RING_SECONDS: f64 = 2.0;
 /// Minimum free frames in the 2-second ring before the worker wakes to decode another batch.
 /// At 48 kHz, 8192 frames is ~170 ms (still leaving >1.8 s buffered), cutting worker wakeups ~15x.
 const REFILL_FRAMES: usize = 8192;
+/// Leave enough time to flush the final filter tail if no successor is queued.
+const END_LEAD_SECONDS: f64 = 0.10;
 const MARKER_CAPACITY: usize = 1024;
 const GAIN_SMOOTHING_SECONDS: f64 = 0.015;
 const TRANSPORT_FADE_SECONDS: f64 = 0.005;
@@ -715,6 +719,13 @@ impl CallbackState {
             }
             self.consumed += skip as u64;
         }
+        // Discard transitions along with the audio we skipped. Adopting one here
+        // would overwrite the new track's token and duration after a seek/load.
+        while self.markers.peek().is_ok_and(|m| {
+            m.frame < flush_before || (m.frame == flush_before && (m.transition.is_some() || m.end))
+        }) {
+            let _ = self.markers.pop();
+        }
         self.ended = false;
         // The old mapping no longer applies; the run's own marker sits at `flush_before`.
         self.marker = None;
@@ -903,6 +914,8 @@ fn write_output_i16(
 // ---------------------------------------------------------------------------------------------
 
 enum OutputStream {
+    #[cfg(test)]
+    InMemory,
     Cpal(cpal::Stream),
     #[cfg(target_os = "windows")]
     WasapiExclusive(wasapi_exclusive::WasapiExclusiveStream),
@@ -911,6 +924,8 @@ enum OutputStream {
 impl OutputStream {
     fn play(&self) -> Result<()> {
         match self {
+            #[cfg(test)]
+            Self::InMemory => Ok(()),
             Self::Cpal(stream) => stream
                 .play()
                 .map_err(|error| CoreError::Other(error.to_string())),
@@ -921,6 +936,8 @@ impl OutputStream {
 
     fn pause(&self) -> Result<()> {
         match self {
+            #[cfg(test)]
+            Self::InMemory => Ok(()),
             Self::Cpal(stream) => stream
                 .pause()
                 .map_err(|error| CoreError::Other(error.to_string())),
@@ -1298,6 +1315,10 @@ impl Output {
         self.markers.push(marker).is_ok()
     }
 
+    fn buffered_frames(&self) -> usize {
+        (self.samples.buffer().capacity() - self.samples.slots()) / CHANNELS
+    }
+
     fn free_frames(&self) -> usize {
         self.samples.slots() / CHANNELS
     }
@@ -1415,6 +1436,8 @@ struct Track {
     /// Device-rate stereo frames waiting for ring space.
     pending: Vec<f32>,
     pending_offset: usize,
+    /// Source is exhausted, but the resampler may still need the next file's input.
+    source_ended: bool,
     eof: bool,
     end_pushed: bool,
     segment_start: f64,
@@ -1424,6 +1447,41 @@ struct Track {
 }
 
 impl Track {
+    /// Keep the filter history and fractional phase across compatible tracks.
+    /// The first output from the next input still belongs before the marker.
+    fn finish_segment(&mut self, next: Option<&mut Track>) {
+        self.eof = true;
+        let Some(pipeline) = self.pipeline.as_mut() else {
+            return;
+        };
+        let Some(next) = next.filter(|next| {
+            self.file.sample_rate == next.file.sample_rate
+                && pipeline.stretch.is_none()
+                && !pipeline.resampler.is_bypassed()
+                && next.pipeline.is_none()
+        }) else {
+            let _ = pipeline.finish(&mut self.pending);
+            return;
+        };
+        let tail = pipeline.resampler.remaining_output_frames() * CHANNELS;
+        while self.pending.len() < tail {
+            if !matches!(next.file.next_chunk(&mut next.decoded), Ok(Some(_))) {
+                let _ = pipeline.finish(&mut self.pending);
+                next.eof = true;
+                break;
+            }
+            to_stereo(&next.decoded, next.file.channels, &mut next.stereo);
+            if pipeline.process(&next.stereo, &mut self.pending).is_err() {
+                next.eof = true;
+                break;
+            }
+        }
+        if self.pending.len() > tail {
+            next.pending = self.pending.split_off(tail);
+        }
+        next.pipeline = self.pipeline.take();
+    }
+
     fn end_position(&self) -> f64 {
         let seconds_per_frame = self.pipeline.as_ref().map(|p| p.seconds_per_frame).unwrap_or(0.0);
         self.segment_start + self.produced_frames as f64 * seconds_per_frame
@@ -1444,6 +1502,9 @@ struct Engine {
     audiophile: AudiophileConfig,
     auto_pause_on_disconnect: bool,
     track: Option<Track>,
+    /// The producer can be two seconds ahead of the device. Keep the audible
+    /// decoder until the callback confirms it crossed the transition marker.
+    outgoing: Option<Track>,
     next_track: Option<Track>,
     crossfade_seconds: f64,
     crossfade: Option<Crossfade>,
@@ -1466,6 +1527,7 @@ impl Engine {
             audiophile: AudiophileConfig::default(),
             auto_pause_on_disconnect: true,
             track: None,
+            outgoing: None,
             next_track: None,
             crossfade_seconds: 0.0,
             crossfade: None,
@@ -1526,12 +1588,28 @@ impl Engine {
         let now = Instant::now();
         let mut wait = if playing {
             let draining_end = self.track.as_ref().is_some_and(|t| t.end_pushed);
-            if draining_end || self.crossfade.is_some() {
+            if let (Some(_), Some(output), Some(track)) =
+                (&self.outgoing, &self.output, &self.track)
+            {
+                // Sleep until close to the marker, then report the handoff promptly.
+                let left = output
+                    .buffered_frames()
+                    .saturating_sub(track.produced_frames as usize);
+                let seconds = left as f64 / output.sample_rate as f64;
+                Duration::from_secs_f64((seconds - 0.01).clamp(0.005, 0.15))
+            } else if draining_end || self.crossfade.is_some() {
                 // Crisp EOF and gapless/crossfade transition announcement.
                 Duration::from_millis(40)
             } else if let Some(output) = self.output.as_ref() {
                 let free = output.free_frames();
-                if free >= REFILL_FRAMES {
+                if self
+                    .track
+                    .as_ref()
+                    .is_some_and(|t| t.source_ended && !t.eof)
+                {
+                    let remaining = output.buffered_frames() as f64 / output.sample_rate as f64;
+                    Duration::from_secs_f64((remaining - END_LEAD_SECONDS).clamp(0.01, 0.15))
+                } else if free >= REFILL_FRAMES {
                     Duration::from_millis(15)
                 } else {
                     let needed = REFILL_FRAMES - free;
@@ -1561,6 +1639,36 @@ impl Engine {
         wait
     }
 
+    /// Rewind speculative decoding when a command targets the still-audible file.
+    /// The queued decoder may already have fed the shared resampler.
+    fn restore_audible(&mut self, keep_next: bool) -> bool {
+        if let Some(previous) = self.outgoing.take() {
+            if self.shared.token.load(Ordering::Acquire) != previous.token {
+                return false;
+            }
+            self.next_track = self.track.replace(previous);
+        } else if self
+            .next_track
+            .as_ref()
+            .is_none_or(|next| next.pipeline.is_none())
+        {
+            return false;
+        }
+        if !keep_next {
+            self.next_track = None;
+        } else if let Some(next) = &mut self.next_track {
+            next.pipeline = None;
+            next.pending.clear();
+            next.pending_offset = 0;
+            next.produced_frames = 0;
+            next.source_ended = false;
+            next.eof = next.file.seek(0.0).is_err();
+            next.end_pushed = false;
+        }
+        self.crossfade = None;
+        true
+    }
+
     fn handle(&mut self, command: Command) -> bool {
         match command {
             Command::Load {
@@ -1585,6 +1693,7 @@ impl Engine {
                 self.paused_at = Some(Instant::now());
             }
             Command::Seek(seconds) => {
+                self.restore_audible(false);
                 self.next_track = None;
                 self.crossfade = None;
                 if let Some(token) = self.track.as_ref().map(|track| track.token) {
@@ -1595,6 +1704,7 @@ impl Engine {
             Command::SetRate { rate, preserve_pitch } => {
                 let rate = if rate.is_finite() { rate.clamp(MIN_RATE, MAX_RATE) } else { 1.0 };
                 if rate != self.rate || preserve_pitch != self.preserve_pitch {
+                    self.restore_audible(true);
                     self.rate = rate;
                     self.preserve_pitch = preserve_pitch;
                     self.crossfade = None;
@@ -1620,6 +1730,7 @@ impl Engine {
             Command::SetAudiophileConfig(config) => {
                 let prev = self.audiophile;
                 if prev != config {
+                    let restored = self.restore_audible(true);
                     self.audiophile = config;
                     // Turning DoP on or off only matters for a DSD track, and then it always
                     // reopens, so a DoP that failed before gets another try.
@@ -1644,7 +1755,7 @@ impl Engine {
                         if restore_rates {
                             coreaudio_hal::restore_sample_rates();
                         }
-                        if prev.resampler_quality != config.resampler_quality
+                        if (restored || prev.resampler_quality != config.resampler_quality)
                             && self.track.is_some()
                         {
                             let resume = self.consumed_position();
@@ -1665,9 +1776,15 @@ impl Engine {
                 cue_start,
                 cue_end,
             } => {
+                if self.restore_audible(false) {
+                    self.restart_at(self.consumed_position());
+                }
                 self.queue_next(path, token, fallback_duration, cue_start, cue_end);
             }
             Command::ClearNext => {
+                if self.restore_audible(false) {
+                    self.restart_at(self.consumed_position());
+                }
                 self.next_track = None;
                 self.crossfade = None;
             }
@@ -1744,6 +1861,7 @@ impl Engine {
         self.shared.playing.store(false, Ordering::Release);
         self.paused_at = Some(Instant::now());
         self.track = None;
+        self.outgoing = None;
         self.shared.track_ended.store(false, Ordering::Relaxed);
         self.flush_output();
     }
@@ -1783,6 +1901,7 @@ impl Engine {
             pipeline: None,
             pending: Vec::new(),
             pending_offset: 0,
+            source_ended: false,
             eof: false,
             end_pushed: false,
             segment_start: 0.0,
@@ -1859,6 +1978,7 @@ impl Engine {
             pipeline: None,
             pending: Vec::new(),
             pending_offset: 0,
+            source_ended: false,
             eof: false,
             end_pushed: false,
             segment_start: 0.0,
@@ -1954,6 +2074,7 @@ impl Engine {
 
     fn fail_load(&mut self, token: u64, error: CoreError) {
         self.track = None;
+        self.outgoing = None;
         self.next_track = None;
         self.crossfade = None;
         self.shared.token.store(0, Ordering::Relaxed);
@@ -1967,6 +2088,7 @@ impl Engine {
     fn unload(&mut self) {
         self.shared.playing.store(false, Ordering::Release);
         self.track = None;
+        self.outgoing = None;
         self.next_track = None;
         self.crossfade = None;
         self.shared.token.store(0, Ordering::Relaxed);
@@ -2102,6 +2224,7 @@ impl Engine {
         track.pending.clear();
         track.pending_offset = 0;
         // A failed seek ends the track at the requested position rather than playing from 0.
+        track.source_ended = false;
         track.eof = seek_failed;
         track.end_pushed = false;
         track.segment_start = segment_start;
@@ -2132,14 +2255,31 @@ impl Engine {
         if pending > 0 {
             return output.free_frames() > 0;
         }
-        // Wait for a reasonable batch of room so decoding happens in fewer, larger bursts.
-        track.eof || output.free_frames() >= REFILL_FRAMES
+        if track.source_ended && !track.eof {
+            // A short song may be decoded in full before it even becomes audible.
+            // Give the UI time to queue its successor before committing an end marker.
+            return self.next_track.is_some()
+                || output.buffered_frames()
+                    <= (output.sample_rate as f64 * END_LEAD_SECONDS) as usize;
+        }
+        // Decode in batches. A full marker ring must drain before a handoff.
+        if track.eof {
+            return output.markers.slots() > 0;
+        }
+        output.free_frames() >= REFILL_FRAMES
     }
 
     fn produce(&mut self) {
         // Equal-power crossfade when approaching the end of the current track with a queued next.
         let dop = self.output.as_ref().is_some_and(|out| out.dop);
-        if self.crossfade_seconds > 0.0 && !dop && self.next_track.is_some() {
+        // A very short incoming track would run out of samples before the mix
+        // completes. Let it play in full via the normal gapless path.
+        if self.crossfade_seconds > 0.0
+            && !dop
+            && self.next_track.as_ref().is_some_and(|next| {
+                self.crossfade.is_some() || next.duration > self.crossfade_seconds * self.rate
+            })
+        {
             let should_crossfade = self.crossfade.is_some()
                 || self.track.as_ref().is_some_and(|t| {
                     t.duration > self.crossfade_seconds * 1.5
@@ -2166,7 +2306,10 @@ impl Engine {
             }
             return;
         }
-        let Some(pipeline) = track.pipeline.as_mut() else { return };
+        if track.source_ended && !track.eof {
+            track.finish_segment(self.next_track.as_mut());
+            return;
+        }
         if track.eof {
             // Pure gapless handoff when a pre-opened next track is ready.
             if let Some(mut next) = self.next_track.take() {
@@ -2179,11 +2322,15 @@ impl Engine {
                 if let Some(next_spf) = next.pipeline.as_ref().map(|p| p.seconds_per_frame) {
                     if let Some(out) = self.output.as_mut() {
                         if out.push_transition(0.0, next_spf, next.token, next.duration) {
-                            self.track = Some(next);
-                            self.publish_signal_path();
+                            self.outgoing = self.track.replace(next);
                             return;
                         }
                     }
+                }
+                // Keep the prepared decoder if the marker ring was temporarily full.
+                if next.pipeline.is_some() {
+                    self.next_track = Some(next);
+                    return;
                 }
             }
             let (Some(output), Some(track)) = (self.output.as_mut(), self.track.as_mut()) else {
@@ -2201,6 +2348,7 @@ impl Engine {
             }
             return;
         }
+        let Some(pipeline) = track.pipeline.as_mut() else { return };
         match track.file.next_chunk(&mut track.decoded) {
             Ok(Some(_frames)) => {
                 to_stereo(&track.decoded, track.file.channels, &mut track.stereo);
@@ -2213,7 +2361,8 @@ impl Engine {
                     track.eof = true;
                 }
             }
-            Ok(None) | Err(_) => {
+            Ok(None) => track.source_ended = true,
+            Err(_) => {
                 // A file that stops decoding part-way ends there, as it would in a browser.
                 let _ = pipeline.finish(&mut track.pending);
                 track.eof = true;
@@ -2298,6 +2447,7 @@ impl Engine {
         }
 
         let fade_done = xf.done_frames >= xf.total_frames
+            || (next.eof && next.pending_offset >= next.pending.len())
             || (track.eof && track.pending_offset >= track.pending.len());
         if fade_done {
             let next_pos = next.end_position();
@@ -2310,8 +2460,7 @@ impl Engine {
             let next_dur = next.duration;
             if output.push_transition(next_pos, next_spf, next_token, next_dur) {
                 self.crossfade = None;
-                self.track = self.next_track.take();
-                self.publish_signal_path();
+                self.outgoing = std::mem::replace(&mut self.track, self.next_track.take());
             }
         }
     }
@@ -2319,7 +2468,9 @@ impl Engine {
     fn housekeeping(&mut self) {
         let now = Instant::now();
         let transitioned = self.shared.transition_pending.swap(0, Ordering::AcqRel);
-        if transitioned != 0 {
+        if transitioned != 0 && self.track.as_ref().is_some_and(|t| t.token == transitioned) {
+            self.outgoing = None;
+            self.publish_signal_path();
             let duration = f64::from_bits(self.shared.duration_bits.load(Ordering::Relaxed));
             self.shared.emit(PlaybackEvent::Transitioned { token: transitioned, duration });
         }
@@ -2427,6 +2578,7 @@ impl Engine {
     }
 
     fn rebuild_output(&mut self, resume_at: Option<f64>) {
+        self.restore_audible(true);
         self.output = None;
         match self.open_output_for_track() {
             Ok(output) => {

@@ -5,34 +5,146 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use gpui_kit::Context;
+use futures::FutureExt;
+use gpui_kit::{Context, Task};
 use playhead_model::analysis::{self, Analysed, CacheDirs, Wanted};
 use playhead_model::audio::normalization;
 use playhead_model::records::LibraryTrack;
+use playhead_model::waveform::Waveform;
 
 use super::PlaybackStore;
 
+/// Exactly one speculative waveform. Dropping the task alone cannot interrupt a
+/// synchronous decode already running on a worker, so also signal cancellation.
+pub(super) struct UpcomingWaveform {
+    id: String,
+    path: String,
+    modified: Option<f64>,
+    size: Option<f64>,
+    cancel: Arc<AtomicBool>,
+    task: Task<Option<Waveform>>,
+}
+
+impl UpcomingWaveform {
+    fn matches(&self, track: &LibraryTrack) -> bool {
+        self.id == track.id
+            && self.path == track.path
+            && self.modified == track.file_modified_at
+            && self.size == track.file_size
+    }
+}
+
 impl PlaybackStore {
-    /// Reads or decodes the waveform for a newly loaded track, with its BPM and loudness when
-    /// they are needed.
+    pub(super) fn preload_waveform(&mut self, next: Option<&LibraryTrack>, cx: &Context<Self>) {
+        let next = next
+            .filter(|t| !t.is_network_stream() || t.is_soundcloud())
+            .filter(|t| self.track.as_ref().is_none_or(|current| current.id != t.id));
+        if let Some(previous) = &self.next_waveform {
+            if next.is_some_and(|t| previous.matches(t)) {
+                return;
+            }
+            previous.cancel.store(true, Ordering::Relaxed);
+            self.next_waveform = None;
+        }
+        let Some(track) = next else { return };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let task = if track.is_soundcloud() {
+            self.integrations
+                .read(cx)
+                .fetch_soundcloud_waveform(track, cx)
+        } else {
+            let paths = self.library.read(cx).paths();
+            let dirs = CacheDirs {
+                waveforms: paths.waveforms(),
+                bpm: paths.bpm(),
+            };
+            let track = track.clone();
+            let cancel = cancel.clone();
+            cx.background_executor().spawn(async move {
+                let wanted = Wanted {
+                    waveform: true,
+                    ..Wanted::default()
+                };
+                analysis::run(&dirs, &track, wanted, &cancel).ok()?.waveform
+            })
+        };
+        self.next_waveform = Some(UpcomingWaveform {
+            id: track.id.clone(),
+            path: track.path.clone(),
+            modified: track.file_modified_at,
+            size: track.file_size,
+            cancel,
+            task,
+        });
+    }
+
     pub(super) fn load_waveform(&mut self, track: &LibraryTrack, cx: &mut Context<Self>) {
         if let Some(prev) = self.waveform_cancel.take() {
             prev.store(true, Ordering::Relaxed);
         }
-        self.set_waveform(None);
+        self._pending_waveform_task = None;
+        self._waveform_task = None;
         let loudness = self.apply_known_gain(track, cx);
+        let repeat = self.track.as_ref().is_some_and(|t| {
+            t.id == track.id
+                && t.path == track.path
+                && t.file_modified_at == track.file_modified_at
+                && t.file_size == track.file_size
+        });
+        if !repeat {
+            self.set_waveform(None);
+        }
+        let prepared = self.next_waveform.take().filter(|next| {
+            if next.matches(track) {
+                return true;
+            }
+            next.cancel.store(true, Ordering::Relaxed);
+            false
+        });
+        let (cancel, task) = match prepared {
+            Some(next) => (next.cancel, Some(next.task)),
+            None => (Arc::new(AtomicBool::new(false)), None),
+        };
+        self.waveform_cancel = Some(cancel.clone());
+        let task = task.or_else(|| {
+            (track.is_soundcloud() && self.waveform.is_none()).then(|| {
+                self.integrations
+                    .read(cx)
+                    .fetch_soundcloud_waveform(track, cx)
+            })
+        });
+        if let Some(mut task) = task {
+            match (&mut task).now_or_never() {
+                // Ready before the handoff: show the complete strip in the same frame.
+                Some(Some(waveform)) => self.waveform = Some(Arc::new(waveform)),
+                Some(None) => {}
+                None => {
+                    let id = track.id.clone();
+                    self._pending_waveform_task = Some(cx.spawn(async move |this, cx| {
+                        if let Some(waveform) = task.await {
+                            let _ = this.update(cx, |this, cx| {
+                                if this.track.as_ref().is_some_and(|t| t.id == id) {
+                                    this.set_waveform(Some(Arc::new(waveform)));
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    }));
+                }
+            }
+        }
         if track.is_remote() {
             return;
         }
         let wanted = Wanted {
-            waveform: true,
+            waveform: self.waveform.is_none() && self._pending_waveform_task.is_none(),
             bpm: analysis::needs_bpm(track),
             loudness,
             key: false,
         };
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.waveform_cancel = Some(cancel.clone());
-        self._waveform_task = Some(self.analyse(track, wanted, cancel, cx));
+        if wanted.waveform || wanted.bpm || wanted.loudness {
+            self._waveform_task = Some(self.analyse(track, wanted, cancel, cx));
+        }
     }
 
     /// Re-applies the gain when Normalize volume, volume boost, or ReplayGain mode changed.

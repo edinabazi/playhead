@@ -307,10 +307,10 @@ fn presented_window(
         }
         if let Some(edit) = mp4.edit {
             let origin = edit.media_time as i64;
-            let end = origin + edit.duration as i64;
-            // A whole-file edit whose length is rounded to the movie timescale must not clip.
-            let end = total_end.is_none_or(|total| end < total).then_some(end);
-            return (origin, end);
+            // Even an edit ending exactly at the media duration must trim the
+            // final AAC packet, which can decode to a full 1024-frame block.
+            let end = origin.saturating_add(edit.duration.min(i64::MAX as u64) as i64);
+            return (origin, Some(total_end.map_or(end, |total| total.min(end))));
         }
     }
     if codec == CODEC_ID_OPUS {
@@ -362,4 +362,28 @@ fn presented_length(
         .or_else(|| num_frames.map(|frames| frames as f64 / clock.sample_rate as f64))
         .filter(|seconds| seconds.is_finite() && *seconds > 0.0);
     (duration, num_frames)
+}
+
+#[test]
+fn aac_edit_at_media_end_trims_the_last_packet_and_excludes_priming() {
+    use super::gapless::Edit;
+    use symphonia::core::units::Duration;
+
+    let mut track = Track::new(1);
+    track.duration = Some(Duration::new(31_930));
+    let clock = Clock {
+        sample_rate: 44_100,
+        time_base: None,
+    };
+    let mp4 = Mp4Gapless {
+        smpb: None,
+        edit: Some(Edit {
+            media_time: 1024,
+            duration: 30_906,
+        }),
+    };
+    let (origin, end) = presented_window(&track, CODEC_ID_AAC, clock, Some(mp4));
+    assert_eq!((origin, end), (1024, Some(31_930)));
+    let (_, frames) = presented_length(&track, CODEC_ID_AAC, clock, origin, end);
+    assert_eq!(frames, Some(30_906));
 }

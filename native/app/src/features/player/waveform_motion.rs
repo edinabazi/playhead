@@ -58,8 +58,8 @@ impl WaveState {
         if arrived {
             let placeholder = self.shown.take();
             let start = arrived_at.unwrap_or(now).min(now);
-            if animate && now - start < sweep::LENGTH {
-                // Sweep in every track's waveform (cached or freshly decoded); if a cache hit beat
+            if animate && arrived_at.is_some() && now - start < sweep::LENGTH {
+                // Sweep in waveforms that arrived after loading started. If a cache hit beat
                 // the loading frame, sweep across the quiet skeleton bars so the right side never
                 // flashes empty. Anchoring to `arrived_at` ensures a waveform decoded while the
                 // window was minimized or hidden is already settled when the window is restored.
@@ -201,6 +201,16 @@ pub fn placeholder(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preloaded_waveform_is_complete_on_the_handoff_frame() {
+        let mut state = WaveState::default();
+        state.advance(Some("a"), Some(1.0), false, 1.0, true);
+        let (frame, animating) = state.advance(Some("b"), None, false, 2.0, true);
+        assert_eq!(frame.front, 1.0 + sweep::SOFT);
+        assert!(frame.placeholders.is_empty());
+        assert!(!animating);
+    }
 
     #[test]
     fn fresh_waveform_sweeps_in_from_arrival() {

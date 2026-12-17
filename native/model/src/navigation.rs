@@ -1,7 +1,7 @@
 //! Which track plays next, ported from `App.tsx`'s previous/next and on-end handlers.
 
 use crate::queue;
-use crate::settings::{PlaybackQueue, RepeatMode};
+use crate::settings::{PlaybackQueue, RepeatMode, SessionSettings};
 
 /// Where the next track comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,6 +98,26 @@ pub fn on_end(
     }
 }
 
+/// Align the queue with the track the audio callback just entered. A song can
+/// occur more than once, so prefer the exact item selected by the playback order.
+pub fn transitioned(session: &mut SessionSettings, id: &str) {
+    let next = on_end(
+        &session.queue,
+        session.shuffle_enabled,
+        session.repeat_mode,
+        &[],
+        session.active_track_id.as_deref().unwrap_or_default(),
+    );
+    match next {
+        NextTrack::QueueItem { item_id, track_id } if track_id == id => {
+            session.queue.active_item_id = Some(item_id);
+        }
+        NextTrack::Restart if session.active_track_id.as_deref() == Some(id) => {}
+        _ => queue::set_active_track(&mut session.queue, id),
+    }
+    session.active_track_id = Some(id.to_owned());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +125,24 @@ mod tests {
 
     fn ids(n: usize) -> Vec<String> {
         (0..n).map(|i| format!("t{i}")).collect()
+    }
+
+    #[test]
+    fn gapless_transition_advances_past_duplicate_queue_entries() {
+        let tracks = ["a".into(), "a".into(), "b".into()];
+        let mut session = SessionSettings {
+            queue: build(&tracks, "a", None, &ShuffleKeys::new(), false),
+            active_track_id: Some("a".into()),
+            ..Default::default()
+        };
+        transitioned(&mut session, "a");
+        assert_eq!(queue::active_index(&session.queue, false), Some(1));
+        session.repeat_mode = RepeatMode::One;
+        transitioned(&mut session, "a");
+        assert_eq!(queue::active_index(&session.queue, false), Some(1));
+        session.repeat_mode = RepeatMode::Off;
+        transitioned(&mut session, "b");
+        assert_eq!(queue::active_index(&session.queue, false), Some(2));
     }
 
     #[test]

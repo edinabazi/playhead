@@ -224,13 +224,23 @@ impl StreamResampler {
         Ok(())
     }
 
+    /// Device frames still owed to the input so far, including the sinc filter delay.
+    /// Round once over the whole stream so adjacent tracks cannot drift by a frame.
+    pub(crate) fn remaining_output_frames(&self) -> usize {
+        self.expected_frames().saturating_sub(self.output_frames_total) as usize
+    }
+
+    fn expected_frames(&self) -> u64 {
+        (self.input_frames_total as f64 * self.ratio).round() as u64
+    }
+
     /// Pushes the remaining input through, padding with silence, and trims the output so the total
     /// length matches the input length times the ratio.
     pub fn flush(&mut self, output: &mut Vec<f32>) -> Result<()> {
+        let expected_total = self.expected_frames();
         let Some(inner) = self.inner.as_mut() else {
             return Ok(());
         };
-        let expected_total = (self.input_frames_total as f64 * self.ratio).round() as u64;
         let mut guard = 0;
         while self.output_frames_total < expected_total && guard < 64 {
             guard += 1;

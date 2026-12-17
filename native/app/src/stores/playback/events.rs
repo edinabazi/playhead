@@ -307,10 +307,11 @@ impl PlaybackStore {
         self.error = None;
         self.section = None;
         self.copy_attempted = false;
+        self.sc_preview = false;
+        self._sc_bpm_task = None;
         self.library.update(cx, |library, cx| {
             library.update_session(cx, |shell| {
-                shell.settings.session.active_track_id = Some(id.clone());
-                playhead_model::queue::set_active_track(&mut shell.settings.session.queue, &id);
+                navigation::transitioned(&mut shell.settings.session, &id);
             })
         });
         self.load_waveform(&track, cx);

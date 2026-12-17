@@ -424,7 +424,6 @@ impl Player {
             return Vec::new();
         };
         let mut events = Vec::new();
-        let track_id = self.track_id.clone().unwrap_or_default();
         for event in engine.take_events() {
             match event {
                 PlaybackEvent::Loaded {
@@ -433,7 +432,7 @@ impl Player {
                     self.loading = false;
                     self.status.duration = duration;
                     events.push(PlayerEvent::Loaded {
-                        track_id: track_id.clone(),
+                        track_id: self.track_id.clone().unwrap_or_default(),
                         duration,
                     });
                 }
@@ -442,7 +441,7 @@ impl Player {
                 }
                 PlaybackEvent::Ended { token, .. } if token == self.token => {
                     events.push(PlayerEvent::Ended {
-                        track_id: track_id.clone(),
+                        track_id: self.track_id.clone().unwrap_or_default(),
                     });
                 }
                 PlaybackEvent::Transitioned { token, duration }
@@ -470,7 +469,7 @@ impl Player {
                 {
                     self.loading = false;
                     events.push(PlayerEvent::Failed {
-                        track_id: track_id.clone(),
+                        track_id: self.track_id.clone().unwrap_or_default(),
                         message,
                     });
                 }
