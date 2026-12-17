@@ -233,11 +233,11 @@ impl PlayheadApp {
                 subscriptions.push(cx.subscribe_in(&sidebar, window, Self::on_sidebar));
                 subscriptions.push(cx.subscribe_in(&tracks, window, Self::on_tracks));
                 subscriptions.push(cx.subscribe_in(&sound_dock, window, Self::on_sound_dock));
-                // Reduce motion and the theme follow the saved settings; the theme also follows
-                // the system's appearance while it is Auto.
+                // Apply appearance preferences on startup and whenever settings change.
                 let look = |library: &Entity<LibraryStore>, cx: &mut App| {
                     let appearance = &library.read(cx).shell().settings.appearance;
                     let (reduced, preference) = (appearance.reduce_motion, appearance.theme);
+                    crate::widgets::tooltip::set_delay(appearance.tooltip_delay, cx);
                     crate::widgets::motion::set_reduced(reduced, cx);
                     theme::follow_theme(preference, cx);
                 };

@@ -1,8 +1,39 @@
-//! How the app looks: its theme and where the player sits. Both are new in the native app, so
-//! Electron neither reads nor writes them; an unknown value (a hand edit, a later version) falls
-//! back to the default instead of failing the whole settings file.
+//! Native appearance preferences. Unknown values fall back to defaults so the rest of the
+//! settings file still loads.
+
+use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize};
+
+/// Default keeps each control's original hover time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TooltipDelay {
+    #[default]
+    Default,
+    Medium,
+    Long,
+}
+
+impl TooltipDelay {
+    pub const ALL: [Self; 3] = [Self::Default, Self::Medium, Self::Long];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Default",
+            Self::Medium => "0.75 s",
+            Self::Long => "1 s",
+        }
+    }
+
+    pub fn duration(self) -> Option<Duration> {
+        match self {
+            Self::Default => None,
+            Self::Medium => Some(Duration::from_millis(750)),
+            Self::Long => Some(Duration::from_secs(1)),
+        }
+    }
+}
 
 /// The theme the person picked in Settings › Appearance.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +97,30 @@ pub(crate) fn is_default<T: Default + PartialEq>(value: &T) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::AppearanceSettings;
+
+    #[test]
+    fn tooltip_delay_preserves_defaults_and_round_trips_overrides() {
+        let mut settings: AppearanceSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(settings.tooltip_delay.duration(), None);
+        assert!(serde_json::to_value(&settings)
+            .unwrap()
+            .get("tooltipDelay")
+            .is_none());
+        for (delay, ms) in [(TooltipDelay::Medium, 750), (TooltipDelay::Long, 1000)] {
+            settings.tooltip_delay = delay;
+            let saved = serde_json::to_value(&settings).unwrap();
+            let loaded: AppearanceSettings = serde_json::from_value(saved).unwrap();
+            assert_eq!(
+                loaded.tooltip_delay.duration(),
+                Some(Duration::from_millis(ms))
+            );
+        }
+        let unknown: AppearanceSettings =
+            serde_json::from_str(r#"{"tooltipDelay":"unknown","reduceMotion":true}"#).unwrap();
+        assert_eq!(unknown.tooltip_delay, TooltipDelay::Default);
+        assert!(unknown.reduce_motion);
+    }
 
     #[test]
     fn auto_follows_the_system() {

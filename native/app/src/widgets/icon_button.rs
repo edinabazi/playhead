@@ -177,9 +177,7 @@ impl RenderOnce for IconButton {
                 cx,
             );
         } else if let Some(title) = self.title {
-            button = button.tooltip(move |window, cx| {
-                tooltip::component_tooltip(title.clone(), window, cx)
-            });
+            button = tooltip::component_tooltip(button, title);
         }
         if let Some(handler) = self.on_click.filter(|_| !self.disabled) {
             button = button.on_click(move |event, window, cx| {

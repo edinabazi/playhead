@@ -294,12 +294,8 @@ impl DuplicatesDialog {
                             .children(suspicion.map(|(word, sentence)| {
                                 badge(word, theme::danger())
                                     .id(SharedString::from(format!("dup-flag-{}", track.id)))
-                                    .tooltip(move |window, cx| {
-                                        crate::widgets::tooltip::component_tooltip(
-                                            sentence.clone(),
-                                            window,
-                                            cx,
-                                        )
+                                    .map(|badge| {
+                                        crate::widgets::tooltip::component_tooltip(badge, sentence)
                                     })
                             })),
                     )

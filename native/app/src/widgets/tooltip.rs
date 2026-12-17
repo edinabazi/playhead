@@ -1,5 +1,5 @@
-//! `tooltip.tsx`: a small `glass` label beside its trigger (above by default), shown 200 ms after the
-//! pointer arrives, kept 16 px inside the window, and sliding 3 px into place as it fades in
+//! `tooltip.tsx`: a small `glass` label beside its trigger (above by default), normally shown
+//! after 200 ms, kept 16 px inside the window, and sliding 3 px into place as it fades in
 //! on spring 520/36/0.72. GPUI places tooltips at the pointer, so the pill is anchored to the
 //! trigger's bounds instead; it leaves at once (GPUI drops it) and without the 0.96 scale.
 //! A label that changes while the pill is up (Show → Hide equalizer) changes in the pill too.
@@ -15,12 +15,25 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Window,
 };
 use playhead_model::motion::Transition;
+use playhead_model::settings::TooltipDelay;
 
 use super::motion::{self, Track};
 use crate::theme::{self, TextStyle, TypeStyled};
 
 const DELAY: Duration = Duration::from_millis(200);
 const MARGIN: f32 = 16.0;
+
+// Fixed tooltips are built without an App context, on the same UI thread as the other controls.
+thread_local! {
+    static DELAY_OVERRIDE: Cell<Option<Duration>> = const { Cell::new(None) };
+}
+
+pub fn set_delay(preference: TooltipDelay, cx: &mut App) {
+    let delay = preference.duration();
+    if DELAY_OVERRIDE.replace(delay) != delay {
+        cx.refresh_windows();
+    }
+}
 
 // GPUI prepaints the visible tooltip before painting the window. Record its final
 // position (including edge snapping) so only layers underneath it yield to Metal.
@@ -50,10 +63,20 @@ impl Render for TrackedComponentTooltip {
     }
 }
 
-pub fn component_tooltip(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> AnyView {
+/// Keep GPUI's own timing for pointer tooltips unless the longer delay is enabled.
+pub fn component_tooltip<E: StatefulInteractiveElement + FluentBuilder>(
+    element: E,
+    text: impl Into<SharedString>,
+) -> E {
     let text: SharedString = text.into();
-    let inner = gpui_kit::component::tooltip::Tooltip::new(text).build(window, cx);
-    cx.new(|_| TrackedComponentTooltip { inner }).into()
+    element
+        .tooltip(move |window, cx| {
+            let inner = gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx);
+            cx.new(|_| TrackedComponentTooltip { inner }).into()
+        })
+        .when_some(DELAY_OVERRIDE.get(), |el, delay| {
+            el.tooltip_show_delay(delay)
+        })
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -262,7 +285,7 @@ where
             })
             .into()
         })
-        .tooltip_show_delay(delay)
+        .tooltip_show_delay(DELAY_OVERRIDE.get().unwrap_or(delay))
 }
 
 /// [`tooltip`] for a label that never changes while shown, where no window is at hand.
@@ -290,5 +313,5 @@ where
             })
             .into()
         })
-        .tooltip_show_delay(DELAY)
+        .tooltip_show_delay(DELAY_OVERRIDE.get().unwrap_or(DELAY))
 }

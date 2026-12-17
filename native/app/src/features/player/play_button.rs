@@ -116,9 +116,7 @@ pub fn play_button(
                 .shadow(glow(shadow, scale)),
         )
         .child(icon(&state, morph, icon_scale, y, !playing, enabled))
-        .tooltip(move |window, cx| {
-            crate::widgets::tooltip::component_tooltip(label, window, cx)
-        });
+        .map(|button| crate::widgets::tooltip::component_tooltip(button, label));
     if enabled {
         let set = |f: fn(&mut PlayState) -> bool| {
             let state = state.clone();

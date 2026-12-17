@@ -2,14 +2,14 @@
 //! transparency slider is held only it shows, so the window behind is seen.
 
 use gpui_kit::{prelude::*, Context, Window};
-use playhead_model::settings::{AppSettings, PlayerTools, ThemePreference};
+use playhead_model::settings::{AppSettings, PlayerTools, ThemePreference, TooltipDelay};
 
 use super::{choose, position, toggle};
 use crate::features::settings::dialog::SettingsDialog;
 use crate::features::settings::rows::{row, section, segmented, switch, text, Item, Section};
 use crate::features::settings::transparency;
 
-const THEME_WIDTH: f32 = 60.0;
+const OPTION_WIDTH: f32 = 60.0;
 
 pub fn sections(
     this: &mut SettingsDialog,
@@ -38,7 +38,7 @@ pub fn sections(
         "Auto follows your computer",
         ThemePreference::ALL.map(ThemePreference::label),
         position(&themes, &appearance.theme),
-        THEME_WIDTH,
+        OPTION_WIDTH,
         choose(cx, themes.clone(), |s, theme| s.appearance.theme = theme),
     )
     .also("dark light mode")];
@@ -54,6 +54,20 @@ pub fn sections(
             toggle(cx, |s, on| s.appearance.reduce_motion = on),
         )
         .also("animation accessibility"),
+    );
+    window_items.push(
+        segmented(
+            "tooltip-delay",
+            "Tooltip delay",
+            "How long to hover before a tooltip appears",
+            TooltipDelay::ALL.map(TooltipDelay::label),
+            position(&TooltipDelay::ALL, &appearance.tooltip_delay),
+            OPTION_WIDTH,
+            choose(cx, TooltipDelay::ALL.to_vec(), |s, delay| {
+                s.appearance.tooltip_delay = delay
+            }),
+        )
+        .also("hover hints mouse"),
     );
     let tools = appearance.tools;
     let player = vec![

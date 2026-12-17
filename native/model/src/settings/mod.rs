@@ -25,7 +25,7 @@ pub use choices::{
     TRANSPARENCY_RANGE, VOLUME_STEPS,
 };
 pub use shortcut_list::{shortcut_sections, shortcuts, ShortcutRow, PRIMARY_MODIFIER};
-pub use look::{Appearance, ThemePreference};
+pub use look::{Appearance, ThemePreference, TooltipDelay};
 pub use session::{
     LevelMeterSettings, PlaybackQueue, QueueItem, QueueSource, RepeatMode, SessionSettings,
     SidebarGroupId, SortDirection, TrackListSettings, TrackListSort,

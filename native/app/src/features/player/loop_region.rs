@@ -86,9 +86,7 @@ pub fn overlay(
                 .bg(theme::alpha(theme::brand(), CLEAR_ALPHA))
                 .hover(|button| button.bg(theme::brand()))
                 .child(icon(Icon::X, CLEAR_ICON, theme::on_brand()))
-                .tooltip(move |window, cx| {
-                    crate::widgets::tooltip::component_tooltip(title.clone(), window, cx)
-                })
+                .map(|button| crate::widgets::tooltip::component_tooltip(button, title))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, _, cx| {
                     playback.update(cx, |playback, cx| playback.set_section(None, cx))
