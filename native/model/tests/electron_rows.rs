@@ -189,6 +189,14 @@ fn rescans_match_electron_tracks_when_available() {
             };
             let mut a = serde_json::to_value(track).unwrap();
             let mut b = serde_json::to_value(old).unwrap();
+            // Electron 0.4 did not store bit depth. A rescan can discover it,
+            // but must preserve any value already recorded by the native app.
+            if old.bit_depth.is_none() {
+                if let Some(depth) = track.bit_depth {
+                    assert!(depth > 0, "invalid bit depth for {}", track.path);
+                    a.as_object_mut().unwrap().remove("bitDepth");
+                }
+            }
             for value in [&mut a, &mut b] {
                 let object = value.as_object_mut().unwrap();
                 object.remove("artwork");
