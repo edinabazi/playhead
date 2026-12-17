@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{div, prelude::*, px, svg, App, IntoElement, RenderOnce, Window};
+use playhead_model::settings::PRIMARY_MODIFIER;
 
 use super::SidebarEvent;
 use crate::theme;
@@ -37,19 +38,10 @@ impl SidebarHeader {
     }
 }
 
-fn modifier_label() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "⌘"
-    } else {
-        "Ctrl"
-    }
-}
-
 impl RenderOnce for SidebarHeader {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let modifier = modifier_label();
         let queue_tooltip = format!(
-            "{} ({modifier} L)",
+            "{} ({PRIMARY_MODIFIER} L)",
             if self.queue_open {
                 "Hide queue"
             } else {
@@ -83,13 +75,13 @@ impl RenderOnce for SidebarHeader {
                     )
                     .child(
                         IconButton::new("sidebar-search", Icon::Search)
-                            .tooltip(format!("Search library ({modifier} K)"))
+                            .tooltip(format!("Search library ({PRIMARY_MODIFIER} K)"))
                             .tooltip_hides_on_click()
                             .on_click(self.emit(SidebarEvent::OpenSearch)),
                     )
                     .child(
                         IconButton::new("sidebar-settings", Icon::Settings)
-                            .tooltip(format!("Open settings ({modifier} ,)"))
+                            .tooltip(format!("Open settings ({PRIMARY_MODIFIER} ,)"))
                             .tooltip_hides_on_click()
                             .on_click(self.emit(SidebarEvent::OpenSettings)),
                     ),

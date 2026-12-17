@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use playhead_model::records::LibraryTrack;
 use playhead_model::search::{self, SearchMode, SearchRequest, SearchResult};
-use playhead_model::settings::LibraryMode;
+use playhead_model::settings::{LibraryMode, PRIMARY_MODIFIER};
 
 use super::result_row;
 use crate::features::dialogs::Accept;
@@ -261,12 +261,12 @@ impl SearchDialog {
             .text_style(TextStyle::Caption)
             .font_weight(FontWeight::MEDIUM)
             .line_height(px(theme::LINE_CONTROL));
-        let key = |text: &'static str| div().text_color(theme::faint()).child(text);
+        let key = div().text_color(theme::faint());
         if self.modes.len() < 2 {
             return chip
                 .border_color(theme::hairline())
                 .text_color(theme::muted())
-                .child(key("⌘ K"))
+                .child(key.child(format!("{PRIMARY_MODIFIER} K")))
                 .into_any_element();
         }
         let label = match (&self.mode, &self.scope_title) {
@@ -294,7 +294,7 @@ impl SearchDialog {
             })
             .on_click(cx.listener(|this, _, window, cx| this.cycle_mode(1, window, cx)))
             .child(div().min_w_0().truncate().child(label))
-            .child(key("Tab"))
+            .child(key.child("Tab"))
             .into_any_element()
     }
 

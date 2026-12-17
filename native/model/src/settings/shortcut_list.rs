@@ -2,6 +2,18 @@
 
 use super::PlaybackSettings;
 
+/// Display label for the app's `primary_key!` bindings.
+pub const PRIMARY_MODIFIER: &str = if cfg!(target_os = "macos") {
+    "⌘"
+} else {
+    "Ctrl"
+};
+const ALT_MODIFIER: &str = if cfg!(target_os = "macos") {
+    "⌥"
+} else {
+    "Alt"
+};
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShortcutRow {
     pub action: &'static str,
@@ -19,7 +31,7 @@ fn number(value: f64) -> String {
 }
 
 /// The Shortcuts pane, with the saved seek and volume steps in its details.
-pub fn shortcuts(playback: &PlaybackSettings, modifier: &str) -> Vec<ShortcutRow> {
+pub fn shortcuts(playback: &PlaybackSettings) -> Vec<ShortcutRow> {
     let seek = format!(
         "{} seconds, or {} with Shift",
         number(playback.seek_step_seconds),
@@ -35,7 +47,7 @@ pub fn shortcuts(playback: &PlaybackSettings, modifier: &str) -> Vec<ShortcutRow
         keys: keys.iter().map(|key| key.to_string()).collect(),
         detail,
     };
-    let with_modifier = |key: &str| format!("{modifier} {key}");
+    let with_modifier = |key: &str| format!("{PRIMARY_MODIFIER} {key}");
     vec![
         row("Play or pause", &["Space"], None),
         ShortcutRow {
@@ -77,18 +89,11 @@ pub fn shortcuts(playback: &PlaybackSettings, modifier: &str) -> Vec<ShortcutRow
             &["1–8"],
             Some("Jumps to cue 1–8, or sets it at the playhead if empty".into()),
         ),
-        row(
-            "Clear hot cue",
-            &[
-                if cfg!(target_os = "macos") {
-                    "⌥"
-                } else {
-                    "Alt"
-                },
-                "1–8",
-            ],
-            Some("Removes hot cue 1–8 from the current track".into()),
-        ),
+        ShortcutRow {
+            action: "Clear hot cue",
+            keys: vec![format!("{ALT_MODIFIER} 1–8")],
+            detail: Some("Removes hot cue 1–8 from the current track".into()),
+        },
         row(
             "Loop a section",
             &["Shift Drag"],
@@ -99,18 +104,11 @@ pub fn shortcuts(playback: &PlaybackSettings, modifier: &str) -> Vec<ShortcutRow
             &["[", "]"],
             Some("Back or forward, from the track's BPM. A loop moves with it".into()),
         ),
-        row(
-            "Jump 16 bars",
-            &[
-                if cfg!(target_os = "macos") {
-                    "⌥"
-                } else {
-                    "Alt"
-                },
-                "[ ]",
-            ],
-            None,
-        ),
+        ShortcutRow {
+            action: "Jump 16 bars",
+            keys: vec![format!("{ALT_MODIFIER} ["), format!("{ALT_MODIFIER} ]")],
+            detail: None,
+        },
         row(
             "Loop 4 bars",
             &["O"],
@@ -131,10 +129,7 @@ pub fn shortcuts(playback: &PlaybackSettings, modifier: &str) -> Vec<ShortcutRow
 }
 
 /// The Shortcuts pane's sections: `shortcuts` grouped under Playing, Tracks and Waveform.
-pub fn shortcut_sections(
-    playback: &PlaybackSettings,
-    modifier: &str,
-) -> Vec<(&'static str, Vec<ShortcutRow>)> {
+pub fn shortcut_sections(playback: &PlaybackSettings) -> Vec<(&'static str, Vec<ShortcutRow>)> {
     const SECTIONS: [(&str, &[&str]); 3] = [
         (
             "Playing",
@@ -172,7 +167,7 @@ pub fn shortcut_sections(
             ],
         ),
     ];
-    let rows = shortcuts(playback, modifier);
+    let rows = shortcuts(playback);
     SECTIONS
         .iter()
         .map(|(title, actions)| {
@@ -185,7 +180,6 @@ pub fn shortcut_sections(
         .collect()
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,8 +187,8 @@ mod tests {
     #[test]
     fn every_shortcut_lands_in_one_section() {
         let playback = PlaybackSettings::default();
-        let all = shortcuts(&playback, "⌘");
-        let sections = shortcut_sections(&playback, "⌘");
+        let all = shortcuts(&playback);
+        let sections = shortcut_sections(&playback);
         let placed: Vec<_> = sections.iter().flat_map(|(_, rows)| rows).collect();
         assert_eq!(placed.len(), all.len());
         for row in &all {
@@ -208,12 +202,45 @@ mod tests {
             seek_step_seconds: 10.0,
             ..PlaybackSettings::default()
         };
-        let rows = shortcuts(&playback, "⌘");
+        let rows = shortcuts(&playback);
         let seek = rows.iter().find(|row| row.action == "Seek forward");
         assert_eq!(
             seek.and_then(|row| row.detail.clone()).as_deref(),
             Some("10 seconds, or 20 with Shift")
         );
-        assert_eq!(rows[1].keys, vec!["⌘ K", "⌘ F"]);
+    }
+
+    #[test]
+    fn shortcut_sections_show_platform_modifiers_with_each_key() {
+        let sections = shortcut_sections(&PlaybackSettings::default());
+        let keys = |action: &str| {
+            &sections
+                .iter()
+                .flat_map(|(_, rows)| rows)
+                .find(|row| row.action == action)
+                .unwrap()
+                .keys
+        };
+        let (primary, alt) = if cfg!(target_os = "macos") {
+            ("⌘", "⌥")
+        } else {
+            ("Ctrl", "Alt")
+        };
+        assert_eq!(
+            keys("Search tracks"),
+            &[format!("{primary} K"), format!("{primary} F")]
+        );
+        assert_eq!(keys("Open settings"), &[format!("{primary} ,")]);
+        assert_eq!(
+            keys("Jump to currently playing song"),
+            &[format!("{primary} J")]
+        );
+        assert_eq!(keys("Volume up"), &[format!("{primary} ↑")]);
+        assert_eq!(keys("Volume down"), &[format!("{primary} ↓")]);
+        assert_eq!(keys("Clear hot cue"), &[format!("{alt} 1–8")]);
+        assert_eq!(
+            keys("Jump 16 bars"),
+            &[format!("{alt} ["), format!("{alt} ]")]
+        );
     }
 }

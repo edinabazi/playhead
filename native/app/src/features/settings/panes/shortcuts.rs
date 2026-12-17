@@ -75,7 +75,7 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
     ];
     let mut sections = vec![section("Steps", steps)];
     sections.extend(
-        shortcut_sections(&playback, "⌘")
+        shortcut_sections(&playback)
             .into_iter()
             .map(|(title, rows)| section(title, rows.into_iter().map(shortcut).collect())),
     );

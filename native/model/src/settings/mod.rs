@@ -24,7 +24,7 @@ pub use choices::{
     set_remember_positions, toggle_extension, CROSSFADE_STEPS, FILE_FORMATS, SEEK_STEPS,
     TRANSPARENCY_RANGE, VOLUME_STEPS,
 };
-pub use shortcut_list::{shortcut_sections, shortcuts, ShortcutRow};
+pub use shortcut_list::{shortcut_sections, shortcuts, ShortcutRow, PRIMARY_MODIFIER};
 pub use look::{Appearance, ThemePreference};
 pub use session::{
     LevelMeterSettings, PlaybackQueue, QueueItem, QueueSource, RepeatMode, SessionSettings,

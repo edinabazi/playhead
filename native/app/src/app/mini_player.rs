@@ -90,7 +90,11 @@ impl PlayheadApp {
                 IconButton::new("exit-mini-player", Icon::Maximize2)
                     .size(EXPAND)
                     .icon_size(EXPAND_ICON)
-                    .tooltip("Full Window (⇧⌘M)")
+                    .tooltip(if cfg!(target_os = "macos") {
+                        "Full Window (⇧⌘M)"
+                    } else {
+                        "Full Window (Ctrl+Shift+M)"
+                    })
                     .on_click(
                         cx.listener(|this, _, window, cx| this.toggle_mini_player(window, cx)),
                     ),
