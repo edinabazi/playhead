@@ -386,6 +386,8 @@ impl Render for Player {
         let section = self.section.clone();
         frame::drag_region(div())
             .relative()
+            // Dialogs cache the player as a layout root, without parent flex stretching.
+            .w_full()
             .flex()
             .flex_col()
             .flex_none()
