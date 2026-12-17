@@ -37,8 +37,8 @@ const TAG_OSET: u8 = 0x19;
 const TAG_SET: u8 = 0x1A;
 const TAG_URL: u8 = 0x21;
 const TAG_OBJ: u8 = 0x2B;
-const TAG_INT_ZERO: u8 = 0x2D;
-const TAG_INT_ONE: u8 = 0x2E;
+const TAG_INT_ONE: u8 = 0x2D;
+const TAG_INT_ZERO: u8 = 0x2E;
 const TAG_F64: u8 = 0x30;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -436,11 +436,11 @@ fn extract_cues(user_data: &TsafObj) -> Vec<ImportCue> {
         let Some(number) = cp.int("number") else {
             continue;
         };
-        let slot = number.saturating_add(1);
-        if slot == 0 || slot > u64::from(MAX_HOT_CUES) {
+        // djay stores the pad number itself, including gaps between assigned pads.
+        if !(1..=u64::from(MAX_HOT_CUES)).contains(&number) {
             continue;
         }
-        let slot = slot as u8;
+        let slot = number as u8;
         if cues.iter().any(|existing| existing.slot == slot) {
             continue;
         }
@@ -609,8 +609,9 @@ mod tests {
                     self.out.extend_from_slice(b);
                     self.align(4);
                 }
-                TsafValue::Int(0) => self.out.push(TAG_INT_ZERO),
-                TsafValue::Int(1) => self.out.push(TAG_INT_ONE),
+                // Keep the wire values independent of the decoder's tag definitions.
+                TsafValue::Int(0) => self.out.push(0x2E),
+                TsafValue::Int(1) => self.out.push(0x2D),
                 TsafValue::Int(n) => {
                     self.out.push(TAG_INT8);
                     self.out.push(*n as u8);
@@ -686,6 +687,42 @@ mod tests {
         );
     }
 
+    fn cue_obj(num: u64, time: f64, comment: &str, color: Option<u64>) -> TsafValue {
+        let mut fields = vec![
+            (Some("time".into()), TsafValue::Float(time)),
+            (Some("endTime".into()), TsafValue::Float(-1.0)),
+            (Some("comment".into()), TsafValue::Str(comment.into())),
+            (Some("number".into()), TsafValue::Int(num)),
+        ];
+        if let Some(c) = color {
+            fields.push((Some("colorIndex".into()), TsafValue::Int(c)));
+        }
+        TsafValue::Obj(TsafObj {
+            classname: "ADCCuePoint".into(),
+            fields,
+        })
+    }
+
+    #[test]
+    fn preserves_all_eight_djay_pad_numbers() {
+        let pads = (1..=9)
+            .rev()
+            .map(|n| cue_obj(n, (n * 10) as f64, "", None))
+            .collect();
+        let data = TsafObj {
+            classname: "ADCMediaItemUserData".into(),
+            fields: vec![(Some("cuePoints".into()), TsafValue::Array(pads))],
+        };
+        let bytes = TsafWriter::new().finish(&data);
+        let cues = extract_cues(&parse_tsaf_root(&bytes).unwrap());
+        assert_eq!(
+            cues.iter().map(|c| (c.slot, c.time)).collect::<Vec<_>>(),
+            (1..=8)
+                .map(|n| (n, f64::from(n) * 10.0))
+                .collect::<Vec<_>>()
+        );
+    }
+
     #[test]
     fn imports_djay_hot_cues_by_file_url_and_bookmark() {
         let loc_url = TsafObj {
@@ -694,7 +731,9 @@ mod tests {
                 (Some("uuid".into()), TsafValue::Str("k1".into())),
                 (
                     Some("sourceURIs".into()),
-                    TsafValue::Array(vec![TsafValue::Url("file:///music/Track%20One.flac".into())]),
+                    TsafValue::Array(vec![TsafValue::Url(
+                        "file:///music/Track%20One.flac".into(),
+                    )]),
                 ),
             ],
         };
@@ -712,21 +751,6 @@ mod tests {
                 ),
             ],
         };
-        let cue_obj = |num: u64, time: f64, comment: &str, color: Option<u64>| {
-            let mut fields = vec![
-                (Some("time".into()), TsafValue::Float(time)),
-                (Some("endTime".into()), TsafValue::Float(-1.0)),
-                (Some("comment".into()), TsafValue::Str(comment.into())),
-                (Some("number".into()), TsafValue::Int(num)),
-            ];
-            if let Some(c) = color {
-                fields.push((Some("colorIndex".into()), TsafValue::Int(c)));
-            }
-            TsafValue::Obj(TsafObj {
-                classname: "ADCCuePoint".into(),
-                fields,
-            })
-        };
         let user_1 = TsafObj {
             classname: "ADCMediaItemUserData".into(),
             fields: vec![
@@ -734,9 +758,9 @@ mod tests {
                 (
                     Some("cuePoints".into()),
                     TsafValue::Array(vec![
-                        cue_obj(0, 1.25, "Intro", Some(5)),
-                        cue_obj(1, 32.5, "Drop", Some(0)),
-                        cue_obj(3, 96.0, "Outro", None),
+                        cue_obj(1, 1.25, "Intro", Some(5)),
+                        cue_obj(2, 32.5, "Drop", Some(0)),
+                        cue_obj(4, 96.0, "Outro", None),
                     ]),
                 ),
             ],
@@ -747,7 +771,7 @@ mod tests {
                 (Some("uuid".into()), TsafValue::Str("k2".into())),
                 (
                     Some("cuePoints".into()),
-                    TsafValue::Array(vec![cue_obj(2, 16.0, "Vocal", Some(2))]),
+                    TsafValue::Array(vec![cue_obj(3, 16.0, "Vocal", Some(2))]),
                 ),
             ],
         };
