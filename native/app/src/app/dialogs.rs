@@ -486,6 +486,48 @@ impl PlayheadApp {
 }
 
 impl PlayheadApp {
+    pub(super) fn remove_cue_points_dialog(
+        &mut self,
+        id: String,
+        title: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(views) = &self.views else { return };
+        let library = views.library.clone();
+        let count = library.read(cx).shell().markers(&id).len();
+        if count == 0 {
+            return;
+        }
+        let track = if title.is_empty() {
+            "this track".to_string()
+        } else {
+            format!("“{title}”")
+        };
+        let accept = Rc::new(move |_: (), _: &mut Window, cx: &mut App| {
+            library.update(cx, |library, cx| {
+                library.update(cx, |shell| {
+                    playhead_model::actions::remove_cue_points(shell, &id)
+                })
+            })
+        });
+        let points = playhead_model::format::count(count as u64, "cue point", "cue points");
+        let dialog = cx.new(|cx| {
+            ConfirmDialog::new(
+                format!("Remove {points}?"),
+                format!(
+                    "This removes all cue points, including named markers, from {track}. \
+                     This can’t be undone."
+                ),
+                "Remove Cue Points",
+                accept,
+                window,
+                cx,
+            )
+        });
+        self.show_dialog(dialog, window, cx);
+    }
+
     /// "Remove N tracks?" before taking several tracks out of a playlist.
     pub(super) fn remove_tracks_dialog(
         &mut self,

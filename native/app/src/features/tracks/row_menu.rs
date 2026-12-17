@@ -123,6 +123,14 @@ pub fn spec(list: &Entity<TrackList>, state: &RowMenuState, cx: &App) -> MenuSpe
         let action = RowAction::RemoveFromTag(ids.clone(), tag.clone());
         menu = menu.item(item(list, Icon::X, "Remove from Tag", action));
     }
+    if ids.len() == 1 && !shell.markers(&state.track_id).is_empty() {
+        menu = menu.item(item(
+            list,
+            Icon::Trash,
+            "Remove Cue Points",
+            RowAction::RemoveCuePoints(state.track_id.clone()),
+        ));
+    }
     if state.is_soundcloud {
         let integrations = list.read(cx).integrations.read(cx);
         let connected = integrations.soundcloud().connected;

@@ -191,6 +191,13 @@ impl PlayheadApp {
             TrackListEvent::Metadata(ids) => self.metadata_dialog(ids, window, cx),
             TrackListEvent::Spectrogram(id) => self.open_spectrogram(id, window, cx),
             TrackListEvent::ShowInList(id) => self.show_in_list(id, cx),
+            TrackListEvent::RemoveCuePoints(id) => {
+                if let Some((id, title)) =
+                    self.tracks_with_titles(std::slice::from_ref(id), cx).pop()
+                {
+                    self.remove_cue_points_dialog(id, &title, window, cx);
+                }
+            }
             TrackListEvent::RemoveFromPlaylist { ids, playlist_id } => {
                 self.remove_tracks_dialog(ids.clone(), playlist_id.clone(), window, cx)
             }

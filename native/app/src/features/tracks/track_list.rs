@@ -39,6 +39,7 @@ pub enum RowAction {
     CreateTag(Vec<String>),
     RemoveFromPlaylist(Vec<String>, String),
     RemoveFromTag(Vec<String>, String),
+    RemoveCuePoints(String),
     ViewArtist(String),
     ViewAlbum(String),
     ShowInFolder(String),
@@ -66,6 +67,7 @@ pub enum TrackListEvent {
     Spectrogram(String),
     /// Bring a track into view in the list, switching to its folder or the library if needed.
     ShowInList(String),
+    RemoveCuePoints(String),
     /// Remove several tracks from a playlist, after confirming.
     RemoveFromPlaylist {
         ids: Vec<String>,
@@ -290,6 +292,7 @@ impl TrackList {
             RowAction::Metadata(ids) => cx.emit(TrackListEvent::Metadata(ids)),
             RowAction::Spectrogram(id) => cx.emit(TrackListEvent::Spectrogram(id)),
             RowAction::ShowInList(id) => cx.emit(TrackListEvent::ShowInList(id)),
+            RowAction::RemoveCuePoints(id) => cx.emit(TrackListEvent::RemoveCuePoints(id)),
             RowAction::ToggleFavorite(id) => {
                 let sc_track = self.integrations.read(cx).soundcloud_track(&id).cloned();
                 let sync_sc = sc_track.is_some()

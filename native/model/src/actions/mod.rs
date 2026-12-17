@@ -17,7 +17,7 @@ pub use favorites::{remove_tracks, toggle_favorite};
 pub use folders::remove_folder;
 pub use markers::{
     add_marker, clear_hot_cue, delete_marker, hot_cue_at, import_hot_cues, marker_slot_map,
-    set_hot_cue, update_marker, IncomingCue, MAX_HOT_CUES,
+    remove_cue_points, set_hot_cue, update_marker, IncomingCue, MAX_HOT_CUES,
 };
 pub use smart_playlists::{
     delete_smart_playlist, new_rule, save_smart_playlist, SmartPlaylistDraft,

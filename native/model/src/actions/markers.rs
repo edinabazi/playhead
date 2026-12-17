@@ -195,9 +195,34 @@ pub fn delete_marker(shell: &mut LibraryShell, track_id: &str, marker_id: &str) 
     Change::keys(&[ShellKey::TrackMarkers])
 }
 
+/// Remove the track's waveform markers together, including legacy cues without a slot.
+pub fn remove_cue_points(shell: &mut LibraryShell, track_id: &str) -> Change {
+    if shell.markers(track_id).is_empty() {
+        return Change::none();
+    }
+    shell.track_markers.remove(track_id);
+    Change::keys(&[ShellKey::TrackMarkers]).with_toast(Toast::message("Cue points removed."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removing_cue_points_only_changes_the_requested_track() {
+        let mut shell = LibraryShell::default();
+        set_hot_cue(&mut shell, "a", 8, 60.0);
+        add_marker(&mut shell, "a", 12.0);
+        shell.track_markers.get_mut("a").unwrap()[0].slot = None;
+        set_hot_cue(&mut shell, "b", 2, 42.0);
+        let other = shell.markers("b").to_vec();
+
+        let change = remove_cue_points(&mut shell, "a");
+        assert_eq!(change.keys, [ShellKey::TrackMarkers]);
+        assert!(!shell.track_markers.contains_key("a"));
+        assert_eq!(shell.markers("b"), other);
+        assert_eq!(remove_cue_points(&mut shell, "a"), Change::none());
+    }
 
     #[test]
     fn markers_stay_sorted_and_empty_lists_vanish() {
