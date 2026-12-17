@@ -82,14 +82,70 @@ pub fn host(window: &mut Window, cx: &mut App) -> Entity<NativeLayerHost> {
     entity
 }
 
+/// Logical owner of a group of hover hitboxes. Cached views preserve their scope's entries
+/// across frames without repainting; repainted views clear and repopulate only their own scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(usize)]
+pub enum HoverScope {
+    Sidebar = 0,
+    TrackList = 1,
+    Browser = 2,
+    Settings = 3,
+}
+
+impl HoverScope {
+    const COUNT: usize = 4;
+
+    #[inline]
+    pub const fn bit(self) -> u8 {
+        1 << (self as usize)
+    }
+}
+
+/// Logical owner of a native Core Animation travelling selection pill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(usize)]
+pub enum PillSlot {
+    Sidebar = 0,
+    Settings = 1,
+}
+
+impl PillSlot {
+    const COUNT: usize = 2;
+}
+
 #[cfg(target_os = "macos")]
-pub use mac::{row_hover, NativeLayerHost, SUPPORTED};
+pub use mac::{
+    begin_hover_scope, control_hover, control_hover_line, row_hover, NativeLayerHost, SUPPORTED,
+};
 
 #[cfg(not(target_os = "macos"))]
-pub fn row_hover(row: gpui_kit::Stateful<gpui_kit::Div>) -> gpui_kit::Stateful<gpui_kit::Div> {
-    use gpui_kit::{InteractiveElement, Styled};
+pub fn begin_hover_scope(_scope: HoverScope) -> gpui_kit::AnyElement {
+    use gpui_kit::IntoElement;
+    gpui_kit::div().into_any_element()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn row_hover<E>(row: E, _scope: HoverScope) -> E
+where
+    E: gpui_kit::InteractiveElement + gpui_kit::Styled,
+{
     row.hover(|style| style.bg(crate::theme::hover_tint()))
 }
+
+#[cfg(not(target_os = "macos"))]
+pub fn control_hover<E>(control: E, _scope: HoverScope, _radius: f32) -> E
+where
+    E: gpui_kit::InteractiveElement + gpui_kit::Styled,
+{
+    control.hover(|style| style.bg(crate::theme::hover_tint()))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn control_hover_line<E>(control: E, _scope: HoverScope, _w: f32, _h: f32) -> E {
+    control
+}
+
 #[cfg(not(target_os = "macos"))]
 pub use stub::{NativeLayerHost, SUPPORTED};
 
@@ -108,10 +164,40 @@ mod stub {
 
         pub fn begin_frame(&mut self, _allow_native: bool) {}
 
+        pub fn set_mounted_scopes(&mut self, _scopes: u8) {}
+
+        pub fn allow_settings_native(&mut self) {}
+
         pub fn end_frame(&mut self) {}
 
         pub fn allowed(&self) -> bool {
             false
+        }
+
+        pub fn allows_pill(&self, _slot: PillSlot) -> bool {
+            false
+        }
+
+        pub fn sync_pill(
+            &mut self,
+            _slot: PillSlot,
+            _key: &str,
+            _bounds: Bounds<Pixels>,
+            _clip: Bounds<Pixels>,
+            _animate: bool,
+            _window: &Window,
+        ) -> bool {
+            false
+        }
+
+        pub fn clear_pill(&mut self, _slot: PillSlot) {}
+
+        pub fn trigger_settings_fade(
+            &mut self,
+            _bounds: Bounds<Pixels>,
+            _animate: bool,
+            _window: &Window,
+        ) {
         }
 
         pub fn sync_waveform(&mut self, _spec: WaveformLayerSpec<'_>, _window: &Window) -> bool {
@@ -139,8 +225,8 @@ mod mac {
     use std::ptr;
 
     use gpui_kit::{
-        canvas, DispatchPhase, Div, Hitbox, HitboxBehavior, HitboxId, MouseExitEvent,
-        MouseMoveEvent, ParentElement, Stateful, Styled,
+        canvas, point, px, size, AnyElement, DispatchPhase, Hitbox, HitboxBehavior, HitboxId,
+        IntoElement, MouseExitEvent, MouseMoveEvent, ParentElement, Styled,
     };
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
@@ -247,24 +333,102 @@ mod mac {
         }
     }
 
-    // Hovering a GPUI div invalidates its entire containing view. Keep the hit test in
-    // GPUI (including clipping and occlusion), but move one translucent layer instead.
-    pub fn row_hover(row: Stateful<Div>) -> Stateful<Div> {
-        row.child(
+    /// Placed at the start of a view that registers native hover targets so repainting that view
+    /// replaces its stale hitboxes while cached frames leave the previous hitboxes intact.
+    pub fn begin_hover_scope(scope: HoverScope) -> AnyElement {
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, cx| {
+                host(window, cx).update(cx, |h, _| h.clear_hover_scope(scope));
+            },
+        )
+        .absolute()
+        .size_0()
+        .into_any_element()
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum HoverKind {
+        Row,
+        Control,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum HoverColor {
+        Tint,
+        LineStrong,
+    }
+
+    impl HoverColor {
+        fn resolve(self) -> Hsla {
+            match self {
+                Self::Tint => theme::hover_tint(),
+                Self::LineStrong => theme::line_strong(),
+            }
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct HoverEntry {
+        id: HitboxId,
+        /// Visual rect drawn by the CALayer (may be a centered line inside the hitbox).
+        visual_bounds: Bounds<Pixels>,
+        radius: f32,
+        color: HoverColor,
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    struct ActiveHoverTarget {
+        id: HitboxId,
+        bounds: Bounds<Pixels>,
+        radius_bits: u32,
+        color: HoverColor,
+    }
+
+    fn attach_hover<E>(
+        el: E,
+        scope: HoverScope,
+        kind: HoverKind,
+        radius: f32,
+        color: HoverColor,
+        centered_size: Option<(f32, f32)>,
+    ) -> E
+    where
+        E: ParentElement,
+    {
+        el.child(
             canvas(
                 |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                |_, hitbox, window, cx| {
-                    let host = host(window, cx);
-                    let show = move |window: &Window, cx: &mut App| {
-                        if hitbox.is_hovered(window) && !cx.has_active_drag() {
-                            host.update(cx, |h, _| h.show_hover(&hitbox, window));
+                move |_, hitbox: Hitbox, window, cx| {
+                    let clipped = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+                    if clipped.is_empty() {
+                        return;
+                    }
+                    let visual_bounds = match centered_size {
+                        Some((w, h)) => {
+                            let cx_pt = f32::from(hitbox.bounds.origin.x)
+                                + (f32::from(hitbox.bounds.size.width) - w) * 0.5;
+                            let cy_pt = f32::from(hitbox.bounds.origin.y)
+                                + (f32::from(hitbox.bounds.size.height) - h) * 0.5;
+                            Bounds::new(point(px(cx_pt), px(cy_pt)), size(px(w), px(h)))
+                                .intersect(&hitbox.content_mask.bounds)
                         }
+                        None => clipped,
                     };
-                    show(window, cx);
-                    window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
-                        if phase == DispatchPhase::Capture {
-                            show(window, cx);
-                        }
+                    if visual_bounds.is_empty() {
+                        return;
+                    }
+                    host(window, cx).update(cx, |h, _| {
+                        h.push_hover(
+                            scope,
+                            kind,
+                            HoverEntry {
+                                id: hitbox.id,
+                                visual_bounds,
+                                radius,
+                                color,
+                            },
+                        );
                     });
                 },
             )
@@ -273,20 +437,235 @@ mod mac {
         )
     }
 
-    struct RowHover {
-        layer: Retained<CALayer>,
-        target: Option<(HitboxId, Bounds<Pixels>)>,
+    /// Hovering a GPUI div invalidates its entire containing view. Keep the hit test in
+    /// GPUI (including clipping and occlusion), and drive one shared `CALayer` from a single
+    /// window-level mouse listener instead of per-row listeners.
+    pub fn row_hover<E: ParentElement>(row: E, scope: HoverScope) -> E {
+        attach_hover(
+            row,
+            scope,
+            HoverKind::Row,
+            theme::RADIUS_SM,
+            HoverColor::Tint,
+            None,
+        )
     }
 
-    impl Drop for RowHover {
+    /// Zero-redraw native hover pill for inline controls (row hearts, menu triggers, disclosure
+    /// chevrons, header buttons) inside cached lists/sidebars.
+    pub fn control_hover<E: ParentElement>(control: E, scope: HoverScope, radius: f32) -> E {
+        attach_hover(
+            control,
+            scope,
+            HoverKind::Control,
+            radius,
+            HoverColor::Tint,
+            None,
+        )
+    }
+
+    /// Zero-redraw native hover indicator line (e.g. column resize handle).
+    pub fn control_hover_line<E: ParentElement>(
+        control: E,
+        scope: HoverScope,
+        line_width: f32,
+        line_height: f32,
+    ) -> E {
+        attach_hover(
+            control,
+            scope,
+            HoverKind::Control,
+            line_width * 0.5,
+            HoverColor::LineStrong,
+            Some((line_width, line_height)),
+        )
+    }
+
+    struct HoverLayer {
+        layer: Retained<CALayer>,
+        target: Option<ActiveHoverTarget>,
+        color_bgra: Option<[u8; 4]>,
+        cached_cgcolor: Option<CFRetained<CGColor>>,
+        radius_bits: u32,
+        visible: bool,
+    }
+
+    impl HoverLayer {
+        fn attach(parent: &CALayer) -> Self {
+            let layer = CALayer::new();
+            layer.setHidden(true);
+            parent.addSublayer(&layer);
+            Self {
+                layer,
+                target: None,
+                color_bgra: None,
+                cached_cgcolor: None,
+                radius_bits: f32::NAN.to_bits(),
+                visible: false,
+            }
+        }
+
+        fn apply_with_geom(
+            &mut self,
+            target: Option<ActiveHoverTarget>,
+            parent_height: f64,
+            is_flipped: bool,
+        ) {
+            match target {
+                Some(t) => {
+                    let hsla = t.color.resolve();
+                    let bgra = hsla_to_bgra(hsla);
+                    if self.color_bgra != Some(bgra) {
+                        let cg = hsla_to_cgcolor(hsla);
+                        self.layer.setBackgroundColor(Some(&cg));
+                        self.cached_cgcolor = Some(cg);
+                        self.color_bgra = Some(bgra);
+                    }
+                    if self.radius_bits != t.radius_bits {
+                        let radius = f32::from_bits(t.radius_bits);
+                        let max_r = (f32::from(t.bounds.size.width)
+                            .min(f32::from(t.bounds.size.height))
+                            * 0.5)
+                            .max(0.0);
+                        self.layer.setCornerRadius(CGFloat::from(radius.min(max_r)));
+                        self.radius_bits = t.radius_bits;
+                    }
+                    self.layer.setFrame(gpui_bounds_to_ca_rect_geom(
+                        t.bounds,
+                        parent_height,
+                        is_flipped,
+                    ));
+                    if !self.visible {
+                        self.layer.setHidden(false);
+                        self.visible = true;
+                    }
+                    self.target = Some(t);
+                }
+                None => {
+                    self.hide();
+                }
+            }
+        }
+
+        fn hide(&mut self) {
+            self.target = None;
+            if self.visible {
+                self.layer.setHidden(true);
+                self.visible = false;
+            }
+        }
+    }
+
+    impl Drop for HoverLayer {
+        fn drop(&mut self) {
+            self.layer.removeFromSuperlayer();
+        }
+    }
+
+    #[derive(Default)]
+    struct HoverBucket {
+        rows: Vec<HoverEntry>,
+        controls: Vec<HoverEntry>,
+    }
+
+    struct PillLayer {
+        clip: Retained<CALayer>,
+        pill: Retained<CALayer>,
+        key: Option<String>,
+        last_rect: Option<CGRect>,
+        last_clip: Option<CGRect>,
+        color_bgra: Option<[u8; 4]>,
+        cached_cgcolor: Option<CFRetained<CGColor>>,
+        has_geometry: bool,
+        visible: bool,
+    }
+
+    impl PillLayer {
+        fn attach(parent: &CALayer) -> Self {
+            let clip = CALayer::new();
+            let pill = CALayer::new();
+            clip.setMasksToBounds(true);
+            clip.setHidden(true);
+            pill.setCornerRadius(CGFloat::from(theme::RADIUS_SM));
+            clip.addSublayer(&pill);
+            parent.addSublayer(&clip);
+            Self {
+                clip,
+                pill,
+                key: None,
+                last_rect: None,
+                last_clip: None,
+                color_bgra: None,
+                cached_cgcolor: None,
+                has_geometry: false,
+                visible: false,
+            }
+        }
+
+        fn hide(&mut self) {
+            if self.visible {
+                self.clip.setHidden(true);
+                self.visible = false;
+            }
+        }
+
+        fn clear(&mut self) {
+            self.has_geometry = false;
+            self.key = None;
+            self.last_rect = None;
+            self.last_clip = None;
+            self.hide();
+        }
+    }
+
+    impl Drop for PillLayer {
+        fn drop(&mut self) {
+            self.clip.removeFromSuperlayer();
+        }
+    }
+
+    struct SettingsFadeLayer {
+        layer: Retained<CALayer>,
+        color_bgra: Option<[u8; 4]>,
+        cached_cgcolor: Option<CFRetained<CGColor>>,
+    }
+
+    impl SettingsFadeLayer {
+        fn attach(parent: &CALayer) -> Self {
+            let layer = CALayer::new();
+            layer.setOpacity(0.0);
+            layer.setHidden(true);
+            parent.addSublayer(&layer);
+            Self {
+                layer,
+                color_bgra: None,
+                cached_cgcolor: None,
+            }
+        }
+
+        fn stop(&mut self) {
+            self.layer.removeAllAnimations();
+            self.layer.setOpacity(0.0);
+            self.layer.setHidden(true);
+        }
+    }
+
+    impl Drop for SettingsFadeLayer {
         fn drop(&mut self) {
             self.layer.removeFromSuperlayer();
         }
     }
 
     pub struct NativeLayerHost {
-        hover: Option<RowHover>,
+        row_hover: Option<HoverLayer>,
+        control_hover: Option<HoverLayer>,
+        hover_buckets: [HoverBucket; HoverScope::COUNT],
+        mounted_scopes: u8,
         allow_hover: bool,
+        allow_settings: bool,
+        backing_layer: Option<(Retained<CALayer>, f64, bool)>,
+        pills: [Option<PillLayer>; PillSlot::COUNT],
+        settings_fade: Option<SettingsFadeLayer>,
         frame_gen: u64,
         allow_native: bool,
         tooltip: Option<Bounds<Pixels>>,
@@ -299,8 +678,17 @@ mod mac {
     impl NativeLayerHost {
         pub(super) fn new() -> Self {
             Self {
-                hover: None,
+                row_hover: None,
+                control_hover: None,
+                hover_buckets: std::array::from_fn(|_| HoverBucket::default()),
+                mounted_scopes: HoverScope::Sidebar.bit()
+                    | HoverScope::TrackList.bit()
+                    | HoverScope::Browser.bit(),
                 allow_hover: true,
+                allow_settings: false,
+                backing_layer: None,
+                pills: [None, None],
+                settings_fade: None,
                 frame_gen: 0,
                 allow_native: true,
                 tooltip: None,
@@ -311,77 +699,399 @@ mod mac {
             }
         }
 
-        pub fn allow_row_hover(&mut self) {
+        pub fn set_mounted_scopes(&mut self, scopes: u8) {
+            self.mounted_scopes = scopes;
+        }
+
+        pub fn allow_settings_native(&mut self) {
             self.allow_hover = true;
+            self.allow_settings = true;
+        }
+
+        #[cfg(test)]
+        pub fn allow_row_hover(&mut self) {
+            self.allow_settings_native();
+        }
+
+        fn clear_hover_scope(&mut self, scope: HoverScope) {
+            let bucket = &mut self.hover_buckets[scope as usize];
+            bucket.rows.clear();
+            bucket.controls.clear();
+        }
+
+        fn push_hover(&mut self, scope: HoverScope, kind: HoverKind, entry: HoverEntry) {
+            let bucket = &mut self.hover_buckets[scope as usize];
+            match kind {
+                HoverKind::Row => bucket.rows.push(entry),
+                HoverKind::Control => bucket.controls.push(entry),
+            }
         }
 
         fn allows_hover(&self, bounds: Bounds<Pixels>) -> bool {
             self.allow_hover && !self.tooltip.is_some_and(|tip| tip.intersects(&bounds))
         }
 
-        fn show_hover(&mut self, hitbox: &Hitbox, window: &Window) {
-            let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
-            let target = (hitbox.id, bounds);
-            if bounds.is_empty()
-                || !self.allows_hover(bounds)
-                || self.hover.as_ref().is_some_and(|h| h.target == Some(target))
-            {
+        pub fn allows_pill(&self, slot: PillSlot) -> bool {
+            match slot {
+                PillSlot::Sidebar => self.allow_native,
+                PillSlot::Settings => self.allow_settings,
+            }
+        }
+
+        fn active_scopes_in_z_order(&self) -> &'static [HoverScope] {
+            if self.allow_settings {
+                &[HoverScope::Settings]
+            } else {
+                &[HoverScope::TrackList, HoverScope::Browser, HoverScope::Sidebar]
+            }
+        }
+
+        fn resolve_hover(
+            &self,
+            window: &Window,
+            cx: &App,
+        ) -> (Option<ActiveHoverTarget>, Option<ActiveHoverTarget>) {
+            if !self.allow_hover || cx.has_active_drag() {
+                return (None, None);
+            }
+            let scopes = self.active_scopes_in_z_order();
+            // O(1) fast path: if the currently highlighted row is still hovered and allowed,
+            // skip scanning all row hitboxes.
+            let mut row_target = self
+                .row_hover
+                .as_ref()
+                .and_then(|h| h.target)
+                .filter(|t| t.id.is_hovered(window) && self.allows_hover(t.bounds));
+            let mut control_target = self
+                .control_hover
+                .as_ref()
+                .and_then(|h| h.target)
+                .filter(|t| t.id.is_hovered(window) && self.allows_hover(t.bounds));
+            if row_target.is_some() && control_target.is_some() {
+                return (row_target, control_target);
+            }
+
+            for &scope in scopes {
+                if (self.mounted_scopes & scope.bit()) == 0 {
+                    continue;
+                }
+                let bucket = &self.hover_buckets[scope as usize];
+                if row_target.is_none() {
+                    for entry in bucket.rows.iter().rev() {
+                        if entry.id.is_hovered(window) && self.allows_hover(entry.visual_bounds) {
+                            row_target = Some(ActiveHoverTarget {
+                                id: entry.id,
+                                bounds: entry.visual_bounds,
+                                radius_bits: entry.radius.to_bits(),
+                                color: entry.color,
+                            });
+                            break;
+                        }
+                    }
+                }
+                if control_target.is_none() {
+                    for entry in bucket.controls.iter().rev() {
+                        if entry.id.is_hovered(window) && self.allows_hover(entry.visual_bounds) {
+                            control_target = Some(ActiveHoverTarget {
+                                id: entry.id,
+                                bounds: entry.visual_bounds,
+                                radius_bits: entry.radius.to_bits(),
+                                color: entry.color,
+                            });
+                            break;
+                        }
+                    }
+                }
+                if row_target.is_some() && control_target.is_some() {
+                    break;
+                }
+            }
+            (row_target, control_target)
+        }
+
+        fn backing_layer_cached(&mut self, window: &Window) -> Option<(Retained<CALayer>, f64, bool)> {
+            if let Some(cached) = self.backing_layer.as_ref() {
+                return Some(cached.clone());
+            }
+            let layer = gpui_backing_layer(window)?;
+            let height = layer.bounds().size.height;
+            let flipped = layer.isGeometryFlipped();
+            let entry = (layer, height, flipped);
+            self.backing_layer = Some(entry.clone());
+            Some(entry)
+        }
+
+        fn apply_hover_targets(
+            &mut self,
+            row_target: Option<ActiveHoverTarget>,
+            control_target: Option<ActiveHoverTarget>,
+            window: &Window,
+        ) {
+            let cur_row = self.row_hover.as_ref().and_then(|h| h.target);
+            let cur_ctrl = self.control_hover.as_ref().and_then(|h| h.target);
+            if cur_row == row_target && cur_ctrl == control_target {
                 return;
             }
-            let Some(parent) = gpui_backing_layer(window) else {
-                return;
+            let need_parent = row_target.is_some() || control_target.is_some();
+            let parent = if need_parent {
+                self.backing_layer_cached(window)
+            } else {
+                None
             };
             with_no_actions(|| {
-                let hover = self.hover.get_or_insert_with(|| {
-                    let layer = CALayer::new();
-                    layer.setCornerRadius(CGFloat::from(theme::RADIUS_SM));
-                    parent.addSublayer(&layer);
-                    RowHover {
-                        layer,
-                        target: None,
+                if cur_row != row_target {
+                    match (row_target, parent.as_ref()) {
+                        (Some(t), Some((p, h, flipped))) => {
+                            let layer = self
+                                .row_hover
+                                .get_or_insert_with(|| HoverLayer::attach(p));
+                            layer.apply_with_geom(Some(t), *h, *flipped);
+                        }
+                        _ => {
+                            if let Some(layer) = self.row_hover.as_mut() {
+                                layer.hide();
+                            }
+                        }
                     }
-                });
-                hover.layer.setFrame(gpui_bounds_to_ca_rect(bounds, &parent));
-                hover.layer.setBackgroundColor(Some(&hsla_to_cgcolor(theme::hover_tint())));
-                hover.layer.setHidden(false);
-                hover.target = Some(target);
+                }
+                if cur_ctrl != control_target {
+                    match (control_target, parent.as_ref()) {
+                        (Some(t), Some((p, h, flipped))) => {
+                            let layer = self
+                                .control_hover
+                                .get_or_insert_with(|| HoverLayer::attach(p));
+                            layer.apply_with_geom(Some(t), *h, *flipped);
+                        }
+                        _ => {
+                            if let Some(layer) = self.control_hover.as_mut() {
+                                layer.hide();
+                            }
+                        }
+                    }
+                }
             });
         }
 
         fn hide_hover(&mut self) {
-            if let Some(hover) = self.hover.as_mut() {
-                if hover.target.take().is_some() {
-                    with_no_actions(|| hover.layer.setHidden(true));
-                }
+            let hide_row = self.row_hover.as_ref().is_some_and(|h| h.visible);
+            let hide_ctrl = self.control_hover.as_ref().is_some_and(|h| h.visible);
+            if !hide_row && !hide_ctrl {
+                return;
             }
+            with_no_actions(|| {
+                if let Some(h) = self.row_hover.as_mut() {
+                    h.hide();
+                }
+                if let Some(h) = self.control_hover.as_mut() {
+                    h.hide();
+                }
+            });
         }
 
-        // Cached rows keep their hitboxes between frames. Check the live hit test even
-        // when the list didn't paint, e.g. when a dialog covers it or the pointer exits.
+        /// Registers ONE window-level `MouseMoveEvent` and `MouseExitEvent` listener that resolves
+        /// row + control hover in O(active_rows) with zero `Entity::update` or `CATransaction`
+        /// calls when the hovered target hasn't changed.
         pub fn finish_hover(host: &Entity<Self>, window: &mut Window, cx: &mut App) {
-            let check = {
+            let sync = {
                 let host = host.clone();
                 move |window: &Window, cx: &mut App| {
-                    let layers = host.read(cx);
-                    let Some((id, bounds)) = layers.hover.as_ref().and_then(|h| h.target) else {
-                        return;
+                    let (changed, next_row, next_ctrl) = {
+                        let layers = host.read(cx);
+                        let (next_row, next_ctrl) = layers.resolve_hover(window, cx);
+                        let cur_row = layers.row_hover.as_ref().and_then(|h| h.target);
+                        let cur_ctrl = layers.control_hover.as_ref().and_then(|h| h.target);
+                        (cur_row != next_row || cur_ctrl != next_ctrl, next_row, next_ctrl)
                     };
-                    if !id.is_hovered(window) || !layers.allows_hover(bounds) || cx.has_active_drag() {
-                        host.update(cx, |h, _| h.hide_hover());
+                    if changed {
+                        host.update(cx, |h, _| {
+                            h.apply_hover_targets(next_row, next_ctrl, window);
+                        });
                     }
                 }
             };
-            check(window, cx);
+            sync(window, cx);
             window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture {
-                    check(window, cx);
+                if phase == DispatchPhase::Bubble {
+                    sync(window, cx);
                 }
             });
             let host = host.clone();
             window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture {
-                    host.update(cx, |h, _| h.hide_hover());
+                    let any_visible = {
+                        let layers = host.read(cx);
+                        layers.row_hover.as_ref().is_some_and(|h| h.visible)
+                            || layers.control_hover.as_ref().is_some_and(|h| h.visible)
+                    };
+                    if any_visible {
+                        host.update(cx, |h, _| h.hide_hover());
+                    }
                 }
+            });
+        }
+
+        /// Composites a travelling selection pill in Core Animation so selection glides at native
+        /// 60/120 Hz ProMotion with zero GPUI animation frames.
+        pub fn sync_pill(
+            &mut self,
+            slot: PillSlot,
+            key: &str,
+            bounds: Bounds<Pixels>,
+            clip: Bounds<Pixels>,
+            animate: bool,
+            window: &Window,
+        ) -> bool {
+            let allowed = self.allows_pill(slot)
+                && !self.tooltip.is_some_and(|tip| tip.intersects(&bounds));
+            if !allowed || bounds.is_empty() || clip.is_empty() {
+                if let Some(p) = self.pills[slot as usize].as_mut() {
+                    if p.visible {
+                        with_no_actions(|| p.hide());
+                    }
+                }
+                return false;
+            }
+            let Some(parent) = gpui_backing_layer(window) else {
+                return false;
+            };
+            let clip_rect = gpui_bounds_to_ca_rect(clip, &parent);
+            let pill_in_parent = gpui_bounds_to_ca_rect(bounds, &parent);
+            let local_rect = CGRect::new(
+                CGPoint::new(
+                    pill_in_parent.origin.x - clip_rect.origin.x,
+                    pill_in_parent.origin.y - clip_rect.origin.y,
+                ),
+                pill_in_parent.size,
+            );
+            let hsla = theme::wash_tint();
+            let bgra = hsla_to_bgra(hsla);
+            with_no_actions(|| {
+                let p = self.pills[slot as usize]
+                    .get_or_insert_with(|| PillLayer::attach(&parent));
+                if p.color_bgra != Some(bgra) {
+                    let cg = hsla_to_cgcolor(hsla);
+                    p.pill.setBackgroundColor(Some(&cg));
+                    p.cached_cgcolor = Some(cg);
+                    p.color_bgra = Some(bgra);
+                }
+                if p.last_clip != Some(clip_rect) {
+                    p.clip.setFrame(clip_rect);
+                    p.last_clip = Some(clip_rect);
+                }
+                let key_changed = p.key.as_deref() != Some(key);
+                let prev_rect = p.last_rect;
+                let should_animate = animate && key_changed && prev_rect.is_some() && p.visible;
+
+                if should_animate {
+                    let prev = prev_rect.unwrap();
+                    let timing =
+                        CAMediaTimingFunction::functionWithControlPoints(0.22, 1.0, 0.36, 1.0);
+                    let from_pos_y = prev.origin.y + prev.size.height * 0.5;
+                    let to_pos_y = local_rect.origin.y + local_rect.size.height * 0.5;
+                    p.pill.removeAllAnimations();
+                    p.pill.setFrame(local_rect);
+                    if (from_pos_y - to_pos_y).abs() > 0.5 {
+                        let anim = CABasicAnimation::animationWithKeyPath(Some(
+                            &NSString::from_str("position.y"),
+                        ));
+                        let from_val = NSNumber::new_f64(from_pos_y);
+                        let to_val = NSNumber::new_f64(to_pos_y);
+                        unsafe {
+                            anim.setFromValue(Some(&from_val));
+                            anim.setToValue(Some(&to_val));
+                        }
+                        anim.setDuration(0.18);
+                        anim.setTimingFunction(Some(&timing));
+                        p.pill
+                            .addAnimation_forKey(&anim, Some(&NSString::from_str("pill_y")));
+                    }
+                    if (prev.size.height - local_rect.size.height).abs() > 0.5 {
+                        let anim = CABasicAnimation::animationWithKeyPath(Some(
+                            &NSString::from_str("bounds.size.height"),
+                        ));
+                        let from_val = NSNumber::new_f64(prev.size.height);
+                        let to_val = NSNumber::new_f64(local_rect.size.height);
+                        unsafe {
+                            anim.setFromValue(Some(&from_val));
+                            anim.setToValue(Some(&to_val));
+                        }
+                        anim.setDuration(0.18);
+                        anim.setTimingFunction(Some(&timing));
+                        p.pill
+                            .addAnimation_forKey(&anim, Some(&NSString::from_str("pill_h")));
+                    }
+                } else if p.last_rect != Some(local_rect) {
+                    p.pill.removeAllAnimations();
+                    p.pill.setFrame(local_rect);
+                }
+                p.key = Some(key.to_string());
+                p.last_rect = Some(local_rect);
+                p.has_geometry = true;
+                if !p.visible {
+                    p.clip.setHidden(false);
+                    p.visible = true;
+                }
+            });
+            true
+        }
+
+        pub fn clear_pill(&mut self, slot: PillSlot) {
+            if let Some(p) = self.pills[slot as usize].as_mut() {
+                if p.visible || p.has_geometry {
+                    with_no_actions(|| p.clear());
+                }
+            }
+        }
+
+        /// One-shot Core Animation fade-in over the Settings pane on calm category switches
+        /// (0 extra GPUI frames, 0% app CPU).
+        pub fn trigger_settings_fade(
+            &mut self,
+            bounds: Bounds<Pixels>,
+            animate: bool,
+            window: &Window,
+        ) {
+            if !animate || !self.allow_settings || bounds.is_empty() {
+                if let Some(fade) = self.settings_fade.as_mut() {
+                    with_no_actions(|| fade.stop());
+                }
+                return;
+            }
+            let Some(parent) = gpui_backing_layer(window) else {
+                return;
+            };
+            let rect = gpui_bounds_to_ca_rect(bounds, &parent);
+            let hsla = theme::ground();
+            let bgra = hsla_to_bgra(hsla);
+            with_no_actions(|| {
+                let fade = self
+                    .settings_fade
+                    .get_or_insert_with(|| SettingsFadeLayer::attach(&parent));
+                if fade.color_bgra != Some(bgra) {
+                    let cg = hsla_to_cgcolor(hsla);
+                    fade.layer.setBackgroundColor(Some(&cg));
+                    fade.cached_cgcolor = Some(cg);
+                    fade.color_bgra = Some(bgra);
+                }
+                fade.layer.removeAllAnimations();
+                fade.layer.setFrame(rect);
+                fade.layer.setOpacity(0.0);
+                fade.layer.setHidden(false);
+                let anim = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str(
+                    "opacity",
+                )));
+                let from_val = NSNumber::new_f64(0.55);
+                let to_val = NSNumber::new_f64(0.0);
+                let timing = CAMediaTimingFunction::functionWithControlPoints(0.22, 1.0, 0.36, 1.0);
+                unsafe {
+                    anim.setFromValue(Some(&from_val));
+                    anim.setToValue(Some(&to_val));
+                }
+                anim.setDuration(0.13);
+                anim.setTimingFunction(Some(&timing));
+                anim.setRemovedOnCompletion(true);
+                fade.layer
+                    .addAnimation_forKey(&anim, Some(&NSString::from_str("pane_fade")));
             });
         }
 
@@ -391,8 +1101,10 @@ mod mac {
                 self.frame_gen = 1;
             }
             self.tooltip = None;
+            self.backing_layer = None;
             self.allow_native = allow_native;
             self.allow_hover = allow_native;
+            self.allow_settings = false;
             if !self.allowed() {
                 self.hide_all();
             }
@@ -413,7 +1125,10 @@ mod mac {
         fn hide_all(&mut self) {
             let hide_wf = self.waveform.as_ref().is_some_and(|w| w.visible);
             let hide_bars = self.bars.as_ref().is_some_and(|b| b.visible);
-            if !hide_wf && !hide_bars {
+            let hide_sidebar_pill = self.pills[PillSlot::Sidebar as usize]
+                .as_ref()
+                .is_some_and(|p| p.visible);
+            if !hide_wf && !hide_bars && !hide_sidebar_pill {
                 return;
             }
             with_no_actions(|| {
@@ -425,6 +1140,11 @@ mod mac {
                 if hide_bars {
                     if let Some(bars) = self.bars.as_mut() {
                         bars.hide();
+                    }
+                }
+                if hide_sidebar_pill {
+                    if let Some(p) = self.pills[PillSlot::Sidebar as usize].as_mut() {
+                        p.hide();
                     }
                 }
             });
@@ -440,7 +1160,27 @@ mod mac {
                 .bars
                 .as_ref()
                 .is_some_and(|b| b.visible && (!allowed || self.bars_claimed_gen != self.frame_gen));
-            if !hide_wf && !hide_bars {
+            let sidebar_mounted = (self.mounted_scopes & HoverScope::Sidebar.bit()) != 0;
+            let show_sidebar_pill = allowed
+                && sidebar_mounted
+                && self.pills[PillSlot::Sidebar as usize]
+                    .as_ref()
+                    .is_some_and(|p| p.has_geometry && !p.visible);
+            let hide_sidebar_pill = self.pills[PillSlot::Sidebar as usize]
+                .as_ref()
+                .is_some_and(|p| p.visible && (!allowed || !sidebar_mounted));
+            let hide_settings_pill = self.pills[PillSlot::Settings as usize]
+                .as_ref()
+                .is_some_and(|p| p.visible && !self.allow_settings);
+            let stop_settings_fade = !self.allow_settings && self.settings_fade.is_some();
+
+            if !hide_wf
+                && !hide_bars
+                && !show_sidebar_pill
+                && !hide_sidebar_pill
+                && !hide_settings_pill
+                && !stop_settings_fade
+            {
                 return;
             }
             with_no_actions(|| {
@@ -452,6 +1192,26 @@ mod mac {
                 if hide_bars {
                     if let Some(bars) = self.bars.as_mut() {
                         bars.hide();
+                    }
+                }
+                if show_sidebar_pill {
+                    if let Some(p) = self.pills[PillSlot::Sidebar as usize].as_mut() {
+                        p.clip.setHidden(false);
+                        p.visible = true;
+                    }
+                } else if hide_sidebar_pill {
+                    if let Some(p) = self.pills[PillSlot::Sidebar as usize].as_mut() {
+                        p.hide();
+                    }
+                }
+                if hide_settings_pill {
+                    if let Some(p) = self.pills[PillSlot::Settings as usize].as_mut() {
+                        p.clear();
+                    }
+                }
+                if stop_settings_fade {
+                    if let Some(fade) = self.settings_fade.as_mut() {
+                        fade.stop();
                     }
                 }
             });
@@ -984,17 +1744,25 @@ mod mac {
         view.layer()
     }
 
-    fn gpui_bounds_to_ca_rect(bounds: Bounds<Pixels>, parent: &CALayer) -> CGRect {
+    fn gpui_bounds_to_ca_rect_geom(
+        bounds: Bounds<Pixels>,
+        parent_height: f64,
+        is_flipped: bool,
+    ) -> CGRect {
         let x = f64::from(f32::from(bounds.origin.x));
         let y = f64::from(f32::from(bounds.origin.y));
         let w = f64::from(f32::from(bounds.size.width));
         let h = f64::from(f32::from(bounds.size.height));
-        let ca_y = if parent.isGeometryFlipped() {
+        let ca_y = if is_flipped {
             y
         } else {
-            parent.bounds().size.height - y - h
+            parent_height - y - h
         };
         CGRect::new(CGPoint::new(x, ca_y), CGSize::new(w, h))
+    }
+
+    fn gpui_bounds_to_ca_rect(bounds: Bounds<Pixels>, parent: &CALayer) -> CGRect {
+        gpui_bounds_to_ca_rect_geom(bounds, parent.bounds().size.height, parent.isGeometryFlipped())
     }
 
     fn hsla_to_bgra(color: Hsla) -> [u8; 4] {
@@ -1140,15 +1908,51 @@ mod mac {
             let row = Bounds::new(point(px(10.), px(40.)), size(px(200.), px(40.)));
             host.begin_frame(false);
             assert!(!host.allows_hover(row));
+            assert!(!host.allows_pill(PillSlot::Sidebar));
+            assert!(!host.allows_pill(PillSlot::Settings));
             host.allow_row_hover();
             assert!(host.allows_hover(row));
             assert!(!host.allows_layer(row));
+            assert!(!host.allows_pill(PillSlot::Sidebar));
+            assert!(host.allows_pill(PillSlot::Settings));
+            assert_eq!(host.active_scopes_in_z_order(), &[HoverScope::Settings]);
             host.set_tooltip_bounds(row);
             assert!(!host.allows_hover(row));
             host.begin_frame(false);
             assert!(!host.allows_hover(row));
+            assert!(!host.allows_pill(PillSlot::Settings));
             host.begin_frame(true);
             assert!(host.allows_hover(row));
+            assert!(host.allows_pill(PillSlot::Sidebar));
+            assert!(!host.allows_pill(PillSlot::Settings));
+            assert_eq!(
+                host.active_scopes_in_z_order(),
+                &[HoverScope::TrackList, HoverScope::Browser, HoverScope::Sidebar]
+            );
+        }
+
+        #[test]
+        fn mounted_scopes_and_pill_permissions_stay_isolated() {
+            let mut host = NativeLayerHost::new();
+            let row = Bounds::new(point(px(10.), px(40.)), size(px(200.), px(40.)));
+            host.set_mounted_scopes(HoverScope::Sidebar.bit() | HoverScope::TrackList.bit());
+            host.begin_frame(true);
+            assert!(host.allows_pill(PillSlot::Sidebar));
+            assert!(!host.allows_pill(PillSlot::Settings));
+            assert!(host.allows_hover(row));
+            assert_eq!(
+                host.mounted_scopes & HoverScope::Browser.bit(),
+                0,
+                "unmounted Browser scope stays masked out"
+            );
+
+            host.begin_frame(false);
+            host.set_mounted_scopes(HoverScope::Settings.bit());
+            host.allow_settings_native();
+            assert!(!host.allows_pill(PillSlot::Sidebar));
+            assert!(host.allows_pill(PillSlot::Settings));
+            assert!(!host.allows_layer(row));
+            assert_eq!(host.active_scopes_in_z_order(), &[HoverScope::Settings]);
         }
 
         #[test]

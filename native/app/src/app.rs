@@ -22,7 +22,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    canvas, div, prelude::*, px, AnyElement, AnyView, App, ContentMask, Context, Entity,
+    canvas, deferred, div, prelude::*, px, AnyElement, AnyView, App, ContentMask, Context, Entity,
     ExternalPaths, FocusHandle, IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels,
     Render, SharedString, Size, StyleRefinement, Styled, Subscription, Task, Window,
 };
@@ -560,6 +560,18 @@ impl PlayheadApp {
                             .into_any_element()
                     }
                 };
+                let player_el = if !self.dialogs.is_empty() && self.transparency_preview.is_none() {
+                    let h = views.player.read(cx).measured_height();
+                    if h > 0.0 {
+                        AnyView::from(views.player.clone())
+                            .cached(StyleRefinement::default().flex_none().w_full().h(px(h)))
+                            .into_any_element()
+                    } else {
+                        views.player.clone().into_any_element()
+                    }
+                } else {
+                    views.player.clone().into_any_element()
+                };
                 div()
                     .flex()
                     .flex_col()
@@ -567,7 +579,7 @@ impl PlayheadApp {
                     .min_h_0()
                     .pt(px(theme::SPACE_7))
                     .px(px(theme::SPACE_8))
-                    .child(views.player.clone())
+                    .child(player_el)
                     // Space, not a box, between the player and the list. With the list's
                     // own top margin and its header's half-height, the header's words sit
                     // the player's row gap (`SPACE_6`) below it.
@@ -606,13 +618,41 @@ impl Render for PlayheadApp {
                     && !views.player.read(cx).has_open_popover()
                     && !views.sound_dock.read(cx).is_floating_open()
             });
+        let settings_open = overlays_clear
+            && self.transparency_preview.is_none()
+            && self.dialog_open::<crate::features::settings::SettingsDialog>();
+        let mut mounted_scopes = 0u8;
+        if settings_open {
+            mounted_scopes |= frame::native_layers::HoverScope::Settings.bit();
+        } else if !self.mini_player && self.onboarding.is_none() && self.dialogs.is_empty() {
+            if let Ok(views) = &self.views {
+                let shell = views.library.read(cx).shell();
+                if !shell.settings.session.queue.panel_open {
+                    mounted_scopes |= frame::native_layers::HoverScope::Sidebar.bit();
+                }
+                if !views.lyrics.read(cx).is_open() {
+                    let kind = shell.selected_source.as_ref().map(|s| s.kind);
+                    if matches!(
+                        kind,
+                        Some(
+                            playhead_model::records::SourceType::LibraryArtists
+                                | playhead_model::records::SourceType::LibraryAlbums
+                        )
+                    ) {
+                        mounted_scopes |= frame::native_layers::HoverScope::Browser.bit();
+                    } else {
+                        mounted_scopes |= frame::native_layers::HoverScope::TrackList.bit();
+                    }
+                }
+            }
+        }
         let native_host = frame::native_layers::host(window, cx);
         native_host.update(cx, |host, _| {
             host.begin_frame(overlays_clear && self.dialogs.is_empty());
-            // Settings owns its own hoverable rows above the occluding backdrop.
-            #[cfg(target_os = "macos")]
-            if overlays_clear && self.dialog_open::<crate::features::settings::SettingsDialog>() {
-                host.allow_row_hover();
+            host.set_mounted_scopes(mounted_scopes);
+            // Settings owns its own hoverable rows, pill and fade above the occluding backdrop.
+            if settings_open {
+                host.allow_settings_native();
             }
         });
         let end_host = native_host.clone();
@@ -778,16 +818,21 @@ impl Render for PlayheadApp {
             }))
             .children(self.overlays())
             .child(
-                canvas(
-                    |_, _, _| {},
-                    move |_, _, _window, cx| {
-                        #[cfg(target_os = "macos")]
-                        frame::native_layers::NativeLayerHost::finish_hover(&end_host, _window, cx);
-                        end_host.update(cx, |host, _| host.end_frame());
-                    },
+                deferred(
+                    canvas(
+                        |_, _, _| {},
+                        move |_, _, _window, cx| {
+                            #[cfg(target_os = "macos")]
+                            frame::native_layers::NativeLayerHost::finish_hover(
+                                &end_host, _window, cx,
+                            );
+                            end_host.update(cx, |host, _| host.end_frame());
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
                 )
-                .absolute()
-                .size_0(),
+                .with_priority(10),
             );
         frame::client_decorations(shell.into_any_element(), !self.mini_player, window)
     }

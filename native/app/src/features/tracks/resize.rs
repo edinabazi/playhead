@@ -32,9 +32,8 @@ impl Render for ResizeGhost {
 pub fn handle(column: TrackColumn, list: &Entity<TrackList>) -> impl IntoElement {
     let group = SharedString::from(format!("resize-{}", column.id()));
     let list = list.clone();
-    div()
+    let mut grip = div()
         .id(group.clone())
-        .group(group.clone())
         .absolute()
         .top_0()
         .right(px(-HANDLE_WIDTH))
@@ -43,8 +42,16 @@ pub fn handle(column: TrackColumn, list: &Entity<TrackList>) -> impl IntoElement
         .flex()
         .items_center()
         .justify_center()
-        .cursor_col_resize()
-        .child(
+        .cursor_col_resize();
+    if crate::window::native_layers::SUPPORTED {
+        grip = crate::window::native_layers::control_hover_line(
+            grip,
+            crate::window::native_layers::HoverScope::TrackList,
+            1.0,
+            LINE_HEIGHT,
+        );
+    } else {
+        grip = grip.group(group.clone()).child(
             div()
                 .w(px(1.0))
                 .h(px(LINE_HEIGHT))
@@ -52,8 +59,9 @@ pub fn handle(column: TrackColumn, list: &Entity<TrackList>) -> impl IntoElement
                 .bg(theme::line_strong())
                 .invisible()
                 .group_hover(group, |line| line.visible()),
-        )
-        .on_drag(ResizeColumn(column), |_, _, _, cx| cx.new(|_| ResizeGhost))
+        );
+    }
+    grip.on_drag(ResizeColumn(column), |_, _, _, cx| cx.new(|_| ResizeGhost))
         .on_click(move |event, _, cx| {
             if event.click_count() >= 2 {
                 cx.stop_propagation();

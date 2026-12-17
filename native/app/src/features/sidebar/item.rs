@@ -124,7 +124,12 @@ impl RenderOnce for SidebarItem {
                 Some(pill) => row.child(pill.row(key)),
                 None => row.bg(theme::wash_tint()),
             })
-            .when(!active, crate::window::native_layers::row_hover)
+            .when(!active, |row| {
+                crate::window::native_layers::row_hover(
+                    row,
+                    crate::window::native_layers::HoverScope::Sidebar,
+                )
+            })
             .child(
                 icon(self.icon, 16.0, icon_color)
                     .when(!cfg!(target_os = "macos"), |icon| {
@@ -145,13 +150,20 @@ impl RenderOnce for SidebarItem {
                             row.child(
                                 div()
                                     .id("disclosure")
+                                    .relative()
                                     .flex()
                                     .flex_none()
                                     .items_center()
                                     .justify_center()
                                     .size(px(theme::SPACE_6))
                                     .rounded(px(theme::RADIUS_XS))
-                                    .hover(|s| s.bg(theme::hover_tint()))
+                                    .map(|button| {
+                                        crate::window::native_layers::control_hover(
+                                            button,
+                                            crate::window::native_layers::HoverScope::Sidebar,
+                                            theme::RADIUS_XS,
+                                        )
+                                    })
                                     .child(icon(
                                         if expanded {
                                             Icon::ChevronDown

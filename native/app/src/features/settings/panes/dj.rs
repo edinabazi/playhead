@@ -88,7 +88,7 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
 }
 
 fn djay_pro_cues(this: &SettingsDialog) -> crate::features::settings::rows::Item {
-    let detected = playhead_core::djay::default_database_path();
+    let detected = this.djay_db_path.clone();
     let (description, label) = match &detected {
         Some(path) => {
             let shown = path

@@ -38,6 +38,7 @@ pub struct FavoriteHeart {
     id: ElementId,
     loved: bool,
     disabled: bool,
+    in_list: bool,
     tooltip_side: Side,
     on_click: Option<Handler>,
 }
@@ -48,9 +49,17 @@ impl FavoriteHeart {
             id: id.into(),
             loved,
             disabled: false,
+            in_list: false,
             tooltip_side: Side::Top,
             on_click: None,
         }
+    }
+
+    /// Marks this heart as living inside a cached track row so macOS uses a zero-redraw
+    /// Core Animation hover pill instead of invalidating `TrackList` on pointer sweep.
+    pub fn in_list(mut self) -> Self {
+        self.in_list = true;
+        self
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -126,15 +135,27 @@ impl RenderOnce for FavoriteHeart {
                 ])
         });
         let icon_size = ICON * frame.icon_scale;
+        let use_native_hover = self.in_list && crate::window::native_layers::SUPPORTED;
+        let heart_group = gpui_kit::SharedString::from(format!("favorite-heart-{:?}", self.id));
         let mut button = no_drag(div().id(self.id))
             .relative()
             .flex()
             .flex_none()
             .size(px(SIZE))
+            .rounded_full()
             .items_center()
             .justify_center()
-            .group("favorite-heart")
             .when(self.disabled, |button| button.opacity(DISABLED_OPACITY))
+            .when(!self.disabled && use_native_hover, |button| {
+                crate::window::native_layers::control_hover(
+                    button,
+                    crate::window::native_layers::HoverScope::TrackList,
+                    theme::RADIUS_FULL,
+                )
+            })
+            .when(!self.disabled && !use_native_hover && !loved, |button| {
+                button.group(heart_group.clone())
+            })
             .children(ring)
             .child(
                 div()
@@ -152,23 +173,32 @@ impl RenderOnce for FavoriteHeart {
                             icon_size,
                             color,
                         )
-                        .when(!self.disabled, |icon| {
-                            let hover = if loved { theme::brand() } else { theme::ink() };
-                            icon.group_hover("favorite-heart", move |style| {
-                                style.text_color(hover)
-                            })
+                        .when(!self.disabled && !use_native_hover && !loved, |icon| {
+                            icon.group_hover(heart_group, |style| style.text_color(theme::ink()))
                         }),
                     ),
             )
             .children(sparks);
-        button = tooltip::tooltip(
-            button,
-            label,
-            (self.tooltip_side, TOOLTIP_GAP),
-            false,
-            window,
-            cx,
-        );
+        button = if self.in_list {
+            tooltip::tooltip_with_delay(
+                button,
+                label,
+                (self.tooltip_side, TOOLTIP_GAP),
+                false,
+                std::time::Duration::from_millis(550),
+                window,
+                cx,
+            )
+        } else {
+            tooltip::tooltip(
+                button,
+                label,
+                (self.tooltip_side, TOOLTIP_GAP),
+                false,
+                window,
+                cx,
+            )
+        };
         if let Some(handler) = self.on_click.filter(|_| !self.disabled) {
             button = button.on_click(move |event, window, cx| {
                 cx.stop_propagation();

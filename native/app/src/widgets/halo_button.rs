@@ -124,32 +124,54 @@ pub fn render(
     element.into_any_element()
 }
 
-/// Hover and press feed the button's `Pressable`.
+/// Hover and press feed the button's `Pressable`, notifying only on actual state changes so
+/// clicks elsewhere in the window (e.g. Settings) never invalidate `Player`.
 fn gestures(
     element: gpui_kit::Stateful<gpui_kit::Div>,
     state: &Entity<Pressable>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let set = |state: &Entity<Pressable>, f: fn(&mut Pressable)| {
+    let set = |state: &Entity<Pressable>, f: fn(&mut Pressable) -> bool| {
         let state = state.clone();
         move |cx: &mut App| {
             state.update(cx, |press, cx| {
-                f(press);
-                cx.notify();
+                if f(press) {
+                    cx.notify();
+                }
             })
         }
     };
     let (enter, leave) = (
-        set(state, |p| p.hovered = true),
-        set(state, |p| p.hovered = false),
+        set(state, |p| {
+            let changed = !p.hovered;
+            p.hovered = true;
+            changed
+        }),
+        set(state, |p| {
+            let changed = p.hovered;
+            p.hovered = false;
+            changed
+        }),
     );
-    let down = set(state, |p| p.pressed = true);
+    let down = set(state, |p| {
+        let changed = !p.pressed;
+        p.pressed = true;
+        changed
+    });
     let up = set(state, |p| {
+        if !p.pressed {
+            return false;
+        }
         p.pressed = false;
         p.hovered = true;
+        true
     });
     let up_out = set(state, |p| {
+        if !p.pressed && !p.hovered {
+            return false;
+        }
         p.pressed = false;
         p.hovered = false;
+        true
     });
     element
         .on_hover(move |hovered, _, cx| if *hovered { enter(cx) } else { leave(cx) })

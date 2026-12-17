@@ -18,9 +18,12 @@ const DESCRIPTION_WIDTH: f32 = 360.0;
 /// A row is at least this tall, so one with no description sits as tall as its control needs.
 const ROW_SETTING: f32 = 48.0;
 
-/// One row, and the words it can be found by (its title and description, lower case).
+/// One row, and the words it can be found by (its title and description, matched lazily when
+/// searching so switching categories doesn't allocate lowercased search strings).
 pub struct Item {
-    words: String,
+    title: String,
+    description: String,
+    extra: Vec<String>,
     /// Stays in view while the transparency slider is dragged.
     keeps_while_previewing: bool,
     element: AnyElement,
@@ -29,7 +32,9 @@ pub struct Item {
 impl Item {
     pub fn new(title: &str, description: &str, element: impl IntoElement) -> Self {
         Self {
-            words: format!("{title} {description}").to_lowercase(),
+            title: title.to_string(),
+            description: description.to_string(),
+            extra: Vec::new(),
             keeps_while_previewing: false,
             element: element.into_any_element(),
         }
@@ -37,8 +42,7 @@ impl Item {
 
     /// More words to be found by: names people might use for it.
     pub fn also(mut self, words: &str) -> Self {
-        self.words.push(' ');
-        self.words.push_str(&words.to_lowercase());
+        self.extra.push(words.to_string());
         self
     }
 
@@ -49,9 +53,15 @@ impl Item {
 
     /// Whether every word of `query` appears in this row, its section or its pane.
     pub fn matches(&self, query: &[String], context: &str) -> bool {
+        let mut haystack = format!("{} {}", self.title, self.description);
+        for extra in &self.extra {
+            haystack.push(' ');
+            haystack.push_str(extra);
+        }
+        let haystack = haystack.to_lowercase();
         query
             .iter()
-            .all(|word| self.words.contains(word.as_str()) || context.contains(word.as_str()))
+            .all(|word| haystack.contains(word.as_str()) || context.contains(word.as_str()))
     }
 }
 

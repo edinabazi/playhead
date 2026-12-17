@@ -3,9 +3,9 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    deferred, div, prelude::*, px, AnyElement, App, Context, DismissEvent, Entity, EventEmitter,
-    FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render,
-    SharedString, Styled, Window,
+    canvas, deferred, div, prelude::*, px, AnyElement, App, Context, DismissEvent, Entity,
+    EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, ParentElement,
+    Render, SharedString, Styled, Window,
 };
 use playhead_model::actions::Change;
 use playhead_model::scan::ScanOptions;
@@ -80,6 +80,10 @@ pub struct SettingsDialog {
     pub(super) pill: SelectionPill,
     last_switch: Option<f64>,
     pub(super) instant_switch: bool,
+    /// Triggers one-shot Core Animation fade-in on macOS when switching categories calmly.
+    pane_fade_pending: Option<bool>,
+    /// Cached djay Pro database detection so rendering the DJ pane never touches the filesystem.
+    pub(super) djay_db_path: Option<std::path::PathBuf>,
     /// What a scan reads when the dialog opened (formats, ignored folders, folder artwork);
     /// closing with anything else reads every folder again.
     opened_scan: ScanOptions,
@@ -196,6 +200,8 @@ impl SettingsDialog {
             pill: SelectionPill::default(),
             last_switch: None,
             instant_switch: false,
+            pane_fade_pending: None,
+            djay_db_path: playhead_core::djay::default_database_path(),
             opened_scan,
             outputs_seen: (0, None),
             login_item: LoginItem::Unavailable,
@@ -267,13 +273,15 @@ impl SettingsDialog {
             return;
         }
         // When a click interrupts a transition, settle immediately instead of
-        // restarting both the delayed pane fade and the moving selection pill.
+        // restarting both the pane fade and the moving selection pill.
         let now = motion::now();
-        self.instant_switch = self.last_switch.is_some_and(|at| {
-            now - at < SWAP_DELAY + theme::curves::smooth().length(0.0)
-        });
+        self.instant_switch = self
+            .last_switch
+            .is_some_and(|at| now - at < SWAP_DELAY + theme::curves::smooth().length(0.0));
         self.last_switch = Some(now);
+        self.pane_fade_pending = Some(!self.instant_switch && !motion::reduced(cx));
         self.category = category;
+        window.focus(&self.focus, cx);
         if searching {
             self.clear_query(window, cx);
         } else {
@@ -391,6 +399,28 @@ impl SettingsDialog {
             .flex_1()
             .min_h_0()
             .child(content);
+        if crate::window::native_layers::SUPPORTED {
+            let fade_animate = self.pane_fade_pending.take();
+            let previewing = self.previewing();
+            return pane
+                .when_some(fade_animate, |pane, animate| {
+                    let animate = animate && !previewing && words.is_empty();
+                    pane.child(
+                        canvas(
+                            |bounds, _, _| bounds,
+                            move |_, bounds, window, cx| {
+                                crate::window::native_layers::host(window, cx).update(
+                                    cx,
+                                    |host, _| host.trigger_settings_fade(bounds, animate, window),
+                                );
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                })
+                .into_any_element();
+        }
         if motion::reduced(cx) || (words.is_empty() && self.instant_switch) {
             return pane.into_any_element();
         }
@@ -429,6 +459,7 @@ impl Render for SettingsDialog {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| {
+                        window.prevent_default();
                         cx.stop_propagation();
                         window.focus(&this.focus, cx);
                     }),

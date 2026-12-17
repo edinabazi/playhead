@@ -150,30 +150,47 @@ impl TrackListHeader {
             None => Icon::ArrowUpDown,
         };
         let group = SharedString::from(format!("sort-{}", column.id()));
+        let use_native = crate::window::native_layers::SUPPORTED;
+        let mut cell_button = div()
+            .id(group.clone())
+            .relative()
+            .flex()
+            .h(px(theme::ROW_HEAD))
+            .items_center()
+            .gap(px(theme::SPACE_2))
+            .rounded(px(theme::RADIUS_XS))
+            .when(direction.is_some(), |button| {
+                button.text_color(theme::ink())
+            });
+        if use_native {
+            cell_button = crate::window::native_layers::control_hover(
+                cell_button,
+                crate::window::native_layers::HoverScope::TrackList,
+                theme::RADIUS_XS,
+            );
+        } else {
+            cell_button = cell_button
+                .group(group.clone())
+                .hover(|style| style.text_color(theme::ink()));
+        }
         ColumnLayout::cell(column, width)
             .relative()
             .on_drag_move(resize::on_move(column, &self.list))
             .child(resize::handle(column, &self.list))
             .child(
-                div()
-                    .id(group.clone())
-                    .group(group.clone())
-                    .flex()
-                    .h(px(theme::ROW_HEAD))
-                    .items_center()
-                    .gap(px(theme::SPACE_2))
-                    .when(direction.is_some(), |button| {
-                        button.text_color(theme::ink())
-                    })
-                    .hover(|style| style.text_color(theme::ink()))
+                cell_button
                     .child(div().truncate().child(column.label()))
                     .child(
                         div()
                             .flex_none()
                             .when(direction.is_none(), |arrow| {
-                                arrow
-                                    .opacity(0.0)
-                                    .group_hover(group, |s| s.opacity(HINT_OPACITY))
+                                if use_native {
+                                    arrow.opacity(0.0)
+                                } else {
+                                    arrow
+                                        .opacity(0.0)
+                                        .group_hover(group, |s| s.opacity(HINT_OPACITY))
+                                }
                             })
                             .child(icon(
                                 arrow,
@@ -210,13 +227,25 @@ impl RenderOnce for TrackListHeader {
             .child(
                 div()
                     .id("restore-order")
+                    .relative()
                     .flex()
                     .flex_none()
                     .w(px(INDEX_WIDTH))
                     .h(px(theme::ROW_HEAD))
+                    .rounded(px(theme::RADIUS_XS))
                     .items_center()
                     .text_color(theme::muted())
-                    .hover(|s| s.text_color(theme::ink()))
+                    .map(|b| {
+                        if crate::window::native_layers::SUPPORTED {
+                            crate::window::native_layers::control_hover(
+                                b,
+                                crate::window::native_layers::HoverScope::TrackList,
+                                theme::RADIUS_XS,
+                            )
+                        } else {
+                            b.hover(|s| s.text_color(theme::ink()))
+                        }
+                    })
                     .child(icon(Icon::Hash, 12.0, theme::muted()))
                     .on_click(run(&self.list, HeaderAction::ClearSort))
                     .map(|button| tooltip_fixed(button, "Restore source order", Side::Top, 8.0)),
@@ -273,6 +302,36 @@ const COLUMNS_BLEED: f32 = (COLUMNS_BUTTON - ghost_button::ICON) / 2.0;
 /// `!h-7 !w-7`.
 fn columns_button(open: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
     let tooltip = (!open).then(|| SharedString::from("Choose columns"));
+    if crate::window::native_layers::SUPPORTED {
+        let color = if open { theme::ink() } else { theme::muted() };
+        let button = crate::window::no_drag(div())
+            .id("columns-menu")
+            .relative()
+            .flex()
+            .flex_none()
+            .size(px(COLUMNS_BUTTON))
+            .items_center()
+            .justify_center()
+            .rounded(px(theme::RADIUS_SM))
+            .when(open, |button| button.bg(theme::wash_tint()))
+            .map(|button| {
+                crate::window::native_layers::control_hover(
+                    button,
+                    crate::window::native_layers::HoverScope::TrackList,
+                    theme::RADIUS_SM,
+                )
+            })
+            .child(crate::widgets::icon::icon_stroke(
+                Icon::Columns3,
+                ghost_button::ICON,
+                color,
+                theme::ICON_STROKE,
+            ));
+        return match tooltip {
+            Some(text) => tooltip_fixed(button, text, Side::Top, 8.0),
+            None => button,
+        };
+    }
     ghost_icon_button(
         "columns-menu",
         Icon::Columns3,
@@ -320,6 +379,7 @@ fn harmonic_match_button(
     };
     let button = div()
         .id("harmonic-match-toggle")
+        .relative()
         .flex()
         .flex_none()
         .size(px(COLUMNS_BUTTON))
@@ -328,11 +388,25 @@ fn harmonic_match_button(
         .rounded_full()
         .cursor_pointer()
         .bg(bg)
-        .when(mode == HarmonicMatchMode::Off, |b| {
-            b.hover(|s| s.bg(theme::hover_tint()))
-        })
-        .when(mode == HarmonicMatchMode::Highlight, |b| {
-            b.hover(|s| s.bg(theme::wash()))
+        .map(|b| {
+            if crate::window::native_layers::SUPPORTED {
+                if mode == HarmonicMatchMode::Filter {
+                    b
+                } else {
+                    crate::window::native_layers::control_hover(
+                        b,
+                        crate::window::native_layers::HoverScope::TrackList,
+                        theme::RADIUS_FULL,
+                    )
+                }
+            } else {
+                b.when(mode == HarmonicMatchMode::Off, |b| {
+                    b.hover(|s| s.bg(theme::hover_tint()))
+                })
+                .when(mode == HarmonicMatchMode::Highlight, |b| {
+                    b.hover(|s| s.bg(theme::wash()))
+                })
+            }
         })
         .child(icon(glyph, 14.0, icon_color));
     tooltip_fixed(button, tooltip, Side::Top, 8.0)

@@ -640,6 +640,9 @@ impl Render for TrackList {
             .flex_col()
             .size_full()
             .min_h_0()
+            .child(crate::window::native_layers::begin_hover_scope(
+                crate::window::native_layers::HoverScope::TrackList,
+            ))
             .child(header)
             .child(body)
     }

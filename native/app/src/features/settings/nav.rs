@@ -2,8 +2,8 @@
 //! and the version at the foot.
 
 use gpui_kit::{
-    div, prelude::*, px, Context, FontWeight, IntoElement, MouseButton, ParentElement,
-    SharedString, Styled, Window,
+    div, prelude::*, px, Context, FontWeight, IntoElement, MouseButton, ParentElement, Styled,
+    Window,
 };
 use playhead_model::settings::SettingsCategory;
 
@@ -37,12 +37,17 @@ pub fn nav(
 ) -> impl IntoElement {
     // While searching no category is the page, so the pill rests.
     let searching = !this.query_words(cx).is_empty();
-    let probe = this.pill.probe();
+    let reduced = motion::reduced(cx) || this.instant_switch;
+    let probe = this
+        .pill
+        .probe_native(crate::window::native_layers::PillSlot::Settings, !reduced);
     let items = SettingsCategory::ALL.map(|category| {
         let active = category == this.category && !searching;
         let ink = if active { theme::ink() } else { theme::muted() };
+        // Non-stateful `div()` with `on_mouse_down` + `prevent_default()` avoids GPUI's
+        // Stateful active-state `window.refresh()` on MouseDown/MouseUp, which otherwise
+        // invalidates cached `TrackList` and `Sidebar` views behind the Settings modal.
         div()
-            .id(SharedString::from(category.label()))
             .relative()
             .h(px(theme::ROW_SIDEBAR))
             .px(px(theme::SPACE_4))
@@ -59,17 +64,30 @@ pub fn nav(
             .when(active, |item| {
                 item.child(probe.row(category.label().into()))
             })
-            .when(!active, crate::window::native_layers::row_hover)
+            .when(!active, |item| {
+                crate::window::native_layers::row_hover(
+                    item,
+                    crate::window::native_layers::HoverScope::Settings,
+                )
+            })
             .child(icon(category_icon(category), 16.0, ink))
             .child(category.label())
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.select_category(category, window, cx);
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.select_category(category, window, cx);
+                }),
+            )
     });
-    let pill = this.pill.render(
+    let pill = this.pill.render_or_native(
+        crate::window::native_layers::PillSlot::Settings,
+        !searching && !this.previewing(),
         motion::now(),
         window,
-        motion::reduced(cx) || this.instant_switch,
+        cx,
+        reduced,
     );
     let search = div()
         .px(px(theme::SPACE_1))
@@ -105,6 +123,9 @@ pub fn nav(
                 .flex()
                 .flex_col()
                 .gap(px(theme::SPACE_1))
+                .child(crate::window::native_layers::begin_hover_scope(
+                    crate::window::native_layers::HoverScope::Settings,
+                ))
                 .child(probe.container())
                 .children(pill)
                 .children(items),

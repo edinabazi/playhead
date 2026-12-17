@@ -114,6 +114,7 @@ impl RenderOnce for SidebarGroup {
         let group = SharedString::from(format!("sidebar-group-{}", self.id));
         let group_id = SharedString::from(format!("sidebar-disclosure-{}", self.id));
         let on_toggle = self.on_toggle;
+        let use_native = crate::window::native_layers::SUPPORTED;
         let actions = self.actions.into_iter().map(|action| {
             let GroupAction {
                 label,
@@ -121,24 +122,35 @@ impl RenderOnce for SidebarGroup {
                 handler,
             } = action;
             let lit = SharedString::from(format!("sidebar-action-{label}"));
-            let action = div()
+            let mut action = div()
                 .id(ElementId::Name(label.into()))
-                .group(lit.clone())
+                .relative()
                 .flex()
                 .items_center()
                 .justify_center()
                 .size(px(theme::SPACE_7))
                 .rounded(px(theme::RADIUS_XS))
-                .text_color(theme::muted())
-                .hover(|s| s.bg(theme::hover_tint()).text_color(theme::ink()))
-                .child(
-                    icon(name, 14.0, theme::muted())
-                        .group_hover(lit, |s| s.text_color(theme::ink())),
+                .text_color(theme::muted());
+            if use_native {
+                action = crate::window::native_layers::control_hover(
+                    action,
+                    crate::window::native_layers::HoverScope::Sidebar,
+                    theme::RADIUS_XS,
                 )
-                .on_click(move |event, window, cx| {
-                    cx.stop_propagation();
-                    handler(event, window, cx);
-                });
+                .child(icon(name, 14.0, theme::muted()));
+            } else {
+                action = action
+                    .group(lit.clone())
+                    .hover(|s| s.bg(theme::hover_tint()).text_color(theme::ink()))
+                    .child(
+                        icon(name, 14.0, theme::muted())
+                            .group_hover(lit, |s| s.text_color(theme::ink())),
+                    );
+            }
+            let action = action.on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                handler(event, window, cx);
+            });
             tooltip_fixed(action, label, Side::Top, 7.0)
         });
         let title = self.title;
@@ -169,8 +181,59 @@ impl RenderOnce for SidebarGroup {
                 },
             );
         }
+        let mut title_button = div()
+            .id("title")
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_2))
+            .rounded(px(theme::RADIUS_XS))
+            .text_style(TextStyle::Caption)
+            .text_color(theme::muted());
+        let caret = icon(
+            if self.collapsed {
+                Icon::ChevronRight
+            } else {
+                Icon::ChevronDown
+            },
+            12.0,
+            theme::muted(),
+        )
+        .relative()
+        .top(px(CARET_DROP));
+        if use_native {
+            title_button = crate::window::native_layers::control_hover(
+                title_button,
+                crate::window::native_layers::HoverScope::Sidebar,
+                theme::RADIUS_XS,
+            )
+            .child(self.title)
+            .child(caret);
+        } else {
+            title_button = title_button
+                .group(title_group.clone())
+                .hover(|s| s.text_color(theme::ink()))
+                .child(self.title)
+                .child(caret.group_hover(title_group, |s| s.text_color(theme::ink())));
+        }
+        let actions_bar = div()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_1))
+            .my(px(-theme::SPACE_2))
+            .mr(px(-theme::SPACE_2))
+            .map(|bar| {
+                if use_native {
+                    // Keep group actions quietly visible on macOS so sweeping vertically across
+                    // Folders, Playlists and Tags never triggers full-window GPUI redraws.
+                    bar.opacity(0.65)
+                } else {
+                    bar.opacity(0.0).group_hover(group.clone(), |s| s.opacity(1.0))
+                }
+            })
+            .children(actions);
         section
-            .group(group.clone())
+            .when(!use_native, |section| section.group(group))
             .when(self.dragging, |section| section.opacity(DRAGGING_OPACITY))
             .flex()
             .flex_col()
@@ -183,43 +246,10 @@ impl RenderOnce for SidebarGroup {
                     .pb(px(theme::SPACE_2))
                     .px(px(theme::SPACE_4))
                     .child(
-                        div()
-                            .id("title")
-                            .group(title_group.clone())
-                            .flex()
-                            .items_center()
-                            .gap(px(theme::SPACE_2))
-                            .text_style(TextStyle::Caption)
-                            .text_color(theme::muted())
-                            .hover(|s| s.text_color(theme::ink()))
-                            .child(self.title)
-                            .child(
-                                icon(
-                                    if self.collapsed {
-                                        Icon::ChevronRight
-                                    } else {
-                                        Icon::ChevronDown
-                                    },
-                                    12.0,
-                                    theme::muted(),
-                                )
-                                .relative()
-                                .top(px(CARET_DROP))
-                                .group_hover(title_group, |s| s.text_color(theme::ink())),
-                            )
+                        title_button
                             .on_click(move |event, window, cx| on_toggle(event, window, cx)),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(theme::SPACE_1))
-                            .my(px(-theme::SPACE_2))
-                            .mr(px(-theme::SPACE_2))
-                            .opacity(0.0)
-                            .group_hover(group, |s| s.opacity(1.0))
-                            .children(actions),
-                    ),
+                    .child(actions_bar),
             )
             .children(
                 self.disclosure.render(

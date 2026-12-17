@@ -12,6 +12,7 @@ use gpui_kit::{
 use playhead_model::motion::{Rect, Selection};
 
 use crate::theme;
+use crate::window::native_layers::{self, PillSlot};
 
 #[derive(Default)]
 struct Measured {
@@ -25,14 +26,23 @@ struct Measured {
 
 /// Where the selected row is, shared between the rows that measure and the sidebar that draws.
 #[derive(Clone, Default)]
-pub struct PillProbe(Rc<RefCell<Measured>>);
+pub struct PillProbe {
+    measured: Rc<RefCell<Measured>>,
+    native: Option<(PillSlot, bool)>,
+}
 
 impl PillProbe {
-    /// An invisible child filling the rows' container, which measures it. It paints after every
-    /// row has measured itself, and asks for another frame when the selected row is not where
-    /// the pill was drawn from (moved, changed or gone).
+    fn new(measured: Rc<RefCell<Measured>>, native: Option<(PillSlot, bool)>) -> Self {
+        Self { measured, native }
+    }
+
+    /// An invisible child filling the rows' container, which measures it. On non-macOS it asks
+    /// for another frame when the selected row is not where the pill was drawn from.
     pub fn container(&self) -> AnyElement {
-        let (probe, check) = (self.0.clone(), self.0.clone());
+        if native_layers::SUPPORTED && self.native.is_some() {
+            return div().absolute().size_0().into_any_element();
+        }
+        let (probe, check) = (self.measured.clone(), self.measured.clone());
         canvas(
             move |bounds, _, _| probe.borrow_mut().origin = Some(bounds.origin),
             move |_, _, window, _| {
@@ -49,9 +59,27 @@ impl PillProbe {
         .into_any_element()
     }
 
-    /// An invisible child filling the selected row, which measures it.
+    /// An invisible child filling the selected row, which measures it (and drives the native
+    /// Core Animation pill layer on macOS).
     pub fn row(&self, key: String) -> AnyElement {
-        let probe = self.0.clone();
+        if native_layers::SUPPORTED {
+            if let Some((slot, animate)) = self.native {
+                return canvas(
+                    |bounds, window, _| (bounds, window.content_mask().bounds),
+                    move |_, (bounds, clip), window, cx| {
+                        native_layers::host(window, cx).update(cx, |host, _| {
+                            host.sync_pill(slot, &key, bounds, clip, animate, window);
+                        });
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .into_any_element();
+            }
+        }
+        let probe = self.measured.clone();
         canvas(
             move |bounds, _, _| record(&probe, key, bounds),
             |_, _, _, _| {},
@@ -65,7 +93,7 @@ impl PillProbe {
 
     /// The row measured since the last render, which this render draws from.
     fn take(&self) -> Option<(String, Rect)> {
-        let mut measured = self.0.borrow_mut();
+        let mut measured = self.measured.borrow_mut();
         let row = measured.row.take();
         measured.seen = row.clone();
         row
@@ -102,11 +130,14 @@ impl Default for SelectionPill {
 }
 
 impl SelectionPill {
-    pub fn probe(&self) -> PillProbe {
-        self.probe.clone()
+    /// A probe backed by Core Animation on macOS (zero GPUI animation frames); falls back to the
+    /// GPUI pill on Windows and Linux.
+    pub fn probe_native(&self, slot: PillSlot, animate: bool) -> PillProbe {
+        PillProbe::new(self.probe.measured.clone(), Some((slot, animate)))
     }
 
     /// The pill under the rows, positioned in their container; asks for frames while it moves.
+    /// On macOS with a native slot, Core Animation owns the pill so this returns `None`.
     pub fn render(
         &mut self,
         now: f64,
@@ -135,5 +166,24 @@ impl SelectionPill {
                 .opacity(opacity as f32)
                 .into_any_element(),
         )
+    }
+
+    /// Renders the GPUI pill only when Core Animation isn't handling `slot`.
+    pub fn render_or_native(
+        &mut self,
+        slot: PillSlot,
+        has_active: bool,
+        now: f64,
+        window: &mut Window,
+        cx: &mut gpui_kit::App,
+        reduced: bool,
+    ) -> Option<AnyElement> {
+        if native_layers::SUPPORTED {
+            if !has_active {
+                native_layers::host(window, cx).update(cx, |host, _| host.clear_pill(slot));
+            }
+            return None;
+        }
+        self.render(now, window, reduced)
     }
 }

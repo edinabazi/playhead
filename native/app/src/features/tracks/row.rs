@@ -245,10 +245,12 @@ impl TrackRow {
             .gap(px(theme::SPACE_6))
             .text_color(theme::muted())
             .child(
-                FavoriteHeart::new("favorite", self.favorite).on_click(Self::action(
-                    &self.list,
-                    RowAction::ToggleFavorite(self.track.id.clone()),
-                )),
+                FavoriteHeart::new("favorite", self.favorite)
+                    .in_list()
+                    .on_click(Self::action(
+                        &self.list,
+                        RowAction::ToggleFavorite(self.track.id.clone()),
+                    )),
             )
             .child(menu_trigger(menu_list, menu_state))
     }
@@ -283,7 +285,12 @@ impl RenderOnce for TrackRow {
             .rounded(px(theme::RADIUS_SM))
             .when(dim_non_match, |row| row.opacity(0.55))
             .when(self.selected, |row| row.bg(theme::wash_tint()))
-            .when(!self.selected, crate::window::native_layers::row_hover)
+            .when(!self.selected, |row| {
+                crate::window::native_layers::row_hover(
+                    row,
+                    crate::window::native_layers::HoverScope::TrackList,
+                )
+            })
             .when(full_match, |row| {
                 row.child(
                     div()
@@ -359,42 +366,51 @@ fn menu_owner(state: &RowMenuState) -> SharedString {
 fn menu_trigger(list: Entity<TrackList>, state: RowMenuState) -> impl IntoElement {
     let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let probe = bounds.clone();
+    let group = SharedString::from(format!("row-menu-{}", state.track_id));
+    let mut trigger = div()
+        .id("row-menu")
+        .relative()
+        .flex()
+        .size(px(MENU_TRIGGER))
+        .rounded(px(theme::RADIUS_XS))
+        .items_center()
+        .justify_center();
+    if crate::window::native_layers::SUPPORTED {
+        trigger = crate::window::native_layers::control_hover(
+            trigger,
+            crate::window::native_layers::HoverScope::TrackList,
+            theme::RADIUS_XS,
+        )
+        .child(icon(Icon::Ellipsis, 18.0, theme::muted()));
+    } else {
+        trigger = trigger.group(group.clone()).child(
+            icon(Icon::Ellipsis, 18.0, theme::muted())
+                .group_hover(group, |style| style.text_color(theme::ink())),
+        );
+    }
     div()
         .on_children_prepainted(move |children, _, _| {
             if let Some(child) = children.first() {
                 probe.set(*child);
             }
         })
-        .child(
-            div()
-                .id("row-menu")
-                .group("row-menu")
-                .flex()
-                .size(px(MENU_TRIGGER))
-                .items_center()
-                .justify_center()
-                .child(
-                    icon(Icon::Ellipsis, 18.0, theme::muted())
-                        .group_hover("row-menu", |style| style.text_color(theme::ink())),
-                )
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    let (list, state) = (list.clone(), state.clone());
-                    let placement = Placement::Below {
-                        trigger: bounds.get(),
-                        align: Align::Right,
-                        gap: 8.0,
-                    };
-                    menu::toggle(
-                        menu_owner(&state),
-                        placement,
-                        MenuMotion::None,
-                        move |cx| row_menu::spec(&list, &state, cx),
-                        window,
-                        cx,
-                    );
-                }),
-        )
+        .child(trigger.on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            let (list, state) = (list.clone(), state.clone());
+            let placement = Placement::Below {
+                trigger: bounds.get(),
+                align: Align::Right,
+                gap: 8.0,
+            };
+            menu::toggle(
+                menu_owner(&state),
+                placement,
+                MenuMotion::None,
+                move |cx| row_menu::spec(&list, &state, cx),
+                window,
+                cx,
+            );
+        }))
 }
 
 /// Long enough for the slower of the swap's parts to finish.

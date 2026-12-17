@@ -146,7 +146,7 @@ impl LibraryBrowser {
         Some(
             div()
                 .id(SharedString::from(format!("collection-{id}")))
-                .group("collection-row")
+                .relative()
                 .w_full()
                 .flex()
                 .items_center()
@@ -155,7 +155,10 @@ impl LibraryBrowser {
                 .rounded(px(theme::RADIUS_SM))
                 .when(selected, |row| row.bg(theme::wash_tint()))
                 .when(!selected, |row| {
-                    row.hover(|style| style.bg(theme::hover_tint()))
+                    crate::window::native_layers::row_hover(
+                        row,
+                        crate::window::native_layers::HoverScope::Browser,
+                    )
                 })
                 .child(
                     div()
@@ -222,7 +225,15 @@ impl Render for LibraryBrowser {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The app draws this view cached, which lays its root out on its own rather than as a
         // flex child, so the list sits in a column that fills the slot and keeps its margins.
-        div().flex().flex_col().size_full().min_h_0().child(
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_h_0()
+            .child(crate::window::native_layers::begin_hover_scope(
+                crate::window::native_layers::HoverScope::Browser,
+            ))
+            .child(
             uniform_list(
                 "library-browser",
                 self.len(),

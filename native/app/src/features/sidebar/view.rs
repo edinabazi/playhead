@@ -161,6 +161,9 @@ impl Render for Sidebar {
         });
         // The queue takes the groups' place under the same header (`QueueSidebar.tsx`).
         if queue_open {
+            crate::window::native_layers::host(window, cx).update(cx, |host, _| {
+                host.clear_pill(crate::window::native_layers::PillSlot::Sidebar);
+            });
             return div()
                 .flex()
                 .flex_col()
@@ -185,13 +188,16 @@ impl Render for Sidebar {
             .unwrap_or_else(|| self.saved_order(cx));
         let show_soundcloud = library.read(cx).shell().settings.soundcloud.enabled
             && self.integrations.read(cx).soundcloud().connected;
+        let reduced = motion::reduced(cx);
         let context = GroupContext {
             sidebar: sidebar.clone(),
             library,
             integrations: self.integrations.clone(),
             dragged: self.dragged_group,
             disclosures: self.disclosures.clone(),
-            pill: self.pill.probe(),
+            pill: self
+                .pill
+                .probe_native(crate::window::native_layers::PillSlot::Sidebar, !reduced),
         };
         let groups = order
             .into_iter()
@@ -199,7 +205,15 @@ impl Render for Sidebar {
             .map(|id| groups::render(id, self.is_collapsed(id), &context, cx))
             .collect::<Vec<_>>();
         let probe = context.pill.container();
-        let pill = self.pill.render(motion::now(), window, motion::reduced(cx));
+        let has_active = context.library.read(cx).shell().selected_source.is_some();
+        let pill = self.pill.render_or_native(
+            crate::window::native_layers::PillSlot::Sidebar,
+            has_active,
+            motion::now(),
+            window,
+            cx,
+            reduced,
+        );
         let update_footer = match self.updater.read(cx).status().clone() {
             UpdateStatus::Downloading { version, progress } => Some(
                 no_drag(div())
@@ -248,6 +262,9 @@ impl Render for Sidebar {
             .flex()
             .flex_col()
             .size_full()
+            .child(crate::window::native_layers::begin_hover_scope(
+                crate::window::native_layers::HoverScope::Sidebar,
+            ))
             .child(header)
             .child(
                 div()

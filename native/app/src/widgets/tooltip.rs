@@ -153,7 +153,7 @@ impl Render for TooltipView {
             .blur_radius(px(theme::SHADOW_OVERLAY_BLUR / 2.0))])
             .child(text)
             .child(tooltip_bounds());
-        let pill = if motion::reduced(cx) {
+        let pill = if motion::reduced(cx) || crate::window::native_layers::SUPPORTED {
             pill.into_any_element()
         } else {
             motion::together(
@@ -181,10 +181,26 @@ impl Render for TooltipView {
 /// open. With `hides_on_press` (buttons that open a dialog) it stays away after a click until
 /// the pointer leaves. A measuring layer is added behind the element's children.
 pub fn tooltip<E>(
+    element: E,
+    text: impl Into<SharedString>,
+    placement: (Side, f32),
+    hides_on_press: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> E
+where
+    E: StatefulInteractiveElement + ParentElement + Styled,
+{
+    tooltip_with_delay(element, text, placement, hides_on_press, DELAY, window, cx)
+}
+
+/// Like [`tooltip`], with a custom hover delay (e.g. a longer delay for dense list rows).
+pub fn tooltip_with_delay<E>(
     mut element: E,
     text: impl Into<SharedString>,
     (side, offset): (Side, f32),
     hides_on_press: bool,
+    delay: Duration,
     window: &mut Window,
     cx: &mut App,
 ) -> E
@@ -246,7 +262,7 @@ where
             })
             .into()
         })
-        .tooltip_show_delay(DELAY)
+        .tooltip_show_delay(delay)
 }
 
 /// [`tooltip`] for a label that never changes while shown, where no window is at hand.

@@ -100,6 +100,12 @@ pub struct Player {
 }
 
 impl Player {
+    /// Last prepainted height of the player section, so modal overlays can keep `Player` cached
+    /// without re-laying out its tree on every dialog redraw.
+    pub fn measured_height(&self) -> f32 {
+        f32::from(self.section.get().size.height)
+    }
+
     pub fn new(
         library: Entity<LibraryStore>,
         playback: Entity<PlaybackStore>,

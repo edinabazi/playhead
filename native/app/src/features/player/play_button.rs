@@ -120,35 +120,55 @@ pub fn play_button(
             crate::widgets::tooltip::component_tooltip(label, window, cx)
         });
     if enabled {
-        let set = |f: fn(&mut PlayState)| {
+        let set = |f: fn(&mut PlayState) -> bool| {
             let state = state.clone();
             move |cx: &mut App| {
                 state.update(cx, |state, cx| {
-                    f(state);
-                    cx.notify();
+                    if f(state) {
+                        cx.notify();
+                    }
                 })
             }
         };
         let (enter, leave) = (
-            set(|s| s.press.hovered = true),
             set(|s| {
+                let changed = !s.press.hovered;
+                s.press.hovered = true;
+                changed
+            }),
+            set(|s| {
+                let mut changed = s.press.hovered;
                 s.press.hovered = false;
-                if !s.press.pressed {
+                if !s.press.pressed && s.icon_hovered {
                     s.icon_hovered = false;
+                    changed = true;
                 }
+                changed
             }),
         );
         let (down, up) = (
-            set(|s| s.press.pressed = true),
             set(|s| {
+                let changed = !s.press.pressed;
+                s.press.pressed = true;
+                changed
+            }),
+            set(|s| {
+                if !s.press.pressed {
+                    return false;
+                }
                 s.press.pressed = false;
                 s.press.hovered = true;
+                true
             }),
         );
         let up_out = set(|s| {
+            if !s.press.pressed && !s.press.hovered && !s.icon_hovered {
+                return false;
+            }
             s.press.pressed = false;
             s.press.hovered = false;
             s.icon_hovered = false;
+            true
         });
         button = button
             .on_hover(move |hovered, _, cx| if *hovered { enter(cx) } else { leave(cx) })
@@ -204,8 +224,10 @@ fn icon(
         .when(enabled, |icon| {
             icon.on_hover(move |hovered, _, cx| {
                 hover.update(cx, |state, cx| {
-                    state.icon_hovered = *hovered;
-                    cx.notify();
+                    if state.icon_hovered != *hovered {
+                        state.icon_hovered = *hovered;
+                        cx.notify();
+                    }
                 })
             })
         })
