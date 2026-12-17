@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.0.0
+
+Playhead 1.0 is the first stable release of the native app for macOS, Windows and Linux.
+
+> **Upgrading from 0.4?** Playhead backs up your library before importing your playlists, favorites, cue points and saved BPM analysis. You may need to reconnect SoundCloud and Last.fm in Settings.
+
+### Listening
+
+- **Gapless playback** keeps continuous albums and live sets flowing between local tracks. Playhead prepares the next waveform in advance and trims extra padding from AAC files.
+- **ListenBrainz** can share what’s playing and scrobble your listens. If you go offline, Playhead retries when you reconnect. You can also use your own server.
+- Open audio files directly from your file manager and check the signal path from the player. Windows users can enable WASAPI Exclusive for compatible devices.
+
+### Library and cue points
+
+- Combine groups of rules in **Smart Playlists** to match several genres alongside filters such as BPM or year.
+- Enter multiple start or end marker names separated by commas. Playhead uses the first matching cue point in track order.
+- Imports from djay Pro preserve hot cue slots. You can remove cue points from a single track’s context menu or clear them across your library in Settings › Data. Both actions ask for confirmation.
+
+### Interface and performance
+
+- Hide **Like** and **More options** in the column chooser, or adjust the tooltip delay in Settings › Appearance.
+- Playhead uses less CPU during playback, while hovering over tracks and when switching between Settings panels.
+- Fixed waveform flicker on macOS, player layout shifts behind dialogs and incorrect shortcut symbols on Linux. The audio output menu now stays open while scanning the network.
+
 ## 1.0.0-beta.13
 
 This is the final release candidate for Playhead 1.0. Please [report any upgrade issues](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) and include your previous version and operating system.

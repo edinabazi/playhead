@@ -120,18 +120,18 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
                 switch(
                     "beta-updates",
                     "Receive beta updates",
-                    "Try pre-release builds early. Windows and Linux builds are still being tested",
+                    "Try new versions before their stable release",
                     general.beta_updates,
                     toggle(cx, |s, on| s.general.beta_updates = on),
                 )
                 .also("beta prerelease channel updates"),
                 Item::new(
                     "Report a bug",
-                    "Spotted something off? Every report gets 1.0 stable sooner",
+                    "Open a GitHub issue with your version and system filled in",
                     row(
                         text(
                             "Report a bug",
-                            "Spotted something off? Every report gets 1.0 stable sooner",
+                            "Open a GitHub issue with your version and system filled in",
                         ),
                         Some(
                             Button::new("report-bug", "Report a bug")
