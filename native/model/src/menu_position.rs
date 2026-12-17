@@ -59,7 +59,8 @@ pub fn column_menu(
     let below = window_height - bottom - GAP - EDGE;
     let above = top - GAP - EDGE;
     let opens_above = below < 280.0 && above > below;
-    let max_height = (if opens_above { above } else { below }).clamp(160.0, 520.0);
+    // Let the row buttons and resets fit without scrolling when the window has room.
+    let max_height = (if opens_above { above } else { below }).max(160.0);
     let height = height.min(max_height);
     let left = (right - WIDTH).min(window_width - WIDTH - EDGE).max(EDGE);
     let y = if opens_above {
@@ -83,7 +84,11 @@ mod tests {
         );
         assert_eq!(
             column_menu((960.0, 600.0, 628.0), 480.0, window),
-            (712.0, 112.0, true, 520.0)
+            (712.0, 112.0, true, 580.0)
+        );
+        assert_eq!(
+            column_menu((960.0, 250.0, 278.0), 610.0, (1000.0, 980.0)),
+            (712.0, 286.0, false, 682.0)
         );
     }
 

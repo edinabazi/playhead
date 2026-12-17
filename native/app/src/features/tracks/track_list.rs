@@ -424,6 +424,12 @@ impl TrackList {
                     HeaderAction::ToggleColumn(column) => {
                         track_list::toggle_column(settings, column)
                     }
+                    HeaderAction::ToggleLikeButton => {
+                        settings.show_like_button = !settings.show_like_button;
+                    }
+                    HeaderAction::ToggleMenuButton => {
+                        settings.show_menu_button = !settings.show_menu_button;
+                    }
                     HeaderAction::ResetColumns => track_list::reset_columns(settings),
                     HeaderAction::CycleHarmonicMatch => {}
                 }
@@ -568,10 +574,11 @@ impl Render for TrackList {
                             menu.track_id = track.id.clone();
                             menu.file_actions = !track.is_remote();
                             menu.is_soundcloud = track.is_soundcloud();
-                            let favorite = library.is_favorite(&track.id)
-                                || (sc_like_sync
-                                    && track.is_soundcloud()
-                                    && integrations.is_soundcloud_liked(&track.id));
+                            let favorite = layout.show_like_button
+                                && (library.is_favorite(&track.id)
+                                    || (sc_like_sync
+                                        && track.is_soundcloud()
+                                        && integrations.is_soundcloud_liked(&track.id)));
                             let drop_edge = this
                                 .drop_target
                                 .as_ref()

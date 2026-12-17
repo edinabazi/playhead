@@ -65,6 +65,10 @@ pub struct TrackListSort {
 #[serde(rename_all = "camelCase", default)]
 pub struct TrackListSettings {
     pub columns: Vec<String>,
+    #[serde(skip_serializing_if = "super::app::is_true")]
+    pub show_like_button: bool,
+    #[serde(skip_serializing_if = "super::app::is_true")]
+    pub show_menu_button: bool,
     pub sort: Option<TrackListSort>,
     #[serde(
         skip_serializing_if = "BTreeMap::is_empty",
@@ -79,6 +83,8 @@ impl Default for TrackListSettings {
     fn default() -> Self {
         Self {
             columns: vec!["title".into(), "duration".into()],
+            show_like_button: true,
+            show_menu_button: true,
             sort: None,
             widths: BTreeMap::new(),
             extra: Extra::new(),

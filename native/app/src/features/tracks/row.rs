@@ -234,25 +234,28 @@ impl TrackRow {
             .child(text)
     }
 
-    fn actions_cell(&self) -> impl IntoElement {
-        let menu_state = self.menu.clone();
-        let menu_list = self.list.clone();
-        self.layout
-            .actions_cell()
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap(px(theme::SPACE_6))
-            .text_color(theme::muted())
-            .child(
-                FavoriteHeart::new("favorite", self.favorite)
-                    .in_list()
-                    .on_click(Self::action(
-                        &self.list,
-                        RowAction::ToggleFavorite(self.track.id.clone()),
-                    )),
-            )
-            .child(menu_trigger(menu_list, menu_state))
+    fn actions_cell(&self) -> Option<impl IntoElement> {
+        let cell = self.layout.actions_cell()?;
+        Some(
+            cell.flex()
+                .items_center()
+                .justify_end()
+                .gap(px(theme::SPACE_6))
+                .text_color(theme::muted())
+                .when(self.layout.show_like_button, |cell| {
+                    cell.child(
+                        FavoriteHeart::new("favorite", self.favorite)
+                            .in_list()
+                            .on_click(Self::action(
+                                &self.list,
+                                RowAction::ToggleFavorite(self.track.id.clone()),
+                            )),
+                    )
+                })
+                .when(self.layout.show_menu_button, |cell| {
+                    cell.child(menu_trigger(self.list.clone(), self.menu.clone()))
+                }),
+        )
     }
 }
 
@@ -311,7 +314,7 @@ impl RenderOnce for TrackRow {
                     self.text_cell(*column, *width).into_any_element()
                 }
             }))
-            .child(self.actions_cell())
+            .children(self.actions_cell())
             .when_some(reorder_list, |row, list| {
                 let id = self.track.id.clone();
                 row.on_drag_move(reorder::on_move(id.clone(), list.clone()))

@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, prelude::*, px, App, Bounds, Entity, IntoElement, MouseButton, Pixels, RenderOnce,
+    div, prelude::*, px, App, Bounds, Div, Entity, IntoElement, MouseButton, Pixels, RenderOnce,
     SharedString, Styled, Window,
 };
 use playhead_model::harmonic::{HarmonicMatchMode, HarmonicTarget};
@@ -29,6 +29,8 @@ pub enum HeaderAction {
     Sort(TrackColumn),
     ClearSort,
     ToggleColumn(TrackColumn),
+    ToggleLikeButton,
+    ToggleMenuButton,
     ResetColumns,
     CycleHarmonicMatch,
 }
@@ -104,7 +106,25 @@ fn columns_menu(list: &Entity<TrackList>, cx: &App) -> MenuSpec {
             .keep_open(),
         );
     }
-    menu = menu.separator();
+    menu = menu
+        .separator()
+        .label("Row buttons", None)
+        .item(
+            action(list, Icon::Heart, "Like", HeaderAction::ToggleLikeButton)
+                .checked(settings.show_like_button)
+                .keep_open(),
+        )
+        .item(
+            action(
+                list,
+                Icon::Ellipsis,
+                "More options",
+                HeaderAction::ToggleMenuButton,
+            )
+            .checked(settings.show_menu_button)
+            .keep_open(),
+        )
+        .separator();
     if settings.sort.is_some() {
         menu = menu.item(action(
             list,
@@ -142,7 +162,7 @@ fn open_columns_menu(
 }
 
 impl TrackListHeader {
-    fn column(&self, column: TrackColumn, width: Option<f32>) -> impl IntoElement {
+    fn column(&self, column: TrackColumn, width: Option<f32>) -> Div {
         let direction = track_list::sort_direction(&self.settings, column);
         let arrow = match direction {
             Some(SortDirection::Asc) => Icon::ArrowUp,
@@ -210,10 +230,39 @@ impl TrackListHeader {
 impl RenderOnce for TrackListHeader {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let trigger = Rc::new(Cell::new(Bounds::<Pixels>::default()));
-        let (menu_list, menu_trigger) = (self.list.clone(), trigger.clone());
         let (context_list, context_trigger) = (self.list.clone(), trigger.clone());
         let open = menu::is_open(MENU, cx);
-        let columns = self.layout.columns.clone();
+        let columns = &self.layout.columns;
+        // The Title column always has room for the header tools, even at minimum width.
+        let compact = !self.layout.show_like_button || !self.layout.show_menu_button;
+        let controls = || {
+            let (menu_list, menu_trigger) = (self.list.clone(), trigger.clone());
+            let trigger = trigger.clone();
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(theme::SPACE_1))
+                .child(
+                    harmonic_match_button(self.harmonic_mode, self.harmonic_target.as_ref())
+                        .on_click(run(&self.list, HeaderAction::CycleHarmonicMatch)),
+                )
+                .child(
+                    div()
+                        .on_children_prepainted(move |children, _, _| {
+                            if let Some(button) = children.first() {
+                                trigger.set(*button);
+                            }
+                        })
+                        .child(columns_button(open).mr(px(-COLUMNS_BLEED)).on_click(
+                            move |_, window, cx| {
+                                cx.stop_propagation();
+                                open_columns_menu(&menu_list, menu_trigger.get(), true, window, cx);
+                            },
+                        )),
+                )
+        };
         div()
             .flex()
             .flex_none()
@@ -250,43 +299,23 @@ impl RenderOnce for TrackListHeader {
                     .on_click(run(&self.list, HeaderAction::ClearSort))
                     .map(|button| tooltip_fixed(button, "Restore source order", Side::Top, 8.0)),
             )
-            .children(
-                columns
-                    .iter()
-                    .map(|(column, width)| self.column(*column, *width)),
-            )
-            .child(
-                self.layout
-                    .actions_cell()
-                    .flex()
+            .children(columns.iter().map(|(column, width)| {
+                self.column(*column, *width).when(
+                    compact && *column == TrackColumn::Title,
+                    |cell| {
+                        cell.flex()
+                            .items_center()
+                            .justify_between()
+                            .child(controls().mr(px(CELL_GAP)))
+                    },
+                )
+            }))
+            .children(self.layout.actions_cell().map(|cell| {
+                cell.flex()
                     .items_center()
                     .justify_end()
-                    .gap(px(theme::SPACE_1))
-                    .child(
-                        harmonic_match_button(self.harmonic_mode, self.harmonic_target.as_ref())
-                            .on_click(run(&self.list, HeaderAction::CycleHarmonicMatch)),
-                    )
-                    .child(
-                        div()
-                            .on_children_prepainted(move |children, _, _| {
-                                if let Some(button) = children.first() {
-                                    trigger.set(*button);
-                                }
-                            })
-                            .child(columns_button(open).mr(px(-COLUMNS_BLEED)).on_click(
-                                move |_, window, cx| {
-                                    cx.stop_propagation();
-                                    open_columns_menu(
-                                        &menu_list,
-                                        menu_trigger.get(),
-                                        true,
-                                        window,
-                                        cx,
-                                    );
-                                },
-                            )),
-                    ),
-            )
+                    .when(!compact, |cell| cell.child(controls()))
+            }))
             // Right-click opens the same menu at the button (`onContextMenu`).
             .on_mouse_down(MouseButton::Right, move |_, window, cx| {
                 open_columns_menu(&context_list, context_trigger.get(), false, window, cx);

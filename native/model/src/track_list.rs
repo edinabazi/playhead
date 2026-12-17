@@ -237,6 +237,8 @@ pub fn cycle_sort(settings: &mut TrackListSettings, column: TrackColumn) {
 pub fn reset_columns(settings: &mut TrackListSettings) {
     let defaults = TrackListSettings::default();
     settings.columns = defaults.columns;
+    settings.show_like_button = defaults.show_like_button;
+    settings.show_menu_button = defaults.show_menu_button;
     settings.widths.clear();
     let visible = visible_columns(settings);
     if settings
@@ -263,6 +265,30 @@ pub fn sort_direction(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn row_buttons_default_on_and_persist_independently_until_reset() {
+        let mut settings: TrackListSettings =
+            serde_json::from_str(r#"{"columns":["title","artist"]}"#).unwrap();
+        assert!(settings.show_like_button && settings.show_menu_button);
+        cycle_sort(&mut settings, TrackColumn::Title);
+        for (like, menu) in [(true, false), (false, true), (false, false)] {
+            settings.show_like_button = like;
+            settings.show_menu_button = menu;
+            let saved = serde_json::to_string(&settings).unwrap();
+            settings = serde_json::from_str(&saved).unwrap();
+            assert_eq!(
+                (settings.show_like_button, settings.show_menu_button),
+                (like, menu)
+            );
+        }
+        reset_columns(&mut settings);
+        assert!(settings.show_like_button && settings.show_menu_button);
+        assert_eq!(
+            sort_direction(&settings, TrackColumn::Title),
+            Some(crate::settings::SortDirection::Asc)
+        );
+    }
 
     #[test]
     fn columns_keep_canonical_order_and_title() {

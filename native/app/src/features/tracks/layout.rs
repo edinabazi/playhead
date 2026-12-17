@@ -1,5 +1,4 @@
-//! Column widths for the header and rows: the number, the visible columns, and a 64 px actions
-//! cell. The title fills the free space unless resized.
+//! Shared header and row widths. The title fills the free space unless resized.
 
 use gpui_kit::{div, px, Div, Styled};
 use playhead_model::settings::TrackListSettings;
@@ -9,12 +8,13 @@ use crate::theme;
 
 /// The number column; with the gap after it, the design system's 32 px.
 pub const INDEX_WIDTH: f32 = 24.0;
-pub const ACTIONS_WIDTH: f32 = 64.0;
 pub const CELL_GAP: f32 = theme::SPACE_3;
 
 #[derive(Clone)]
 pub struct ColumnLayout {
     pub columns: Vec<(TrackColumn, Option<f32>)>,
+    pub show_like_button: bool,
+    pub show_menu_button: bool,
     /// The title was resized, so the actions cell takes the spare width instead.
     pub title_fixed: bool,
 }
@@ -30,6 +30,8 @@ impl ColumnLayout {
             .any(|(column, width)| *column == TrackColumn::Title && width.is_some());
         Self {
             columns,
+            show_like_button: settings.show_like_button,
+            show_menu_button: settings.show_menu_button,
             title_fixed,
         }
     }
@@ -50,11 +52,17 @@ impl ColumnLayout {
         }
     }
 
-    pub fn actions_cell(&self) -> Div {
-        if self.title_fixed {
-            div().flex_1().min_w(px(ACTIONS_WIDTH))
+    /// Omit the whole cell when empty so the gap before it disappears too.
+    pub fn actions_cell(&self) -> Option<Div> {
+        let width = match (self.show_like_button, self.show_menu_button) {
+            (true, true) => 64.0,
+            (false, false) => return None,
+            _ => 28.0,
+        };
+        Some(if self.title_fixed {
+            div().flex_1().min_w(px(width))
         } else {
-            div().flex_none().w(px(ACTIONS_WIDTH))
-        }
+            div().flex_none().w(px(width))
+        })
     }
 }
