@@ -159,13 +159,37 @@ fn cast_menu(playback: &Entity<PlaybackStore>, anchor: Bounds<Pixels>, cx: &App)
     }
 
     let scan_playback = playback.clone();
-    let scan_label = if discovering {
+    menu.separator()
+        .item(scan_item(discovering).on_select(move |_, cx| {
+            scan_playback.update(cx, |p, cx| p.discover_cast_devices(cx));
+        }))
+}
+
+fn scan_item(discovering: bool) -> MenuItem {
+    let label = if discovering {
         "Scanning network…"
     } else {
         "Scan network…"
     };
-    menu.separator()
-        .item(MenuItem::new(Icon::RefreshCw, scan_label).on_select(move |_, cx| {
-            scan_playback.update(cx, |p, cx| p.discover_cast_devices(cx));
-        }))
+    MenuItem::new(Icon::RefreshCw, label)
+        .keep_open()
+        .disabled(discovering)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scanning_keeps_the_output_picker_open_and_prevents_repeat_requests() {
+        let scan = scan_item(false);
+        assert!(scan.keep_open);
+        assert!(!scan.disabled);
+        assert_eq!(scan.label.as_ref(), "Scan network…");
+
+        let scanning = scan_item(true);
+        assert!(scanning.keep_open);
+        assert!(scanning.disabled);
+        assert_eq!(scanning.label.as_ref(), "Scanning network…");
+    }
 }
