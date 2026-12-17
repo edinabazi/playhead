@@ -9,6 +9,7 @@ pub enum AdvancedAction {
     ExportLibraryBackup,
     ImportLibraryBackup,
     ClearPlayHistory,
+    RemoveAllCuePoints,
 }
 
 /// The confirmation a destructive action asks for first.
@@ -19,7 +20,7 @@ pub struct Confirmation {
 }
 
 impl AdvancedAction {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::OpenDataFolder,
         Self::ClearWaveformCache,
         Self::RebuildLibraryIndex,
@@ -27,16 +28,18 @@ impl AdvancedAction {
         Self::ExportLibraryBackup,
         Self::ImportLibraryBackup,
         Self::ClearPlayHistory,
+        Self::RemoveAllCuePoints,
     ];
 
-    /// The order the Advanced pane lists them in: the one that removes something last.
-    pub const LISTED: [Self; 7] = [
+    /// The order the Advanced pane lists them in, with destructive actions last.
+    pub const LISTED: [Self; 8] = [
         Self::OpenDataFolder,
         Self::ClearWaveformCache,
         Self::RebuildLibraryIndex,
         Self::ExportLibraryBackup,
         Self::ImportLibraryBackup,
         Self::ClearPlayHistory,
+        Self::RemoveAllCuePoints,
         Self::ResetAppState,
     ];
 
@@ -50,12 +53,16 @@ impl AdvancedAction {
             Self::ExportLibraryBackup => "Export",
             Self::ImportLibraryBackup => "Import",
             Self::ClearPlayHistory => "Clear",
+            Self::RemoveAllCuePoints => "Remove",
         }
     }
 
     /// Whether it throws something away, so its button is a danger word.
     pub fn is_destructive(self) -> bool {
-        matches!(self, Self::ResetAppState | Self::ClearPlayHistory)
+        matches!(
+            self,
+            Self::ResetAppState | Self::ClearPlayHistory | Self::RemoveAllCuePoints
+        )
     }
 
     pub fn title(self) -> &'static str {
@@ -67,6 +74,7 @@ impl AdvancedAction {
             Self::ExportLibraryBackup => "Export library backup",
             Self::ImportLibraryBackup => "Import library backup",
             Self::ClearPlayHistory => "Clear listening history",
+            Self::RemoveAllCuePoints => "Remove all cue points",
         }
     }
 
@@ -79,6 +87,7 @@ impl AdvancedAction {
             Self::ExportLibraryBackup => "Your library and settings as JSON",
             Self::ImportLibraryBackup => "From an exported Playhead backup",
             Self::ClearPlayHistory => "Recently Played starts empty. Play counts stay",
+            Self::RemoveAllCuePoints => "Includes named markers on every track in your library",
         }
     }
 
@@ -118,6 +127,11 @@ impl AdvancedAction {
                  and Last.fm scrobbles stay.",
                 "Clear History",
             ),
+            Self::RemoveAllCuePoints => confirm(
+                "Remove all cue points?",
+                "This removes every cue point, including named markers, from your entire Playhead library. This can’t be undone.",
+                "Remove All Cue Points",
+            ),
             Self::OpenDataFolder | Self::ExportLibraryBackup => None,
         }
     }
@@ -141,6 +155,7 @@ mod tests {
                 AdvancedAction::ResetAppState,
                 AdvancedAction::ImportLibraryBackup,
                 AdvancedAction::ClearPlayHistory,
+                AdvancedAction::RemoveAllCuePoints,
             ]
         );
     }

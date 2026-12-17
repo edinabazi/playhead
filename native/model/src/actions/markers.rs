@@ -204,9 +204,34 @@ pub fn remove_cue_points(shell: &mut LibraryShell, track_id: &str) -> Change {
     Change::keys(&[ShellKey::TrackMarkers]).with_toast(Toast::message("Cue points removed."))
 }
 
+/// Clear the entire library in one edit, independent of the current source or selection.
+pub fn remove_all_cue_points(shell: &mut LibraryShell) -> Change {
+    if shell.track_markers.values().all(Vec::is_empty) {
+        return Change::none();
+    }
+    shell.track_markers.clear();
+    Change::keys(&[ShellKey::TrackMarkers]).with_toast(Toast::message("All cue points removed."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clearing_the_library_only_removes_cue_points() {
+        let mut shell = LibraryShell::default();
+        shell.favorite_track_ids.push("a".into());
+        shell.track_keys.insert("b".into(), "Cm".into());
+        shell.settings.playback.marker_playback.start_marker = "Intro, Verse".into();
+        let original = shell.clone();
+        set_hot_cue(&mut shell, "a", 1, 10.0);
+        add_marker(&mut shell, "b", 12.0);
+        shell.track_markers.get_mut("b").unwrap()[0].slot = None;
+        let change = remove_all_cue_points(&mut shell);
+        assert_eq!(change.keys, [ShellKey::TrackMarkers]);
+        assert_eq!(shell, original);
+        assert_eq!(remove_all_cue_points(&mut shell), Change::none());
+    }
 
     #[test]
     fn removing_cue_points_only_changes_the_requested_track() {

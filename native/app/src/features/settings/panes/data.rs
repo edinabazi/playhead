@@ -74,6 +74,7 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
                 action(this, OpenDataFolder).also("finder files location"),
                 action(this, ClearWaveformCache).also("cache"),
                 action(this, RebuildLibraryIndex).also("database reindex"),
+                action(this, RemoveAllCuePoints).also("clear delete hot cues markers"),
             ],
         ),
         section(

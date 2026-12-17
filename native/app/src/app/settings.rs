@@ -121,6 +121,18 @@ impl PlayheadApp {
             self.run_advanced(action, window, cx);
             return;
         };
+        let mut description = confirmation.description.to_string();
+        if action == AdvancedAction::RemoveAllCuePoints {
+            let Ok(views) = &self.views else { return };
+            let markers = &views.library.read(cx).shell().track_markers;
+            let count = markers.values().filter(|points| !points.is_empty()).count();
+            if count == 0 {
+                toast(&views.toasts, "No cue points to remove.", Tone::Info, cx);
+                return;
+            }
+            let tracks = playhead_model::format::count(count as u64, "track", "tracks");
+            description = format!("This affects {tracks}. {description}");
+        }
         let app = cx.entity().downgrade();
         let accept = Rc::new(move |_: (), window: &mut Window, cx: &mut App| {
             app.update(cx, |this, cx| this.run_advanced(action, window, cx))
@@ -129,7 +141,7 @@ impl PlayheadApp {
         let dialog = cx.new(|cx| {
             ConfirmDialog::new(
                 confirmation.title,
-                confirmation.description,
+                description,
                 confirmation.action_label,
                 accept,
                 window,
@@ -179,6 +191,11 @@ impl PlayheadApp {
             AdvancedAction::RebuildLibraryIndex => self.rescan_library(window, cx),
             AdvancedAction::ExportLibraryBackup => self.export_backup(window, cx),
             AdvancedAction::ImportLibraryBackup => self.import_backup(window, cx),
+            AdvancedAction::RemoveAllCuePoints => {
+                views.library.update(cx, |library, cx| {
+                    library.update(cx, playhead_model::actions::remove_all_cue_points)
+                });
+            }
             AdvancedAction::ClearPlayHistory => {
                 views
                     .library
