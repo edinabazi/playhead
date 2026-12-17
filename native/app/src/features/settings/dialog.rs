@@ -151,12 +151,12 @@ impl SettingsDialog {
             .clone();
         let marker_start_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("e.g. Breakdown")
+                .placeholder("e.g. Breakdown, Verse")
                 .default_value(saved_markers.start_marker)
         });
         let marker_end_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("e.g. Outro")
+                .placeholder("e.g. Outro, Fade")
                 .default_value(saved_markers.end_marker)
         });
         cx.subscribe_in(&marker_start_input, window, |this, input, event, _, cx| {

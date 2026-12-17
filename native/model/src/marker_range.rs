@@ -29,43 +29,30 @@ impl MarkerRange {
         if !settings.enabled || markers.is_empty() {
             return Self::default();
         }
-        let start_name = settings.start_marker.trim().to_lowercase();
-        let end_name = settings.end_marker.trim().to_lowercase();
-        if start_name.is_empty() && end_name.is_empty() {
-            return Self::default();
-        }
-
-        let start = if start_name.is_empty() {
-            None
-        } else {
+        let earliest = |names: &str, min: f64, max: f64| {
+            let names = names.trim().to_lowercase();
+            if names.is_empty() {
+                return None;
+            }
             markers
                 .iter()
+                .filter(|m| m.time.is_finite() && m.time >= min && m.time <= max)
                 .filter(|m| {
-                    m.time.is_finite()
-                        && m.time >= 0.0
-                        && (duration <= 0.0 || m.time < duration - MIN_END_MARGIN_SECONDS)
-                        && m.label.trim().to_lowercase() == start_name
+                    let label = m.label.trim().to_lowercase();
+                    !label.is_empty() && names.split(',').any(|name| name.trim() == label)
                 })
                 .map(|m| m.time)
                 .reduce(f64::min)
         };
-
-        let end = if end_name.is_empty() {
-            None
+        let limit = if duration > 0.0 {
+            duration
         } else {
-            let min_end = start.map_or(MIN_GAP_SECONDS, |s| s + MIN_GAP_SECONDS);
-            markers
-                .iter()
-                .filter(|m| {
-                    m.time.is_finite()
-                        && m.time >= min_end
-                        && (duration <= 0.0 || m.time <= duration)
-                        && m.label.trim().to_lowercase() == end_name
-                })
-                .map(|m| m.time)
-                .reduce(f64::min)
+            f64::INFINITY
         };
-
+        let start = earliest(&settings.start_marker, 0.0, limit)
+            .filter(|&time| time < limit - MIN_END_MARGIN_SECONDS);
+        let min_end = start.unwrap_or(0.0) + MIN_GAP_SECONDS;
+        let end = earliest(&settings.end_marker, min_end, limit);
         Self { start, end }
     }
 
@@ -194,6 +181,41 @@ mod tests {
         let range = MarkerRange::resolve(&markers, 240.0, &settings(true, "Breakdown", "Outro"));
         assert_eq!(range.start, Some(40.0));
         assert_eq!(range.end, Some(180.0));
+    }
+
+    #[test]
+    fn comma_separated_names_use_track_order_and_skip_invalid_ends() {
+        let markers = [
+            marker("Breakdown", 60.0),
+            marker("  VERSE 1 ", 20.0),
+            marker("Outro", 10.0),
+            marker("Fade", 20.1),
+            marker("Outro", 110.0),
+            marker("Fade", 80.0),
+            marker("", 1.0),
+            marker("Verse", 2.0),
+        ];
+        let prefs = settings(true, "Breakdown, , verse 1, Verse 1,", "outro, FADE");
+        let range = MarkerRange::resolve(&markers, 120.0, &prefs);
+        assert_eq!(range.start, Some(20.0));
+        assert_eq!(range.end, Some(80.0));
+        assert_eq!(
+            MarkerRange::resolve(&markers, 120.0, &settings(true, ", ,", " , ")),
+            MarkerRange::default()
+        );
+    }
+
+    #[test]
+    fn marker_lists_obey_track_bounds_even_with_unknown_duration() {
+        let markers = [marker("Drop", 59.95), marker("End", 70.0)];
+        let prefs = settings(true, "Verse, Drop", "Outro, End");
+        assert_eq!(
+            MarkerRange::resolve(&markers, 60.0, &prefs),
+            MarkerRange::default()
+        );
+        let range = MarkerRange::resolve(&markers, 0.0, &prefs);
+        assert_eq!(range.start, Some(59.95));
+        assert_eq!(range.end, Some(70.0));
     }
 
     #[test]

@@ -15,7 +15,7 @@ use crate::widgets::field::Field;
 const CROSSFADE_WIDTH: f32 = 44.0;
 const MODE_WIDTH: f32 = 62.0;
 const DOUBLE_CLICK_WIDTH: f32 = 74.0;
-const MARKER_FIELD_WIDTH: f32 = 180.0;
+const MARKER_FIELD_WIDTH: f32 = 200.0;
 
 pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<Section> {
     let playback = this.saved(cx).playback.clone();
@@ -102,7 +102,7 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
     let mut markers = vec![switch(
         "marker-playback",
         "Play between markers",
-        "Start tracks at a named marker and skip to the next at another",
+        "Separate marker names with commas. Matching ignores case",
         playback.marker_playback.enabled,
         toggle(cx, |s, on| s.playback.marker_playback.enabled = on),
     )
@@ -111,7 +111,7 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
         markers.push(
             marker_field(
                 "Start marker",
-                "Jump here when a track starts (optional, case-insensitive)",
+                "Start at the first match on each track",
                 &this.marker_start_input,
             )
             .also("intro breakdown cue skip"),
@@ -119,7 +119,7 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
         markers.push(
             marker_field(
                 "End marker",
-                "Advance to the next track here (optional, case-insensitive)",
+                "Skip to the next track at the first match after the start",
                 &this.marker_end_input,
             )
             .also("outro cue skip next"),
