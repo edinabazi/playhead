@@ -283,9 +283,7 @@ impl RenderOnce for TrackRow {
             .rounded(px(theme::RADIUS_SM))
             .when(dim_non_match, |row| row.opacity(0.55))
             .when(self.selected, |row| row.bg(theme::wash_tint()))
-            .when(!self.selected, |row| {
-                row.hover(|style| style.bg(theme::hover_tint()))
-            })
+            .when(!self.selected, crate::window::native_layers::row_hover)
             .when(full_match, |row| {
                 row.child(
                     div()

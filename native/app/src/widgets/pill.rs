@@ -7,12 +7,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    canvas, div, prelude::*, px, AnyElement, App, Bounds, Pixels, Point, Styled, Window,
+    canvas, div, prelude::*, px, AnyElement, Bounds, Pixels, Point, Styled, Window,
 };
 use playhead_model::motion::{Rect, Selection};
 
 use crate::theme;
-use crate::widgets::motion;
 
 #[derive(Default)]
 struct Measured {
@@ -108,12 +107,17 @@ impl SelectionPill {
     }
 
     /// The pill under the rows, positioned in their container; asks for frames while it moves.
-    pub fn render(&mut self, now: f64, window: &mut Window, cx: &App) -> Option<AnyElement> {
+    pub fn render(
+        &mut self,
+        now: f64,
+        window: &mut Window,
+        reduced: bool,
+    ) -> Option<AnyElement> {
         let row = self.probe.take();
         self.motion.track(
             row.as_ref().map(|(key, rect)| (key.as_str(), *rect)),
             now,
-            motion::reduced(cx),
+            reduced,
         );
         if self.motion.is_animating(now) {
             window.request_animation_frame();

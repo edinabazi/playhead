@@ -1,5 +1,5 @@
-//! Native macOS Core Animation (`CALayer`) compositor for high-frequency playback visuals
-//! (the waveform playhead + played/unplayed split, and the 4 track-list now-playing bars).
+//! Native macOS Core Animation (`CALayer`) compositor for the waveform, now-playing bars
+//! and row hover tint. Cached rows keep their hitboxes until the list changes.
 //!
 //! Why: GPUI redraws the entire window into a full-size `CAMetalLayer` on every frame. Moving a
 //! 2 px cursor or 4 tiny bars in GPUI at 60/120 Hz burns ~15–35% CPU, and scrubbing floods the
@@ -83,7 +83,13 @@ pub fn host(window: &mut Window, cx: &mut App) -> Entity<NativeLayerHost> {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{NativeLayerHost, SUPPORTED};
+pub use mac::{row_hover, NativeLayerHost, SUPPORTED};
+
+#[cfg(not(target_os = "macos"))]
+pub fn row_hover(row: gpui_kit::Stateful<gpui_kit::Div>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    use gpui_kit::{InteractiveElement, Styled};
+    row.hover(|style| style.bg(crate::theme::hover_tint()))
+}
 #[cfg(not(target_os = "macos"))]
 pub use stub::{NativeLayerHost, SUPPORTED};
 
@@ -132,6 +138,10 @@ mod stub {
 mod mac {
     use std::ptr;
 
+    use gpui_kit::{
+        canvas, DispatchPhase, Div, Hitbox, HitboxBehavior, HitboxId, MouseExitEvent,
+        MouseMoveEvent, ParentElement, Stateful, Styled,
+    };
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2_app_kit::NSView;
@@ -150,6 +160,7 @@ mod mac {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     use super::*;
+    use crate::theme;
 
     pub const SUPPORTED: bool = true;
 
@@ -236,7 +247,46 @@ mod mac {
         }
     }
 
+    // Hovering a GPUI div invalidates its entire containing view. Keep the hit test in
+    // GPUI (including clipping and occlusion), but move one translucent layer instead.
+    pub fn row_hover(row: Stateful<Div>) -> Stateful<Div> {
+        row.child(
+            canvas(
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                |_, hitbox, window, cx| {
+                    let host = host(window, cx);
+                    let show = move |window: &Window, cx: &mut App| {
+                        if hitbox.is_hovered(window) && !cx.has_active_drag() {
+                            host.update(cx, |h, _| h.show_hover(&hitbox, window));
+                        }
+                    };
+                    show(window, cx);
+                    window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Capture {
+                            show(window, cx);
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+    }
+
+    struct RowHover {
+        layer: Retained<CALayer>,
+        target: Option<(HitboxId, Bounds<Pixels>)>,
+    }
+
+    impl Drop for RowHover {
+        fn drop(&mut self) {
+            self.layer.removeFromSuperlayer();
+        }
+    }
+
     pub struct NativeLayerHost {
+        hover: Option<RowHover>,
+        allow_hover: bool,
         frame_gen: u64,
         allow_native: bool,
         tooltip: Option<Bounds<Pixels>>,
@@ -249,6 +299,8 @@ mod mac {
     impl NativeLayerHost {
         pub(super) fn new() -> Self {
             Self {
+                hover: None,
+                allow_hover: true,
                 frame_gen: 0,
                 allow_native: true,
                 tooltip: None,
@@ -259,6 +311,80 @@ mod mac {
             }
         }
 
+        pub fn allow_row_hover(&mut self) {
+            self.allow_hover = true;
+        }
+
+        fn allows_hover(&self, bounds: Bounds<Pixels>) -> bool {
+            self.allow_hover && !self.tooltip.is_some_and(|tip| tip.intersects(&bounds))
+        }
+
+        fn show_hover(&mut self, hitbox: &Hitbox, window: &Window) {
+            let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+            let target = (hitbox.id, bounds);
+            if bounds.is_empty()
+                || !self.allows_hover(bounds)
+                || self.hover.as_ref().is_some_and(|h| h.target == Some(target))
+            {
+                return;
+            }
+            let Some(parent) = gpui_backing_layer(window) else {
+                return;
+            };
+            with_no_actions(|| {
+                let hover = self.hover.get_or_insert_with(|| {
+                    let layer = CALayer::new();
+                    layer.setCornerRadius(CGFloat::from(theme::RADIUS_SM));
+                    parent.addSublayer(&layer);
+                    RowHover {
+                        layer,
+                        target: None,
+                    }
+                });
+                hover.layer.setFrame(gpui_bounds_to_ca_rect(bounds, &parent));
+                hover.layer.setBackgroundColor(Some(&hsla_to_cgcolor(theme::hover_tint())));
+                hover.layer.setHidden(false);
+                hover.target = Some(target);
+            });
+        }
+
+        fn hide_hover(&mut self) {
+            if let Some(hover) = self.hover.as_mut() {
+                if hover.target.take().is_some() {
+                    with_no_actions(|| hover.layer.setHidden(true));
+                }
+            }
+        }
+
+        // Cached rows keep their hitboxes between frames. Check the live hit test even
+        // when the list didn't paint, e.g. when a dialog covers it or the pointer exits.
+        pub fn finish_hover(host: &Entity<Self>, window: &mut Window, cx: &mut App) {
+            let check = {
+                let host = host.clone();
+                move |window: &Window, cx: &mut App| {
+                    let layers = host.read(cx);
+                    let Some((id, bounds)) = layers.hover.as_ref().and_then(|h| h.target) else {
+                        return;
+                    };
+                    if !id.is_hovered(window) || !layers.allows_hover(bounds) || cx.has_active_drag() {
+                        host.update(cx, |h, _| h.hide_hover());
+                    }
+                }
+            };
+            check(window, cx);
+            window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    check(window, cx);
+                }
+            });
+            let host = host.clone();
+            window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    host.update(cx, |h, _| h.hide_hover());
+                }
+            });
+        }
+
         pub fn begin_frame(&mut self, allow_native: bool) {
             self.frame_gen = self.frame_gen.wrapping_add(1);
             if self.frame_gen == 0 {
@@ -266,6 +392,7 @@ mod mac {
             }
             self.tooltip = None;
             self.allow_native = allow_native;
+            self.allow_hover = allow_native;
             if !self.allowed() {
                 self.hide_all();
             }
@@ -1006,6 +1133,23 @@ mod mac {
     mod tests {
         use super::*;
         use gpui_kit::{point, px, size};
+
+        #[test]
+        fn settings_can_highlight_rows_without_uncovering_playback_layers() {
+            let mut host = NativeLayerHost::new();
+            let row = Bounds::new(point(px(10.), px(40.)), size(px(200.), px(40.)));
+            host.begin_frame(false);
+            assert!(!host.allows_hover(row));
+            host.allow_row_hover();
+            assert!(host.allows_hover(row));
+            assert!(!host.allows_layer(row));
+            host.set_tooltip_bounds(row);
+            assert!(!host.allows_hover(row));
+            host.begin_frame(false);
+            assert!(!host.allows_hover(row));
+            host.begin_frame(true);
+            assert!(host.allows_hover(row));
+        }
 
         #[test]
         fn tooltip_only_displaces_overlapping_layers_in_its_window_and_frame() {

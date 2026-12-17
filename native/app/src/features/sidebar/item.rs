@@ -124,10 +124,12 @@ impl RenderOnce for SidebarItem {
                 Some(pill) => row.child(pill.row(key)),
                 None => row.bg(theme::wash_tint()),
             })
-            .when(!active, |row| row.hover(|style| style.bg(theme::hover_tint())))
+            .when(!active, crate::window::native_layers::row_hover)
             .child(
                 icon(self.icon, 16.0, icon_color)
-                    .group_hover(group.clone(), |s| s.text_color(theme::ink())),
+                    .when(!cfg!(target_os = "macos"), |icon| {
+                        icon.group_hover(group, |s| s.text_color(theme::ink()))
+                    }),
             )
             .child(
                 div()

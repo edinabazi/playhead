@@ -78,6 +78,8 @@ pub struct SettingsDialog {
     /// The transparency while its slider is held: previewed, saved when it is let go.
     pub(super) dragging_transparency: Option<f64>,
     pub(super) pill: SelectionPill,
+    last_switch: Option<f64>,
+    pub(super) instant_switch: bool,
     /// What a scan reads when the dialog opened (formats, ignored folders, folder artwork);
     /// closing with anything else reads every folder again.
     opened_scan: ScanOptions,
@@ -192,6 +194,8 @@ impl SettingsDialog {
             hooks,
             dragging_transparency: None,
             pill: SelectionPill::default(),
+            last_switch: None,
+            instant_switch: false,
             opened_scan,
             outputs_seen: (0, None),
             login_item: LoginItem::Unavailable,
@@ -250,6 +254,31 @@ impl SettingsDialog {
             .split_whitespace()
             .map(str::to_lowercase)
             .collect()
+    }
+
+    pub(super) fn select_category(
+        &mut self,
+        category: SettingsCategory,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let searching = !self.query.read(cx).value().is_empty();
+        if !searching && self.category == category {
+            return;
+        }
+        // When a click interrupts a transition, settle immediately instead of
+        // restarting both the delayed pane fade and the moving selection pill.
+        let now = motion::now();
+        self.instant_switch = self.last_switch.is_some_and(|at| {
+            now - at < SWAP_DELAY + theme::curves::smooth().length(0.0)
+        });
+        self.last_switch = Some(now);
+        self.category = category;
+        if searching {
+            self.clear_query(window, cx);
+        } else {
+            cx.notify();
+        }
     }
 
     pub(super) fn clear_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -362,7 +391,7 @@ impl SettingsDialog {
             .flex_1()
             .min_h_0()
             .child(content);
-        if motion::reduced(cx) {
+        if motion::reduced(cx) || (words.is_empty() && self.instant_switch) {
             return pane.into_any_element();
         }
         let tracks = vec![

@@ -598,8 +598,7 @@ impl PlayheadApp {
 impl Render for PlayheadApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sound_dock = self.sound_dock(window, cx);
-        let allow_native = self.onboarding.is_none()
-            && self.dialogs.is_empty()
+        let overlays_clear = self.onboarding.is_none()
             && !crate::widgets::menu::any_open(cx)
             && !cx.has_active_drag()
             && self.views.as_ref().ok().is_none_or(|views| {
@@ -608,7 +607,14 @@ impl Render for PlayheadApp {
                     && !views.sound_dock.read(cx).is_floating_open()
             });
         let native_host = frame::native_layers::host(window, cx);
-        native_host.update(cx, |host, _| host.begin_frame(allow_native));
+        native_host.update(cx, |host, _| {
+            host.begin_frame(overlays_clear && self.dialogs.is_empty());
+            // Settings owns its own hoverable rows above the occluding backdrop.
+            #[cfg(target_os = "macos")]
+            if overlays_clear && self.dialog_open::<crate::features::settings::SettingsDialog>() {
+                host.allow_row_hover();
+            }
+        });
         let end_host = native_host.clone();
         let transparency = self.app_transparency(cx);
         let sidebar_width = self.sidebar_width;
@@ -774,7 +780,9 @@ impl Render for PlayheadApp {
             .child(
                 canvas(
                     |_, _, _| {},
-                    move |_, _, _, cx| {
+                    move |_, _, _window, cx| {
+                        #[cfg(target_os = "macos")]
+                        frame::native_layers::NativeLayerHost::finish_hover(&end_host, _window, cx);
                         end_host.update(cx, |host, _| host.end_frame());
                     },
                 )

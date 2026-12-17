@@ -20,7 +20,7 @@ use crate::features::queue::{QueueEvent, QueuePanel};
 use crate::stores::{IntegrationsStore, LibraryStore, UpdateStatus, UpdaterStore};
 use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::disclosure::Disclosure;
-use crate::widgets::motion::now;
+use crate::widgets::motion;
 use crate::widgets::{Button, ButtonVariant};
 use crate::window::no_drag;
 
@@ -199,7 +199,7 @@ impl Render for Sidebar {
             .map(|id| groups::render(id, self.is_collapsed(id), &context, cx))
             .collect::<Vec<_>>();
         let probe = context.pill.container();
-        let pill = self.pill.render(now(), window, cx);
+        let pill = self.pill.render(motion::now(), window, motion::reduced(cx));
         let update_footer = match self.updater.read(cx).status().clone() {
             UpdateStatus::Downloading { version, progress } => Some(
                 no_drag(div())

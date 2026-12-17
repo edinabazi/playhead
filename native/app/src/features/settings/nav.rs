@@ -59,15 +59,18 @@ pub fn nav(
             .when(active, |item| {
                 item.child(probe.row(category.label().into()))
             })
-            .when(!active, |item| item.hover(|s| s.bg(theme::hover_tint())))
+            .when(!active, crate::window::native_layers::row_hover)
             .child(icon(category_icon(category), 16.0, ink))
             .child(category.label())
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.category = category;
-                this.clear_query(window, cx);
+                this.select_category(category, window, cx);
             }))
     });
-    let pill = this.pill.render(motion::now(), window, cx);
+    let pill = this.pill.render(
+        motion::now(),
+        window,
+        motion::reduced(cx) || this.instant_switch,
+    );
     let search = div()
         .px(px(theme::SPACE_1))
         .pb(px(theme::SPACE_5))
