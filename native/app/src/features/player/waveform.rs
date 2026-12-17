@@ -259,7 +259,10 @@ struct CachedBarsPaint<'a> {
     sprite_cache: &'a WaveformSpriteCache,
 }
 
-fn paint_cached_bars(params: CachedBarsPaint<'_>, window: &mut Window) -> bool {
+/// Leave the bars in every Metal frame, even when Core Animation moves the cursor.
+/// A tooltip or menu can hide the native layer before Metal presents its next frame.
+/// Return the boundary between the two sprites so the native sweep only paints changes.
+fn paint_cached_bars(params: CachedBarsPaint<'_>, window: &mut Window) -> Option<f32> {
     let CachedBarsPaint {
         bounds,
         waveform,
@@ -272,7 +275,7 @@ fn paint_cached_bars(params: CachedBarsPaint<'_>, window: &mut Window) -> bool {
     let width = f32::from(bounds.size.width).max(BAR_WIDTH);
     let height = f32::from(bounds.size.height);
     if height <= 0.0 {
-        return false;
+        return None;
     }
     let scale = window.scale_factor();
     let ink = hsla_to_bgra(theme::ink());
@@ -298,15 +301,13 @@ fn paint_cached_bars(params: CachedBarsPaint<'_>, window: &mut Window) -> bool {
                 let _ = window.drop_image(old.played);
                 let _ = window.drop_image(old.unplayed);
             }
-            let Some((played, unplayed)) = rasterize_waveform(
+            let (played, unplayed) = rasterize_waveform(
                 waveform,
                 (width, height, scale),
                 duration,
                 marker_range,
                 (ink, unplayed_color),
-            ) else {
-                return false;
-            };
+            )?;
             *slot = Some(CachedWaveform {
                 key,
                 played: played.clone(),
@@ -334,9 +335,11 @@ fn paint_cached_bars(params: CachedBarsPaint<'_>, window: &mut Window) -> bool {
     if split_x > 0.0 {
         let clip = Bounds::new(bounds.origin, size(px(split_x), bounds.size.height))
             .intersect(&parent_mask);
-        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-            let _ = window.paint_image(bounds, bounds, Corners::default(), played, 0, false);
-        });
+        window
+            .with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                window.paint_image(bounds, bounds, Corners::default(), played, 0, false)
+            })
+            .ok()?;
     }
     if split_x < width {
         let clip = Bounds::new(
@@ -344,12 +347,19 @@ fn paint_cached_bars(params: CachedBarsPaint<'_>, window: &mut Window) -> bool {
             size(px(width - split_x), bounds.size.height),
         )
         .intersect(&parent_mask);
-        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-            let _ = window.paint_image(bounds, bounds, Corners::default(), unplayed, 0, false);
-        });
+        window
+            .with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                window.paint_image(bounds, bounds, Corners::default(), unplayed, 0, false)
+            })
+            .ok()?;
     }
 
-    let cursor = played_until.min(width - CURSOR_WIDTH).max(0.0);
+    Some(split_x)
+}
+
+fn paint_cursor(bounds: Bounds<Pixels>, progress: f32, window: &mut Window) {
+    let width = f32::from(bounds.size.width);
+    let cursor = (progress * width).min(width - CURSOR_WIDTH).max(0.0);
     window.paint_quad(
         fill(
             Bounds::new(
@@ -360,7 +370,6 @@ fn paint_cached_bars(params: CachedBarsPaint<'_>, window: &mut Window) -> bool {
         )
         .corner_radii(px(BAR_RADIUS)),
     );
-    true
 }
 
 /// `front` is where a new waveform's sweep has reached (`sweep::front`): columns it has passed
@@ -518,12 +527,29 @@ impl RenderOnce for WaveformStrip {
                     },
                     move |bounds, _, window, cx| {
                         let settled = front >= 1.0 + sweep::SOFT;
-                        let painted_native = settled
+                        let backing_split = if settled {
+                            paint_cached_bars(
+                                CachedBarsPaint {
+                                    bounds,
+                                    waveform: &waveform,
+                                    track_id: paint_track_id.as_deref(),
+                                    progress,
+                                    duration,
+                                    marker_range,
+                                    sprite_cache: &sprite_cache,
+                                },
+                                window,
+                            )
+                        } else {
+                            None
+                        };
+                        let painted_native = backing_split.is_some()
                             && allow_native
                             && paint_native.update(cx, |host, _| {
                                 host.sync_waveform(
                                     WaveformLayerSpec {
                                         bounds,
+                                        backing_split,
                                         scale: window.scale_factor(),
                                         track_id: paint_track_id.as_deref(),
                                         waveform: &waveform,
@@ -550,21 +576,7 @@ impl RenderOnce for WaveformStrip {
                         if using_native.replace(painted_native) != painted_native {
                             window.request_animation_frame();
                         }
-                        if !painted_native
-                            && (!settled
-                                || !paint_cached_bars(
-                                    CachedBarsPaint {
-                                        bounds,
-                                        waveform: &waveform,
-                                        track_id: paint_track_id.as_deref(),
-                                        progress,
-                                        duration,
-                                        marker_range,
-                                        sprite_cache: &sprite_cache,
-                                    },
-                                    window,
-                                ))
-                        {
+                        if backing_split.is_none() {
                             paint_bars(
                                 bounds,
                                 &waveform,
@@ -574,6 +586,8 @@ impl RenderOnce for WaveformStrip {
                                 marker_range,
                                 window,
                             );
+                        } else if !painted_native {
+                            paint_cursor(bounds, progress, window);
                         }
                         let move_drag = move_drag.clone();
                         let move_scrub = move_scrub.clone();

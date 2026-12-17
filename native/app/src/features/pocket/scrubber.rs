@@ -162,6 +162,7 @@ impl RenderOnce for Scrubber {
                                 host.sync_waveform(
                                     WaveformLayerSpec {
                                         bounds,
+                                        backing_split: None,
                                         scale: window.scale_factor(),
                                         track_id: paint_track_id.as_deref(),
                                         waveform,

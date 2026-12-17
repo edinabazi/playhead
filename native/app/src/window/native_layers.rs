@@ -1,5 +1,7 @@
 //! Native macOS Core Animation (`CALayer`) compositor for the waveform, now-playing bars
 //! and row hover tint. Cached rows keep their hitboxes until the list changes.
+//! The main player keeps the last complete waveform in Metal. Core Animation draws
+//! just the cursor and bars crossed between frames, so hiding it never clears the strip.
 //!
 //! Why: GPUI redraws the entire window into a full-size `CAMetalLayer` on every frame. Moving a
 //! 2 px cursor or 4 tiny bars in GPUI at 60/120 Hz burns ~15–35% CPU, and scrubbing floods the
@@ -37,6 +39,8 @@ use playhead_model::waveform::Waveform;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub struct WaveformLayerSpec<'a> {
     pub bounds: Bounds<Pixels>,
+    /// Played width already drawn into Metal. The pocket player has no backing sprites.
+    pub backing_split: Option<f32>,
     pub scale: f32,
     pub track_id: Option<&'a str>,
     pub waveform: &'a Arc<Waveform>,
@@ -302,6 +306,7 @@ mod mac {
         unplayed: Retained<CALayer>,
         played_clip: Retained<CALayer>,
         played: Retained<CALayer>,
+        backing_split: Option<f64>,
         cursor: Retained<CALayer>,
         image_key: Option<WaveformImageKey>,
         brand_bgra: Option<[u8; 4]>,
@@ -1301,17 +1306,15 @@ mod mac {
                 wf.root.setHidden(false);
                 wf.visible = true;
 
-                let local_rect = CGRect::new(
-                    CGPoint::new(0.0, 0.0),
-                    CGSize::new(width_f64, height_f64),
-                );
                 if size_changed || new_images.is_some() {
-                    wf.unplayed.setFrame(local_rect);
-                    wf.played.setFrame(local_rect);
                     wf.width = width_f64;
                     wf.height = height_f64;
                     wf.cursor_width = cursor_w;
                     wf.anim = None;
+                }
+                let split = spec.backing_split.map(|x| f64::from(x).clamp(0.0, width_f64));
+                if size_changed || wf.backing_split != split {
+                    wf.set_backing_split(split);
                 }
                 if let Some((played_img, unplayed_img)) = new_images {
                     let scale = CGFloat::from(spec.scale);
@@ -1342,6 +1345,10 @@ mod mac {
                 let live_x = progress * width_f64;
                 let max_cursor = (width_f64 - cursor_w).max(0.0);
 
+                if split.is_some() && !wf.unplayed.isHidden() {
+                    // Metal caught up with the previous backwards scrub.
+                    wf.unplayed.setHidden(true);
+                }
                 if spec.playing && !spec.scrubbing && spec.duration > 0.0 && spec.advancing > 0.0 {
                     let now_media = CACurrentMediaTime();
                     let keep_existing = wf.anim.is_some_and(|a| {
@@ -1386,6 +1393,7 @@ mod mac {
             let h = wf.height;
             let cw = wf.cursor_width;
             with_no_actions(|| {
+                wf.preview_backward_scrub(x);
                 wf.set_static_x(x, h, cw, max_cursor);
             });
             true
@@ -1485,6 +1493,7 @@ mod mac {
                 unplayed,
                 played_clip,
                 played,
+                backing_split: None,
                 cursor,
                 image_key: None,
                 brand_bgra: None,
@@ -1493,6 +1502,44 @@ mod mac {
                 cursor_width: 2.0,
                 visible: false,
                 anim: None,
+            }
+        }
+
+        // Crop the image and its frame together. Painting a second full copy on top of
+        // Metal would darken antialiased edges whenever the native layer reappears.
+        fn set_bar_span(&self, layer: &CALayer, left: f64, right: f64) {
+            if left >= right {
+                layer.setHidden(true);
+                return;
+            }
+            let width = right - left;
+            layer.setContentsRect(CGRect::new(
+                CGPoint::new(left / self.width, 0.0),
+                CGSize::new(width / self.width, 1.0),
+            ));
+            layer.setFrame(CGRect::new(
+                CGPoint::new(left, 0.0),
+                CGSize::new(width, self.height),
+            ));
+            layer.setHidden(false);
+        }
+
+        fn set_backing_split(&mut self, split: Option<f64>) {
+            self.backing_split = split;
+            // The animated played_clip supplies the right edge of the moving span.
+            self.set_bar_span(&self.played, split.unwrap_or(0.0), self.width);
+            if split.is_some() {
+                self.unplayed.setHidden(true);
+            } else {
+                self.set_bar_span(&self.unplayed, 0.0, self.width);
+            }
+        }
+
+        fn preview_backward_scrub(&self, x: f64) {
+            // Drag updates arrive between Metal frames. Undo only the played bars the
+            // pointer has crossed since the last frame, leaving the rest untouched.
+            if let Some(split) = self.backing_split {
+                self.set_bar_span(&self.unplayed, x, split);
             }
         }
 
@@ -1913,6 +1960,40 @@ mod mac {
     mod tests {
         use super::*;
         use gpui_kit::{point, px, size};
+
+        #[test]
+        fn native_waveform_only_covers_progress_since_the_last_metal_frame() {
+            let parent = CALayer::new();
+            let mut wave = WaveformLayers::attach(&parent);
+            wave.width = 400.0;
+            wave.height = 60.0;
+            wave.set_backing_split(Some(100.0));
+            wave.set_static_x(130.0, 60.0, 2.0, 398.0);
+            assert!(wave.unplayed.isHidden());
+            assert_eq!(wave.played.frame().origin.x, 100.0);
+            assert_eq!(wave.played.contentsRect().origin.x, 0.25);
+            assert_eq!(wave.played.contentsRect().size.width, 0.75);
+            assert_eq!(wave.played_clip.bounds().size.width, 130.0);
+
+            // Scrubbing backwards only undoes the newly unplayed span.
+            wave.preview_backward_scrub(40.0);
+            assert!(!wave.unplayed.isHidden());
+            assert_eq!(wave.unplayed.frame().origin.x, 40.0);
+            assert_eq!(wave.unplayed.frame().size.width, 60.0);
+            wave.preview_backward_scrub(125.0);
+            assert!(wave.unplayed.isHidden());
+
+            // A fully played track leaves no native bars. The pocket player still
+            // needs both images when it takes over the same window.
+            wave.set_backing_split(Some(400.0));
+            assert!(wave.played.isHidden());
+            wave.set_backing_split(None);
+            for layer in [&wave.played, &wave.unplayed] {
+                assert!(!layer.isHidden());
+                assert_eq!(layer.frame().size.width, 400.0);
+                assert_eq!(layer.contentsRect().size.width, 1.0);
+            }
+        }
 
         #[test]
         fn cached_sidebar_restores_the_selection_made_under_a_toast() {
