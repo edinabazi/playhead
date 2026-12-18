@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.1
+
+### Playback and waveforms
+
+- If the volume is above 100%, turning off **Volume boost** now resets it to 100%. Lower levels and mute stay as you set them.
+- The waveform animates again when the next track starts during gapless playback. ([#98](https://github.com/edinabazi/playhead/issues/98), thanks @wex288)
+- Marker flags stay fully visible at both ends of the waveform, and nearby flags no longer cover marker tooltips. ([#101](https://github.com/edinabazi/playhead/issues/101), [#102](https://github.com/edinabazi/playhead/issues/102), thanks @wex288)
+
+### Metadata and interface
+
+- Hover over a read-only value in **Metadata** and click the copy icon to copy the full text. ([#103](https://github.com/edinabazi/playhead/issues/103), thanks @mySilentScream)
+- Settings rows stay in place while Playhead checks **Open at login**. ([#99](https://github.com/edinabazi/playhead/issues/99), thanks @wex288)
+- Hovering over a sortable track column now shows a hand cursor without highlighting the header. ([#100](https://github.com/edinabazi/playhead/issues/100), thanks @wex288)
+
 ## 1.0.0
 
 Playhead 1.0 is the first stable release of our native music player for macOS, Windows and Linux. We rebuilt the app in Rust and GPUI, replacing Electron with a GPU-rendered interface.
