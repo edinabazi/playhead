@@ -203,12 +203,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn preloaded_waveform_is_complete_on_the_handoff_frame() {
+    fn preloaded_waveform_sweeps_once_at_handoff() {
         let mut state = WaveState::default();
         state.advance(Some("a"), Some(1.0), false, 1.0, true);
-        let (frame, animating) = state.advance(Some("b"), None, false, 2.0, true);
+        let (frame, animating) = state.advance(Some("b"), Some(2.0), false, 2.0, true);
+        assert_eq!(frame.front, sweep::front(0.0));
+        assert!(animating);
+
+        let (settled, animating) = state.advance(Some("b"), Some(2.0), false, 3.0, true);
+        assert_eq!(settled.front, 1.0 + sweep::SOFT);
+        assert!(settled.placeholders.is_empty());
+        assert!(!animating);
+    }
+
+    #[test]
+    fn reduced_motion_skips_the_handoff_sweep() {
+        let mut state = WaveState::default();
+        state.advance(Some("a"), Some(1.0), false, 1.0, false);
+        let (frame, animating) = state.advance(Some("b"), Some(2.0), false, 2.0, false);
         assert_eq!(frame.front, 1.0 + sweep::SOFT);
-        assert!(frame.placeholders.is_empty());
         assert!(!animating);
     }
 

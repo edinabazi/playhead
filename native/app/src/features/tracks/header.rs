@@ -23,9 +23,6 @@ use crate::widgets::icon::{icon, Icon};
 use crate::widgets::menu::{self, MenuItem, MenuMotion, MenuSpec, Placement};
 use crate::widgets::tooltip::{tooltip_fixed, Side};
 
-/// An unsorted column's arrow, shown faintly while its head is hovered.
-const HINT_OPACITY: f32 = 0.6;
-
 #[derive(Clone, Debug)]
 pub enum HeaderAction {
     Sort(TrackColumn),
@@ -166,35 +163,23 @@ fn open_columns_menu(
 impl TrackListHeader {
     fn column(&self, column: TrackColumn, width: Option<f32>) -> Div {
         let direction = track_list::sort_direction(&self.settings, column);
-        let arrow = match direction {
-            Some(SortDirection::Asc) => Icon::ArrowUp,
-            Some(SortDirection::Desc) => Icon::ArrowDown,
-            None => Icon::ArrowUpDown,
-        };
-        let group = SharedString::from(format!("sort-{}", column.id()));
-        let use_native = crate::window::native_layers::SUPPORTED;
-        let mut cell_button = div()
-            .id(group.clone())
-            .relative()
+        let cell_button = div()
+            .id(SharedString::from(format!("sort-{}", column.id())))
+            .cursor_pointer()
             .flex()
             .h(px(theme::ROW_HEAD))
             .items_center()
             .gap(px(theme::SPACE_2))
-            .rounded(px(theme::RADIUS_XS))
-            .when(direction.is_some(), |button| {
-                button.text_color(theme::ink())
+            .child(div().truncate().child(column.label()))
+            .when_some(direction, |button, direction| {
+                let arrow = match direction {
+                    SortDirection::Asc => Icon::ArrowUp,
+                    SortDirection::Desc => Icon::ArrowDown,
+                };
+                button
+                    .text_color(theme::ink())
+                    .child(div().flex_none().child(icon(arrow, 12.0, theme::ink())))
             });
-        if use_native {
-            cell_button = crate::window::native_layers::control_hover(
-                cell_button,
-                crate::window::native_layers::HoverScope::TrackList,
-                theme::RADIUS_XS,
-            );
-        } else {
-            cell_button = cell_button
-                .group(group.clone())
-                .hover(|style| style.text_color(theme::ink()));
-        }
         let inset = self.layout.header_inset(column);
         self.layout
             .cell(column, width)
@@ -202,33 +187,7 @@ impl TrackListHeader {
             .pr(px(inset))
             .on_drag_move(resize::on_move(column, inset, &self.list))
             .child(resize::handle(column, inset, &self.list))
-            .child(
-                cell_button
-                    .child(div().truncate().child(column.label()))
-                    .child(
-                        div()
-                            .flex_none()
-                            .when(direction.is_none(), |arrow| {
-                                if use_native {
-                                    arrow.opacity(0.0)
-                                } else {
-                                    arrow
-                                        .opacity(0.0)
-                                        .group_hover(group, |s| s.opacity(HINT_OPACITY))
-                                }
-                            })
-                            .child(icon(
-                                arrow,
-                                12.0,
-                                if direction.is_some() {
-                                    theme::ink()
-                                } else {
-                                    theme::muted()
-                                },
-                            )),
-                    )
-                    .on_click(run(&self.list, HeaderAction::Sort(column))),
-            )
+            .child(cell_button.on_click(run(&self.list, HeaderAction::Sort(column))))
     }
 }
 
@@ -283,20 +242,8 @@ impl RenderOnce for TrackListHeader {
                     .flex_none()
                     .w(px(INDEX_WIDTH))
                     .h(px(theme::ROW_HEAD))
-                    .rounded(px(theme::RADIUS_XS))
+                    .cursor_pointer()
                     .items_center()
-                    .text_color(theme::muted())
-                    .map(|b| {
-                        if crate::window::native_layers::SUPPORTED {
-                            crate::window::native_layers::control_hover(
-                                b,
-                                crate::window::native_layers::HoverScope::TrackList,
-                                theme::RADIUS_XS,
-                            )
-                        } else {
-                            b.hover(|s| s.text_color(theme::ink()))
-                        }
-                    })
                     .child(icon(Icon::Hash, 12.0, theme::muted()))
                     .on_click(run(&self.list, HeaderAction::ClearSort))
                     .map(|button| tooltip_fixed(button, "Restore source order", Side::Top, 8.0)),
@@ -341,6 +288,7 @@ fn columns_button(open: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
         let color = if open { theme::ink() } else { theme::muted() };
         let button = crate::window::no_drag(div())
             .id("columns-menu")
+            .cursor_pointer()
             .relative()
             .flex()
             .flex_none()
@@ -376,6 +324,7 @@ fn columns_button(open: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
         false,
         tooltip,
     )
+    .cursor_pointer()
 }
 
 fn harmonic_match_button(

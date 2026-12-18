@@ -115,8 +115,8 @@ impl PlaybackStore {
         });
         if let Some(mut task) = task {
             match (&mut task).now_or_never() {
-                // Ready before the handoff: show the complete strip in the same frame.
-                Some(Some(waveform)) => self.waveform = Some(Arc::new(waveform)),
+                // Start the sweep at handoff, even when preloading finished earlier.
+                Some(Some(waveform)) => self.set_waveform(Some(Arc::new(waveform))),
                 Some(None) => {}
                 None => {
                     let id = track.id.clone();

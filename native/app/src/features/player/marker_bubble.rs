@@ -10,7 +10,7 @@ use gpui_kit::{
 use playhead_model::format;
 use playhead_model::records::{MarkerColor, TrackMarker};
 
-use super::markers::{MarkerLayer, Part};
+use super::markers::{MarkerLayer, Part, FLAG_LEFT};
 use crate::theme;
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::surface;
@@ -23,7 +23,7 @@ const DOT: f32 = 10.0;
 const DELETE_ICON: f32 = 10.0;
 const SWATCH: f32 = 14.0;
 /// How far the bubble sits from the marker's line.
-const OFFSET: f32 = 3.0;
+const OFFSET: f32 = FLAG_LEFT + 1.0;
 /// The rename field is 20 px at its smallest; this keeps the bubble's height while it shows.
 const FIELD_PULL: f32 = 5.0;
 /// The field's width per character of the name.
@@ -196,6 +196,7 @@ impl RenderOnce for Bubble {
         };
         div()
             .id(SharedString::from(format!("marker-bubble-{id}")))
+            .occlude()
             .absolute()
             .top_0()
             .map(|bubble| {

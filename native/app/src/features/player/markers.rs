@@ -16,8 +16,11 @@ use super::marker_bubble::Bubble;
 use crate::stores::{LibraryStore, PlaybackStore};
 use crate::theme;
 
-/// A marker's flag, centred on its line, and the line's strength.
-const FLAG_WIDTH: f32 = 13.0;
+/// The 1 px timing line ends at the cue. Keep six whole pixels on either side
+/// so layout rounding can't clip the last pixel at the edge of the strip.
+const FLAG_RIGHT: f32 = 6.0;
+pub(super) const FLAG_LEFT: f32 = FLAG_RIGHT + 1.0;
+const FLAG_WIDTH: f32 = FLAG_LEFT + FLAG_RIGHT;
 const FLAG_HEIGHT: f32 = 14.0;
 const FLAG_RADIUS: f32 = 3.0;
 const LINE_OPACITY: f32 = 0.7;
@@ -240,7 +243,7 @@ impl MarkerLayer {
             .id(SharedString::from(format!("marker-flag-{}", marker.id)))
             .absolute()
             .top_0()
-            .left(px(-FLAG_WIDTH / 2.0))
+            .left(px(-FLAG_LEFT))
             .w(px(FLAG_WIDTH))
             .h(px(FLAG_HEIGHT))
             .flex()
@@ -268,6 +271,18 @@ impl MarkerLayer {
     }
 }
 
+/// Keep half a flag free on either side of its centre. The leading spacer shrinks
+/// against the fixed trailing inset when a cue is near the end of the strip.
+fn flag_anchor(position: f32, child: impl IntoElement) -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .child(div().w(relative(position)).min_w(px(FLAG_LEFT)))
+        .child(div().relative().flex_none().w(px(0.0)).child(child))
+        .child(div().flex_none().w(px(FLAG_RIGHT)))
+}
+
 impl Render for MarkerLayer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let playback = self.playback.read(cx);
@@ -286,39 +301,37 @@ impl Render for MarkerLayer {
         };
         let layer = cx.entity();
         let slots = marker_slot_map(&markers);
-        let children: Vec<_> = markers
-            .iter()
-            .zip(slots)
-            .map(|(marker, slot)| {
-                let position = (marker.time / duration).clamp(0.0, 1.0) as f32;
-                let open = self.hovered.as_deref() == Some(marker.id.as_str())
-                    || self.picking.as_deref() == Some(marker.id.as_str())
-                    || self
-                        .editing
-                        .as_ref()
-                        .is_some_and(|edit| edit.id == marker.id);
+        let mut lines = div().absolute().inset_0();
+        let mut flags = Vec::with_capacity(markers.len());
+        let mut bubbles = Vec::new();
+        for (marker, slot) in markers.iter().zip(slots) {
+            let position = (marker.time / duration).clamp(0.0, 1.0) as f32;
+            lines = lines.child(
                 div()
                     .absolute()
                     .top_0()
                     .bottom_0()
                     .left(relative(position))
-                    .w(px(0.0))
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left(px(-1.0))
-                            .w(px(1.0))
-                            .opacity(LINE_OPACITY)
-                            .bg(theme::marker_color(marker.color)),
-                    )
-                    .child(self.flag(marker, slot, cx))
-                    .when(open, |container| {
-                        container.child(Bubble::new(marker.clone(), slot, position, layer.clone()))
-                    })
-            })
-            .collect();
-        div().absolute().inset_0().children(children)
+                    .when(position > 0.0, |line| line.ml(px(-1.0)))
+                    .w(px(1.0))
+                    .opacity(LINE_OPACITY)
+                    .bg(theme::marker_color(marker.color)),
+            );
+            flags.push(flag_anchor(position, self.flag(marker, slot, cx)));
+            if self.hovered.as_deref() == Some(&marker.id)
+                || self.picking.as_deref() == Some(&marker.id)
+                || self
+                    .editing
+                    .as_ref()
+                    .is_some_and(|edit| edit.id == marker.id)
+            {
+                bubbles.push(flag_anchor(
+                    position,
+                    Bubble::new(marker.clone(), slot, position, layer.clone()),
+                ));
+            }
+        }
+        // Paint and hit-test every open bubble above all flags, regardless of cue order.
+        lines.children(flags).children(bubbles)
     }
 }
