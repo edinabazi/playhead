@@ -173,7 +173,12 @@ impl PlaybackStore {
     /// Re-sends rate, volume, equalizer, crossfeed, and audiophile HAL config after settings change.
     pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
         let settings = self.shell(cx).settings.sound();
-        self.player.apply_dsp(&settings);
+        // Reapply the volume limit when boost turns off, without unmuting the player.
+        let volume = self.player.volume();
+        self.player.set_volume(volume, &settings);
+        if self.player.volume() != volume {
+            self.save_runtime(cx);
+        }
         self.player
             .set_rate(settings.playback_rate, settings.preserve_pitch);
         self.player.set_crossfade(settings.crossfade_seconds);
