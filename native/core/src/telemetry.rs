@@ -1,4 +1,4 @@
-//! Anonymous PostHog telemetry matching Electron's `src/main/telemetry.ts`.
+//! Anonymous PostHog usage events.
 //!
 //! Uses `telemetry.json` in the user data folder (`anonymousId`, `installedTracked`) so users
 //! upgrading from 0.4 keep their anonymous distinct ID and do not re-fire `app_installed`.

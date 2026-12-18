@@ -169,4 +169,3 @@ pub fn picker(
         rise(clock, delay + index as f32 * 0.05, card)
     }))
 }
-

@@ -1,13 +1,12 @@
 name: Beta bug report
-description: Something broke or looks off in a Playhead 1.0 beta build.
+description: Report a problem in a beta build of Playhead.
 title: "[Beta] "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for trying the Playhead 1.0 beta. Every report helps get 1.0 stable sooner, especially
-        from **Windows and Linux**, where the beta has had the least testing.
+        Thanks for testing a Playhead beta. Please include the full beta version and the steps that led to the issue.
 
         If you opened this from **Settings › General › Report a bug**, your version and system are
         already filled in.
@@ -32,7 +31,7 @@ body:
     attributes:
       label: How did you install it?
       options:
-        - Updated from 0.4 with “Receive beta updates”
+        - In-app update
         - macOS DMG or zip
         - Homebrew
         - Windows installer (.exe)

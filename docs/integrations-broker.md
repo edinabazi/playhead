@@ -40,12 +40,19 @@ Set this repository variable for GitHub Actions:
 PLAYHEAD_INTEGRATIONS_BROKER_URL=https://playhead-integrations-broker.edin-cee.workers.dev
 ```
 
-Do not pass `LASTFM_SHARED_SECRET` or `SOUNDCLOUD_CLIENT_SECRET` into Electron release builds. Any
-value defined through `electron.vite.config.ts` is recoverable from the packaged app.
+Keep provider secrets on the Worker. Values compiled into the desktop binary can be recovered.
 
-## Commands
+## Local development
 
-```bash
-npm run broker:typecheck
-npm run broker:deploy
+From the repository root, install the Worker's dependencies and check its types.
+
+```sh
+cd workers/integrations-broker
+npm ci
+npm run typecheck
+npm run dev
 ```
+
+To test against that instance, set `PLAYHEAD_INTEGRATIONS_BROKER_URL` to the local Worker URL
+in the shell that launches the app. For a production deployment, run `npm run deploy` from
+the Worker directory with the intended Cloudflare account.

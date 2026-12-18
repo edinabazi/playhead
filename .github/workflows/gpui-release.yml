@@ -107,8 +107,8 @@ jobs:
             libasound2-dev libx11-dev libxcb1-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libwayland-dev libvulkan-dev libfontconfig1-dev \
             pkg-config libssl-dev
-      - run: cd native && cargo clippy --workspace --all-targets -- -D warnings
-      - run: cd native && cargo test --workspace
+      - run: cd native && cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cd native && cargo test --locked --workspace
 
   build-mac:
     needs: [meta, test]
@@ -155,8 +155,8 @@ jobs:
           PLAYHEAD_INTEGRATIONS_BROKER_URL: ${{ vars.PLAYHEAD_INTEGRATIONS_BROKER_URL }}
         run: |
           cd native
-          cargo build --release -p playhead-app --target aarch64-apple-darwin
-          cargo build --release -p playhead-app --target x86_64-apple-darwin
+          cargo build --locked --release -p playhead-app --target aarch64-apple-darwin
+          cargo build --locked --release -p playhead-app --target x86_64-apple-darwin
       - name: Package macOS apps, zips, DMGs, and manifest
         env:
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
@@ -228,7 +228,7 @@ jobs:
           PLAYHEAD_INTEGRATIONS_BROKER_URL: ${{ vars.PLAYHEAD_INTEGRATIONS_BROKER_URL }}
         run: |
           Set-Location native
-          cargo build --release -p playhead-app
+          cargo build --locked --release -p playhead-app
       # windows-latest no longer ships NSIS; Chocolatey installs it where the next step looks.
       - name: Install NSIS
         shell: pwsh
@@ -339,7 +339,7 @@ jobs:
           POSTHOG_PROJECT_API_KEY: ${{ secrets.POSTHOG_PROJECT_API_KEY }}
           POSTHOG_HOST: ${{ vars.POSTHOG_HOST || 'https://eu.i.posthog.com' }}
           PLAYHEAD_INTEGRATIONS_BROKER_URL: ${{ vars.PLAYHEAD_INTEGRATIONS_BROKER_URL }}
-        run: cd native && cargo build --release -p playhead-app
+        run: cd native && cargo build --locked --release -p playhead-app
       # The update manifest lists both architectures, so publish writes it once both are built.
       - name: Package AppImage, .deb and .tar.gz
         env:

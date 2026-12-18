@@ -1,5 +1,4 @@
-//! Sizes and radii. The design system's tokens come first; the Electron values below them go as
-//! each view moves onto the design system (`docs/gpui-rewrite.md`, Design system pass).
+//! Shared spacing, control sizes and radii for Playhead views.
 
 /// A 4 px grid: `space-1` to `space-9`.
 pub const SPACE_1: f32 = 2.0;

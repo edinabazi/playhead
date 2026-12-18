@@ -19,6 +19,6 @@ pnpm-debug.log*
 
 resources/playhead.iconset/
 
-# Rust core
+# Cargo outputs and local builds left by 0.4
 native/target/
 native/build/

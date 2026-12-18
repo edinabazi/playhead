@@ -1,5 +1,4 @@
-//! Native Discord Rich Presence over Discord's local IPC socket (`discord-ipc-0..9`), matching
-//! `src/main/discord/discord-presence.ts` with zero external crates.
+//! Discord Rich Presence over the local IPC sockets (`discord-ipc-0..9`).
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 

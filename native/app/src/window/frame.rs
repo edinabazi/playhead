@@ -1,5 +1,4 @@
-//! Native window chrome. Corners, controls and blur all come from the OS (see "Native over
-//! hacks" in docs/gpui-rewrite.md); nothing here draws or masks a corner.
+//! Native window chrome. The operating system supplies the corner radius and window controls.
 
 use gpui_kit::{
     point, px, size, App, Bounds, Pixels, TitlebarOptions, WindowBackgroundAppearance,

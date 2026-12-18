@@ -58,7 +58,7 @@ pub enum SoundCloudPlaylistEdit {
     },
 }
 
-/// Pure track-ID list transformation matching `src/shared/soundcloud-playlist.ts`.
+/// Apply a playlist edit locally, preserving track order.
 pub fn apply_playlist_edit(current: &[u64], edit: &SoundCloudPlaylistEdit) -> Vec<u64> {
     match edit {
         SoundCloudPlaylistEdit::Add { track_ids } => {

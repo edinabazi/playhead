@@ -66,7 +66,7 @@ pub struct DspSettings {
     /// False bypasses every effect (EQ, crossfeed, boost, limiter, ceiling).
     pub processing_enabled: bool,
     pub preamp_db: f64,
-    /// Legacy 10-band graphic EQ gains (used when `parametric_bands` is empty, e.g. `playhead-node`).
+    /// Legacy 10-band graphic EQ gains (used when `parametric_bands` is empty).
     pub gains_db: [f64; 10],
     /// Parametric EQ bands (Peaking, LowShelf, HighShelf, LowPass, HighPass; up to 32).
     pub parametric_bands: Vec<ParametricBand>,

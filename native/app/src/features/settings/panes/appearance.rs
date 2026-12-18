@@ -98,8 +98,7 @@ pub fn sections(
         )
         .also("vu meter"),
     ];
-    // No window corners setting: corners are the OS's own on every platform (see "Native over
-    // hacks" in docs/gpui-rewrite.md), so the stored radius is kept only for Electron.
+    // The OS sets the corner radius. Preserve the stored value for 0.4 libraries.
     vec![section("Window", window_items), section("Player", player)]
 }
 

@@ -2,27 +2,49 @@
 
 ## 1.0.0
 
-Playhead 1.0 is the first stable release of the native app for macOS, Windows and Linux.
+Playhead 1.0 is the first stable release of our native music player for macOS, Windows and Linux. We rebuilt the app in Rust and GPUI, replacing Electron with a GPU-rendered interface.
 
-> **Upgrading from 0.4?** Playhead backs up your library before importing your playlists, favorites, cue points and saved BPM analysis. You may need to reconnect SoundCloud and Last.fm in Settings.
+### Upgrading from 0.4
 
-### Listening
+- Your library, playlists, favorites, cue points, tags, saved BPM analysis and settings carry over. Playhead opens existing SQLite libraries in place, without making a separate backup. If you still use an older JSON library, Playhead keeps the original files and saves a backup before importing.
+- You may need to reconnect SoundCloud and Last.fm in Settings. If you’ve been running a 1.0 beta, you can update directly to stable. Your **Receive beta updates** preference stays as you set it.
 
-- **Gapless playback** keeps continuous albums and live sets flowing between local tracks. Playhead prepares the next waveform in advance and trims extra padding from AAC files.
-- **ListenBrainz** can share what’s playing and scrobble your listens. If you go offline, Playhead retries when you reconnect. You can also use your own server.
-- Open audio files directly from your file manager and check the signal path from the player. Windows users can enable WASAPI Exclusive for compatible devices.
+### 🎧 Playback and sound
 
-### Library and cue points
+- **Gapless playback** keeps continuous albums and live sets flowing between local tracks. Playhead prepares the next waveform in advance. You can also turn on crossfade for a gradual transition.
+- **Parametric EQ** lets you drag bands on a live curve, import AutoEQ headphone profiles and save a different curve for each output. You’ll find it in the player’s Sound panel alongside crossfeed and tempo controls.
+- **Signal Path** shows each step from the source file to your audio device. Click the format in the player to check whether playback is bit-perfect.
+- Use exclusive output and automatic sample rate switching on macOS and Windows, including **WASAPI Exclusive** on Windows. Play DSD files or send DSD over PCM (DoP) to a compatible DAC.
+- Browse individual tracks in albums with **CUE sheets**, load local tracks into memory before playback, or have Playhead pause when you unplug your headphones.
 
-- Combine groups of rules in **Smart Playlists** to match several genres alongside filters such as BPM or year.
-- Enter multiple start or end marker names separated by commas. Playhead uses the first matching cue point in track order.
-- Imports from djay Pro preserve hot cue slots. You can remove cue points from a single track’s context menu or clear them across your library in Settings › Data. Both actions ask for confirmation.
+### 📡 Streaming and casting
 
-### Interface and performance
+- Connect **Jellyfin, Subsonic or Navidrome**, browse WebDAV and SMB shares, or open a direct stream URL.
+- Send music to DLNA and UPnP speakers, or use **AirPlay 2** on macOS for multi-room playback.
+- Share what’s playing and scrobble to **ListenBrainz**, including your own server. Playhead retries offline listens when you reconnect.
 
-- Hide **Like** and **More options** in the column chooser, or adjust the tooltip delay in Settings › Appearance.
-- Playhead uses less CPU during playback, while hovering over tracks and when switching between Settings panels.
-- Fixed waveform flicker on macOS, player layout shifts behind dialogs and incorrect shortcut symbols on Linux. The audio output menu now stays open while scanning the network.
+### 🎛️ DJ tools
+
+- Set and trigger **eight hot cues** from the keyboard. Exchange cues with rekordbox through XML, or import them from djay Pro with their original slots, labels and colors.
+- Find the next track by **compatible key and BPM**, including half-time and double-time matches. Jump by bars, loop a section, or change the loop length as you listen.
+- Play between named start and end markers. Enter multiple names separated by commas and Playhead uses the first matching cue in track order.
+- Right-click a track to remove its cue points or clear them across the library in **Settings › Data**. Both actions ask for confirmation.
+
+### 📚 Library and discovery
+
+- **Library health** helps you compare duplicates, locate missing files and flag potentially lossy sources in your lossless collection. Right-click a track to inspect its spectrogram.
+- **Smart Playlists** support nested rule groups, exact word matches and disc numbers. For example, you can find house or techno tracks from 2025 between 120 and 128 BPM.
+- Revisit tracks in **Recently Played**, analyze tracks for missing waveforms and BPM in the background, and drag tracks onto playlists, tags or the queue.
+
+### 🖥️ Around the desktop
+
+- Choose a light or dark theme, follow your system appearance, and search Settings. Resize columns, hide **Like** or **More options**, and adjust the tooltip delay.
+- Keep the **mini player** on top, seek through a waveform from the macOS menu bar, or control playback from the Windows system tray.
+- Open audio files directly from your file manager or drop them onto Playhead to listen without adding them to your library.
+- Playhead uses less CPU during playback, when hovering over tracks and when switching between Settings panels. Waveform seeking and menu transitions are smoother on macOS.
+- Linux builds are available for **x86_64 and ARM64** as AppImage, `.deb` and `.tar.gz` packages.
+
+Thanks to everyone who tested the 1.0 betas and reported issues.
 
 ## 1.0.0-beta.13
 

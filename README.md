@@ -1,291 +1,101 @@
 <p align="center">
-  <img src="./docs/assets/hero.png" alt="Playhead Hero" />
+  <img src="./docs/assets/hero.png" alt="Playhead" />
 </p>
 
 <h1 align="center">Playhead</h1>
 
 <p align="center">
-  A minimal, design-driven, local-first music player for people who still keep their own music files.
+  A local-first music player for macOS, Windows and Linux.<br />
+  Browse your folders, see the waveform and cue up your next track.
 </p>
 
 <p align="center">
-  <strong>Waveforms.</strong> <strong>Metadata.</strong> <strong>Folders.</strong> <strong>No accounts.</strong> <strong>No ads.</strong>
+  <a href="https://github.com/edinabazi/playhead/releases/latest">Download Playhead</a>
+  · <a href="./CHANGELOG.md">What’s new</a>
+  · <a href="./docs/development.md">Build from source</a>
 </p>
 
-<p align="center">
-  <strong>Downloads</strong>:
-  <a href="https://github.com/edinabazi/playhead/releases/latest/download/Playhead-mac-arm64.dmg">macOS Apple Silicon</a>
-  ·
-  <a href="https://github.com/edinabazi/playhead/releases/latest/download/Playhead-mac-x64.dmg">macOS Intel</a>
-  ·
-  <a href="https://github.com/edinabazi/playhead/releases/latest/download/Playhead-win-x64.exe">Windows</a>
-  ·
-  <a href="https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-x86_64.AppImage">Linux AppImage</a>
-  ·
-  <a href="https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-amd64.deb">Linux .deb</a>
-  ·
-  <a href="https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-x64.tar.gz">Linux tar.gz</a>
-</p>
+## Install
 
-<p align="center">
-  <strong>Homebrew</strong>: <code>brew install --cask edinabazi/tap/playhead</code>
-</p>
+| Platform | Download |
+| --- | --- |
+| macOS · Apple silicon | [DMG](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-mac-arm64.dmg) · [ZIP](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-mac-arm64.zip) |
+| macOS · Intel | [DMG](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-mac-x64.dmg) · [ZIP](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-mac-x64.zip) |
+| Windows · x64 | [Installer](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-win-x64.exe) · [ZIP](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-win-x64.zip) |
+| Linux · x86_64 | [AppImage](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-x86_64.AppImage) · [Debian](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-amd64.deb) · [tar.gz](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-x64.tar.gz) |
+| Linux · ARM64 | [AppImage](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-aarch64.AppImage) · [Debian](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-arm64.deb) · [tar.gz](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-arm64.tar.gz) |
 
----
+On macOS you can also install Playhead with Homebrew.
 
-## Why Playhead exists
+```sh
+brew install --cask edinabazi/tap/playhead
+```
 
-Most music apps are either streaming-first, overly complex, ugly, cloud-tied, or built around workflows that do not fit people with real local music collections.
+**Upgrading from 0.4?** Playhead opens your existing SQLite library in place. If you still use a
+JSON library, Playhead keeps the original files and saves a backup before importing. Your playlists,
+favorites, cue points and settings carry over. You may need to reconnect SoundCloud and Last.fm
+under **Settings → Accounts**.
 
-Playhead is for music enthusiasts, DJs, producers, collectors, and anyone who wants a clean desktop player for their own files.
+## Play your own collection
 
-Add your folders. Browse your library. See the waveform. Play tracks quickly. Edit metadata when something is wrong. Keep everything local.
+Add a music folder to get started. **Folder mode** keeps the directory tree you already use.
+**Library mode** brings your folders together so you can browse by artist, album, playlist or tag.
+Your files stay where you put them. You can also drop files into the player for a quick listen
+without adding them to your library.
 
-No account. No subscription. No cloud library. No ads. No bloated onboarding. Just your music.
+- **Find a track.** Press `⌘K` on Mac or `Ctrl+K` on Windows and Linux. Use `Tab` to narrow the search to the current view or switch to SoundCloud.
+- **Listen to an album.** Play local tracks gaplessly, split a recording into tracks with a CUE sheet, or enable crossfade. Playhead supports MP3, FLAC, WAV, AIFF, AAC, ALAC, Vorbis, Opus and DSD.
+- **Follow the music.** Seek on the waveform, loop a section or click a line of synced lyrics. Keep the mini player on top or control playback from the macOS menu bar or Windows tray.
+- **Shape the sound.** Import AutoEQ headphone profiles or build a parametric EQ curve for each output. Click the audio format to inspect the signal path. Compatible devices on macOS and Windows support exclusive output and automatic sample rate switching.
 
-Playhead was designed and built by a designer, developer, and DJ hobbyist who always wanted a simple, modern, waveform-based local music player that felt good to use.
+## Prepare a set
 
-## Screenshots
+Drop a marker with `M`, assign hot cues to keys `1`–`8`, or set playback to start and end at
+named markers. Find tracks with a compatible key and BPM, jump by bars and loop a section to
+check a transition. Import hot cues from djay Pro or exchange cues with rekordbox via XML.
 
-<p align="center">
-  <img src="./docs/assets/screenshot_1.png" alt="Playhead library view" />
-</p>
+Build a Smart Playlist with nested rules. For example, match house or techno, then limit the
+selection to 120–128 BPM. Drag tracks into a playlist to set the running order yourself.
 
-<p align="center">
-  <img src="./docs/assets/screenshot_2.png" alt="Playhead search modal" />
-</p>
+## Look after your library
 
-<p align="center">
-  <img src="./docs/assets/screenshot_3.png" alt="Playhead library settings" />
-</p>
+Edit tags and artwork, choose which columns to display and use **Settings → Library health** to
+compare duplicates, relink missing tracks or check lossless files. Right-click a track to see its
+spectrogram. **Settings → Data** lets you export a library backup. Back up the music files separately.
 
-<p align="center">
-  <img src="./docs/assets/screenshot_4.png" alt="Playhead shortcuts view" />
-</p>
+## Connect other services
 
-## Features
+Playhead works offline with your own files. You can also connect to Navidrome, Subsonic, Jellyfin,
+WebDAV or SMB, or open a direct stream URL. Cast to DLNA and UPnP speakers or use AirPlay 2 on macOS.
 
-### Native Rust audio & library engine
-
-Playhead’s core playback, DSP chain, SQLite library storage, folder scanning, folder watching, tag reading/writing, and audio analysis run natively in Rust (`playhead-core`). Your files stay on disk, your library state is indexed locally in SQLite, and large collections stay fast without bloated memory use.
-
-Supported local formats include:
-
-- MP3
-- FLAC
-- WAV
-- AIFF / AIF
-- M4A / AAC
-- OGG
-- OPUS
-
-### Two ways to browse your music
-
-Playhead supports two display modes, depending on how you like to organize your collection.
-
-- **Library mode** combines your imported folders into one clean music library. Browse by tracks, artists, albums, playlists, smart playlists, tags, and loved tracks.
-- **Folder mode** keeps your imported folders visible as the main structure (with optional nested subfolder trees). Useful for DJs, producers, download folders, exports, set prep, samples, references, and real-world music libraries.
-
-### Waveform player, loops & markers
-
-Playhead generates and caches waveforms natively for local files, giving you an instant visual overview of each track.
-
-- **Loop regions:** Shift+drag across the waveform to loop a section; drag either edge to adjust.
-- **Markers:** press `M` to drop a marker at the playhead. Click to jump, double-click to rename.
-- **Playback speed & pitch:** adjust speed from 0.5× to 2× with an option to preserve original pitch.
-- **Sleep timer:** stop playback after 15–90 minutes or at the end of the current track.
-- **Queue control:** **Play Next**, **Play Later**, reorderable queue sidebar, shuffle, and repeat.
-
-### Sound controls & audio analysis
-
-- **10-band equalizer** with preamp and presets for quiet listening, bass, and vocals.
-- **Volume normalization** using ReplayGain tags when present, with native loudness analysis fallback.
-- **Volume boost** up to 200% with real-time peak limiting (-1 dBFS ceiling).
-- **Stereo level meters** with peak hold.
-- **BPM & musical key detection** with Camelot notation (e.g. `8A · Am`).
-
-### Metadata columns, sorting & scoped search
-
-Use the **Choose columns** icon at the right of the track list header (or right-click any heading) to show Artist, Album, Album artist, Genre, Disc, Year, Composer, BPM, Key, Bitrate, or Time. Click any column heading to sort or reverse it; choices and sort order persist across launches. **Reset sort** restores source order and re-enables manual reordering.
-
-Open command search (`Cmd/Ctrl+K` or search icon) to jump across your entire library with FTS5 instant search, or press `Tab` to narrow search to the current folder/playlist or search SoundCloud.
-
-### Playlists, smart playlists, tags & duplicate finder
-
-- **Playlists** with manual reordering and DJ playlist import/export.
-- **Smart playlists** driven by rules (genre, artist, BPM, year, length, tags, loved, and more) that stay up to date automatically.
-- **Tags** for lightweight cross-cutting organization.
-- **Duplicate finder** in **Settings → Library** to spot duplicate tracks across your library.
-
-### Built for large libraries (100,000+ tracks)
-
-- Paged SQLite queries with indexed sorting and FTS5 trigram search keep startup, sorting, and filtering near-instant even at 100,000+ tracks.
-- Virtualized track, artist, and album views with in-memory artwork caching keep scrolling smooth.
-- Background folder imports and rescans run with bounded disk I/O, progress reporting, and cancellation. Unchanged files reuse cached metadata, and native folder watchers pick up added, edited, or deleted files automatically.
-
-### Network and external drives
-
-If direct playback fails, Playhead prepares a temporary local copy before reporting an error. Copies are reused while unchanged, capped to two tracks (512 MB, with room for a single larger file), and cleaned up on quit. If a drive is still unreachable, the waveform shows the error with a **Retry** button and preserves your seek/pause state on recovery.
-
-### Lyrics
-
-Open **Lyrics** beside the player controls to view embedded lyrics or a matching `.lrc` sidecar file (e.g. `Song.lrc` beside `Song.flac`). Timed lyrics highlight and follow playback, click any line to seek, and drop or pick custom `.lrc` files per track with live reload on edit. Lyrics stay 100% local.
-
-### Metadata editing
-
-View and edit track tags without leaving the app — Title, Artist, Album, Album artist, Genre, Year, Track number, Disk number, Composer, BPM, Comment, and Artwork — written directly through Playhead’s native Rust tag engine.
-
-### Appearance
-
-- Native **macOS behind-window backdrop blur** that follows your custom window corner radius and transitions smoothly from translucent glass to solid dark.
-- Adjustable **app transparency**, **window corner radius** (Small / Medium / Large), and **Reduce Motion**.
-
-### Optional integrations
-
-All integrations are off by default and completely optional:
-
-- **SoundCloud:** browse likes and playlists, drag tracks into playlists, create/rename/delete playlists, search SoundCloud with `Tab`, view & post waveform comments, sync likes, and optionally continue playing similar tracks.
-- **Last.fm:** scrobble completed plays and optionally sync Loved tracks.
-- **ListenBrainz** (native 1.0) supports scrobbling and Now Playing independently. In **Settings → Accounts**, connect with your [user token](https://listenbrainz.org/settings/). For a compatible self-hosted server, enter its HTTPS API URL under **Advanced**. Playhead keeps the token in the system credential store. Offline listens retry automatically with their original timestamps. Turning off scrobbling pauses retries, and disconnecting clears the local queue.
-- **Discord Rich Presence:** display the currently playing track as your Discord status.
+Under **Settings → Accounts**, you can browse SoundCloud, scrobble to Last.fm or ListenBrainz,
+and share playback through Discord. ListenBrainz supports [user tokens](https://listenbrainz.org/settings/),
+custom servers, separate Now Playing and scrobbling controls, and automatic retries for offline listens.
 
 ## Privacy
 
-Playhead is local-first by design.
-
-It does not require a Playhead account, does not upload your library to the cloud, and does not serve ads. Optional integrations (SoundCloud, Last.fm, ListenBrainz, Discord) only communicate with their respective services when you explicitly connect or enable them.
-
-Optional, minimal telemetry can be disabled anytime in **Settings** (and self-built releases run without a telemetry key by default).
-
-## Platforms & Releases
-
-Playhead ships prebuilt packages for all three desktop platforms via GitHub Releases, with in-app auto-updates:
-
-- **macOS:** Signed and Apple-notarized `.dmg` and `.zip` builds for Apple Silicon (`arm64`) and Intel (`x64`), plus Homebrew (`brew install --cask edinabazi/tap/playhead`).
-- **Windows:** `.exe` installer and `.zip` (`x64`).
-- **Linux:** `.AppImage`, `.deb`, and `.tar.gz` (`x64`).
+Playhead stores your library locally in SQLite. You can listen without a Playhead account,
+subscription or ads. Official builds collect anonymous usage events by default. Turn them off in
+**Settings → General → Share anonymous usage** or review the [event list](docs/tracking.md).
 
 ## Development
 
-### Prerequisites
+Playhead is a native Rust desktop app built with GPUI. With Rust and the
+[platform prerequisites](docs/development.md#prerequisites) installed, run the app from the repository root.
 
-- Node.js 22+ and npm
-- Rust toolchain (`rustup` / `cargo`)
-- On Linux: ALSA development headers (`sudo apt-get install libasound2-dev`)
-
-### Setup & run
-
-Install dependencies and build the native Rust addon:
-
-```bash
-npm ci
-npm run native:build
+```sh
+cargo run --locked --manifest-path native/Cargo.toml -p playhead-app
 ```
 
-Start the app in development:
+This uses your normal Playhead data folder. For an isolated library, tests and a guide to the
+three crates, see [Development](docs/development.md). The optional
+[integrations broker](docs/integrations-broker.md) is a separate Cloudflare Worker.
 
-```bash
-npm run dev
-```
+[Report an issue](https://github.com/edinabazi/playhead/issues/new/choose) with the Playhead version,
+operating system and steps to reproduce. For packaging and updates, see [Releases](docs/releases.md).
 
-The renderer hot-reloads. Changes to the main process or preload script rebuild and restart the app. After editing Rust code in `native/`, re-run `npm run native:build`.
-
-To show the playing track as Discord status in development, create an application in the [Discord Developer Portal](https://discord.com/developers/applications) and set `DISCORD_CLIENT_ID` in `.env` (upload an art asset named `playhead` for local files).
-
-### Checks & tests
-
-```bash
-npm run typecheck
-npm run lint
-npm run native:test
-npm test
-npm run build
-```
-
-### Packaging
-
-```bash
-npm run dist:mac
-npm run dist:win
-npm run dist:linux
-```
-
-## Tech stack
-
-- **Desktop shell & UI:** Electron, electron-vite, React 19, TypeScript, Tailwind CSS, Framer Motion, Wavesurfer.js
-- **Native Rust core (`native/`):** `napi-rs`, `symphonia` (+ `symphonia-opus`), `cpal`, `rubato`, `signalsmith-stretch`, `rusqlite` (SQLite + FTS5), `lofty`, `notify`, `image`
-- **Tooling:** Vitest, Cargo test & Clippy, ESLint, Prettier, electron-builder
-
-## Architecture
-
-```txt
-native/core
-  Pure Rust core: audio decoding & playback, DSP chain (EQ, boost, limiter,
-  resampling, pitch-preserving time-stretch), BPM/key/loudness/waveform analysis,
-  SQLite + FTS5 library store, folder scanning & watching, tag reading/writing,
-  embedded lyrics, and artwork/waveform/BPM caches.
-
-native/node
-  Node-API (napi-rs) bindings exposing playhead-core and native macOS window
-  backdrop blur to Electron as playhead.node.
-
-src/main
-  Electron main process, IPC handlers, custom media/artwork protocols,
-  window management, integrations (SoundCloud, Last.fm, Discord), and updater.
-
-src/preload
-  Context bridge API exposed to the renderer as window.playhead.
-
-src/shared
-  Shared types and models used across main, preload, and renderer.
-
-src/renderer/src
-  React renderer and feature UI.
-```
-
-Main renderer feature areas:
-
-```txt
-features/audio        Hybrid native/web audio engine, EQ, normalization, analysis
-features/levels       Stereo level meter panel
-features/library      Paged SQLite library hooks, sources, artists, albums, duplicates
-features/lyrics       Synced & untimed local lyrics panel
-features/metadata     Metadata inspector, tag editor, and artwork replacement
-features/player       Player shell, transport, queue, loops, markers, sleep timer
-features/playlists    Playlists, smart playlists, import/export
-features/search       Scoped command search (library, current view, SoundCloud)
-features/settings     Library, playback, appearance, integrations, shortcuts, advanced
-features/sidebar      Folder tree and playlist navigation
-features/soundcloud   SoundCloud likes, playlists, comments, and actions
-features/tracks       Virtualized track list, columns, menus, artwork, favorites
-features/waveform     Waveform rendering, loop region, and marker overlays
-components/ui         Local UI primitives
-```
-
-## Contributing
-
-Playhead is meant to stay focused, polished, and simple.
-
-Good contributions are usually:
-
-- Small and easy to review
-- Consistent with the existing UI direction
-- Local-first by default
-- Useful for real music collections
-- Clear about tradeoffs
-
-Before opening a pull request, please run:
-
-```bash
-npm run typecheck
-npm run lint
-npm run native:test
-npm test
-npm run build
-```
-
-If you have any feature requests or bugs to report, please feel free to open an issue.
+The Electron 0.4 source is preserved on [legacy/electron-0.4](https://github.com/edinabazi/playhead/tree/legacy/electron-0.4).
 
 ## License
 
-Playhead is open source under the [MIT License](./LICENSE).
+[MIT](LICENSE)
