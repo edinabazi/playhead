@@ -1,20 +1,20 @@
 //! General: how Playhead starts and keeps running, and what it shares. Updates are checked by
 //! hand from the Playhead menu until there is an updater to set up here.
 
-use gpui_kit::{App, Context, IntoElement, Window};
+use gpui_kit::{div, App, Context, IntoElement, ParentElement, Styled, Window};
 
 use super::toggle;
 use crate::features::settings::dialog::SettingsDialog;
-use crate::features::settings::rows::{row, section, switch, text, Item, Section};
-use crate::platform::login_item::LoginItem;
+use crate::features::settings::rows::{control, row, section, switch, text, Item, Section};
+use crate::platform::login_item::{self, LoginItem};
 use crate::stores::updater::{UpdateStatus, CURRENT_VERSION};
-use crate::widgets::{Button, ButtonVariant};
+use crate::widgets::{Button, ButtonVariant, Switch};
 
 pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<Section> {
     let settings = this.saved(cx).clone();
     let general = &settings.general;
     let mut running = Vec::new();
-    if let Some(item) = open_at_login(this.login_item, cx) {
+    if let Some(item) = open_at_login(cx.try_global::<LoginItem>().copied()) {
         running.push(item);
     }
     if cfg!(target_os = "macos") {
@@ -176,31 +176,43 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
     ]
 }
 
-/// The system keeps this one (`login_item`), so the switch shows its last answer rather than a
-/// stored setting. A development build isn't an installed app, so it has none.
-fn open_at_login(status: LoginItem, cx: &mut Context<SettingsDialog>) -> Option<Item> {
-    if status == LoginItem::Unavailable {
-        return None;
-    }
-    let description = if status == LoginItem::NeedsApproval {
-        "Allow Playhead in System Settings › Login Items"
-    } else if cfg!(target_os = "macos") {
-        "Starts with your Mac, in the background"
-    } else {
-        "Starts when you sign in"
+/// Reserve the row if Settings opens before the first system reply. Only a
+/// confirmed state gets a clickable switch, so a pending query never looks like Off.
+fn open_at_login(status: Option<LoginItem>) -> Option<Item> {
+    const TITLE: &str = "Open at login";
+    let description = match status {
+        Some(LoginItem::Unavailable) => return None,
+        Some(LoginItem::NeedsApproval) => "Allow Playhead in System Settings › Login Items",
+        _ if cfg!(target_os = "macos") => "Starts with your Mac, in the background",
+        _ => "Starts when you sign in",
     };
-    let entity = cx.entity();
-    Some(
-        switch(
+    let item = match status {
+        None => control(
+            TITLE,
+            description,
+            div().invisible().child(Switch::new("login-pending")),
+        ),
+        Some(status) => switch(
             "open-at-login",
-            "Open at login",
+            TITLE,
             description,
             status != LoginItem::Off,
-            move |on: &bool, _: &mut Window, cx: &mut App| {
-                let on = *on;
-                entity.update(cx, |_, cx| SettingsDialog::ask_login_item(Some(on), cx));
-            },
-        )
-        .also("startup launch boot"),
-    )
+            |on, _, cx| login_item::refresh(Some(*on), cx),
+        ),
+    };
+    Some(item.also("startup launch boot"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_row_stays_in_place_while_checking_and_for_all_supported_states() {
+        assert!(open_at_login(None).is_some());
+        for status in [LoginItem::Off, LoginItem::On, LoginItem::NeedsApproval] {
+            assert!(open_at_login(Some(status)).is_some());
+        }
+        assert!(open_at_login(Some(LoginItem::Unavailable)).is_none());
+    }
 }

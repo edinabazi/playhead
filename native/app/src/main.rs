@@ -61,6 +61,8 @@ fn main() {
         widgets::menu::install(cx);
         widgets::menu::bind_keys(cx);
         platform::menu::install(cx);
+        // Let Settings lay out Open at login on its first frame.
+        platform::login_item::refresh(None, cx);
         platform::about::set_dock_icon();
         let options = window::window_options(&paths, cx);
         let paths = paths.clone();

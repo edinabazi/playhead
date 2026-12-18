@@ -197,8 +197,36 @@ mod autostart {
     }
 }
 
+// Keep the last system answer across dialog openings, including Unavailable for
+// development builds. Never persist it as a Playhead preference.
+impl gpui_kit::Global for LoginItem {}
+
+/// Read the system setting off the UI thread, optionally changing it first.
+pub fn refresh(change: Option<bool>, cx: &mut gpui_kit::App) {
+    let previous = cx.try_global::<LoginItem>().copied();
+    let task = cx.background_executor().spawn(async move {
+        if let Some(on) = change {
+            if !set(on) {
+                log::warn!("the system refused to change whether Playhead opens at login");
+            }
+        }
+        status()
+    });
+    cx.spawn(async move |cx| {
+        let status = task.await;
+        cx.update(|cx| {
+            // A slow read from opening Settings must not undo a newer switch change.
+            let current = cx.try_global::<LoginItem>().copied();
+            if current != Some(status) && (change.is_some() || current == previous) {
+                cx.set_global(status);
+            }
+        });
+    })
+    .detach();
+}
+
 /// Asks the system whether Playhead opens at login.
-pub fn status() -> LoginItem {
+fn status() -> LoginItem {
     #[cfg(target_os = "macos")]
     return mac::status();
     #[cfg(target_os = "windows")]
@@ -210,7 +238,7 @@ pub fn status() -> LoginItem {
 }
 
 /// Adds Playhead to the login items or takes it off; false when the system refused.
-pub fn set(on: bool) -> bool {
+fn set(on: bool) -> bool {
     #[cfg(target_os = "macos")]
     return mac::set(on);
     #[cfg(target_os = "windows")]
