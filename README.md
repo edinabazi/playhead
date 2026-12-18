@@ -15,6 +15,11 @@
   · <a href="./docs/development.md">Build from source</a>
 </p>
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="./docs/assets/playhead-light.png" />
+  <img src="./docs/assets/playhead-dark.png" alt="Playhead showing the After Hours playlist with four hot cues on the waveform and columns for BPM, key and duration" />
+</picture>
+
 ## Install
 
 | Platform | Download |
@@ -62,6 +67,11 @@ selection to 120–128 BPM. Drag tracks into a playlist to set the running order
 Edit tags and artwork, choose which columns to display and use **Settings → Library health** to
 compare duplicates, relink missing tracks or check lossless files. Right-click a track to see its
 spectrogram. **Settings → Data** lets you export a library backup. Back up the music files separately.
+
+<p align="center">
+  <a href="./docs/assets/playhead-equalizer.png"><img src="./docs/assets/playhead-equalizer.png" width="56%" alt="The Sound panel with a custom five-band EQ curve beside tracks highlighted by key and BPM" /></a>
+  <a href="./docs/assets/playhead-spectrogram.png"><img src="./docs/assets/playhead-spectrogram.png" width="41.3%" alt="Spectrogram of Movement by Sun People showing frequencies up to 22 kHz" /></a>
+</p>
 
 ## Connect other services
 
