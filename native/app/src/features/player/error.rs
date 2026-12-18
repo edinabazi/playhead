@@ -1,0 +1,68 @@
+//! The box that covers the waveform when a track cannot play (`PlaybackError.tsx`).
+
+use gpui_kit::{div, px, App, ClickEvent, IntoElement, ParentElement, RenderOnce, Styled, Window};
+
+use playhead_model::failure::PlaybackFailure;
+
+use crate::theme::{self, TextStyle, TypeStyled};
+use crate::widgets::button::{Button, ButtonSize, ButtonVariant};
+use crate::widgets::icon::{icon, Icon};
+
+const ICON: f32 = 16.0;
+
+type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+#[derive(IntoElement)]
+pub struct PlaybackError {
+    pub failure: PlaybackFailure,
+    pub on_retry: Handler,
+}
+
+impl RenderOnce for PlaybackError {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let on_retry = self.on_retry;
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_5))
+            .px(px(theme::SPACE_5))
+            .rounded(px(theme::RADIUS_MD))
+            .border_1()
+            .border_color(theme::hairline())
+            .bg(theme::card())
+            .child(
+                div()
+                    .flex_none()
+                    .child(icon(Icon::Info, ICON, theme::muted())),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_style(TextStyle::Footnote)
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(theme::ink())
+                            .child(self.failure.title),
+                    )
+                    .child(
+                        div()
+                            .text_style(TextStyle::Caption)
+                            .text_color(theme::muted())
+                            .child(self.failure.message),
+                    ),
+            )
+            .child(
+                div().flex_none().child(
+                    Button::new("retry-playback", "Retry")
+                        .variant(ButtonVariant::Secondary)
+                        .size(ButtonSize::Small)
+                        .leading(Icon::RotateCcw)
+                        .on_click(move |event, window, cx| on_retry(event, window, cx)),
+                ),
+            )
+    }
+}

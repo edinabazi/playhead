@@ -1,10 +1,11 @@
 //! Finds the audio files under a music folder, reading directories on several threads.
 //!
-//! The rules match Playhead's Node scanner: build and dependency folders are skipped, a folder
-//! that looks like a code project stops the scan, symlinks are not followed, and any directory
-//! that cannot be read fails the whole scan, so an incomplete rescan never looks successful.
-//! Each file's size and modification time come with it, so unchanged tracks can be reused without
-//! another `stat`.
+//! Build and dependency folders, hidden dotfiles/folders (including macOS `._*` AppleDouble
+//! resource forks and `.Trashes`/`.Spotlight-V100`), and `__MACOSX` archive metadata folders are
+//! skipped. A folder that looks like a code project stops the scan, symlinks are not followed, and
+//! any directory that cannot be read fails the whole scan, so an incomplete rescan never looks
+//! successful. Each file's size and modification time come with it, so unchanged tracks can be
+//! reused without another `stat`.
 
 use std::collections::HashSet;
 use std::fs;
@@ -63,6 +64,26 @@ pub struct FoundFile {
     pub size: u64,
     /// Milliseconds since the Unix epoch, with the sub-millisecond part, like Node's `mtimeMs`.
     pub modified_ms: f64,
+    /// Status-change time (`ctime`, milliseconds since the Unix epoch) on Unix platforms, used to
+    /// notice in-place tag edits made by tools that preserve `mtime`.
+    pub changed_ms: Option<f64>,
+}
+
+/// Returns a file's status-change time (`ctime`) in milliseconds since the Unix epoch on Unix
+/// platforms, or `None` elsewhere.
+pub fn file_changed_ms(metadata: &fs::Metadata) -> Option<f64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let secs = metadata.ctime();
+        let nanos = metadata.ctime_nsec();
+        (secs >= 0).then(|| secs as f64 * 1000.0 + nanos as f64 / 1e6)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -123,6 +144,8 @@ struct Shared {
     stop: AtomicBool,
     directories: AtomicU64,
     extensions: HashSet<String>,
+    /// Folder names (lower-case) skipped wherever they are, as Settings › Library lists them.
+    ignored: HashSet<String>,
 }
 
 enum Message {
@@ -146,6 +169,16 @@ impl FolderWalker {
         extensions: impl IntoIterator<Item = String>,
         threads: usize,
     ) -> Self {
+        Self::start_ignoring(root, extensions, Vec::new(), threads)
+    }
+
+    /// Starts walking `root`, skipping every folder named one of `ignored` (any case).
+    pub fn start_ignoring(
+        root: &Path,
+        extensions: impl IntoIterator<Item = String>,
+        ignored: impl IntoIterator<Item = String>,
+        threads: usize,
+    ) -> Self {
         let shared = Arc::new(Shared {
             queue: Mutex::new(Queue {
                 pending: vec![root.to_path_buf()],
@@ -155,6 +188,10 @@ impl FolderWalker {
             stop: AtomicBool::new(false),
             directories: AtomicU64::new(0),
             extensions: extensions.into_iter().map(|e| e.to_lowercase()).collect(),
+            ignored: ignored
+                .into_iter()
+                .map(|name| name.to_lowercase())
+                .collect(),
         });
         let (sender, receiver) = crossbeam_channel::unbounded();
         let threads = (0..threads.max(1))
@@ -298,7 +335,9 @@ fn read_directory(
     };
     let mut files = Vec::new();
     let mut subdirectories = Vec::new();
-    for entry in fs::read_dir(directory).map_err(|error| io(error, directory))? {
+    let entries = retry_transient_io(&shared.stop, || fs::read_dir(directory))
+        .map_err(|error| io(error, directory))?;
+    for entry in entries {
         if shared.stop.load(Ordering::Relaxed) {
             return Err(WalkError::Cancelled);
         }
@@ -313,7 +352,9 @@ fn read_directory(
             if BLOCKED_DIRECTORY_NAMES.contains(&name.as_ref()) {
                 return Err(WalkError::CodeFolder);
             }
-            if !is_hidden_or_system_entry(&name) && !IGNORED_DIRECTORY_NAMES.contains(&name.as_ref())
+            if !is_hidden_or_system_entry(&name)
+                && !IGNORED_DIRECTORY_NAMES.contains(&name.as_ref())
+                && !shared.ignored.contains(&name.to_lowercase())
             {
                 subdirectories.push(entry.path());
             }
@@ -335,7 +376,8 @@ fn read_directory(
         if !shared.extensions.contains(&extension) {
             continue;
         }
-        let metadata = entry.metadata().map_err(|error| io(error, &path))?;
+        let metadata = retry_transient_io(&shared.stop, || entry.metadata())
+            .map_err(|error| io(error, &path))?;
         files.push(FoundFile {
             path: path.to_string_lossy().into_owned(),
             size: metadata.len(),
@@ -346,9 +388,27 @@ fn read_directory(
                 // The same arithmetic as Node's `mtimeMs`, so unchanged files compare equal.
                 .map(|time| time.as_secs() as f64 * 1000.0 + f64::from(time.subsec_nanos()) / 1e6)
                 .unwrap_or(0.0),
+            changed_ms: file_changed_ms(&metadata),
         });
     }
     Ok((files, subdirectories))
+}
+
+/// Retries transient SMB/NFS filesystem errors once after a short pause.
+fn retry_transient_io<T>(
+    stop: &AtomicBool,
+    mut op: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    match op() {
+        Ok(value) => Ok(value),
+        Err(error)
+            if !stop.load(Ordering::Relaxed) && crate::playback_copy::is_retryable_io(&error) =>
+        {
+            thread::sleep(Duration::from_millis(150));
+            op()
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Skips hidden Unix/macOS entries (including AppleDouble `._*` resource forks and `.Trashes`,
@@ -419,6 +479,21 @@ mod tests {
     }
 
     #[test]
+    fn skips_folders_named_in_settings_in_any_case() {
+        let root = temp_tree("ignore");
+        let (files, _) = FolderWalker::start_ignoring(&root, extensions(), ["B".to_string()], 2)
+            .collect_all()
+            .unwrap();
+        let mut names: Vec<_> = files
+            .iter()
+            .map(|f| f.path.rsplit('/').next().unwrap().to_string())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["one.MP3", "two.flac"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn refuses_code_and_project_folders() {
         let root = temp_tree("code");
         fs::create_dir_all(root.join("a/node_modules")).unwrap();
@@ -474,11 +549,27 @@ mod tests {
         assert_eq!(names, vec!["/a/b/three.wav", "/a/two.flac", "/one.MP3"]);
         assert_eq!(directories, 3);
 
+        // Blocked hidden dirs like .git must still fail with CodeFolder instead of being ignored.
         fs::create_dir_all(root.join(".git")).unwrap();
         let error = FolderWalker::start(&root, extensions(), 2)
             .collect_all()
             .unwrap_err();
         assert_eq!(error, WalkError::CodeFolder);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scans_normal_files_inside_an_explicitly_chosen_hidden_root() {
+        let root = std::env::temp_dir().join(format!(".playhead-hidden-root-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("real.mp3"), b"ok").unwrap();
+        fs::write(root.join("._real.mp3"), b"junk").unwrap();
+        let (files, _) = FolderWalker::start(&root, extensions(), 2)
+            .collect_all()
+            .unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].path.ends_with("/real.mp3"));
         fs::remove_dir_all(root).unwrap();
     }
 

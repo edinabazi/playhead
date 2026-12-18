@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io;
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -19,7 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 
-use crate::artwork::write_atomically;
+use crate::artwork::write_atomically_no_sync;
 
 const CACHE_VERSION: f64 = 1.0;
 const WAVEFORM_MAGIC: &[u8] = b"PHWF1\n";
@@ -60,7 +60,7 @@ pub fn cache_file_name(track_id: &str, extension: &str) -> String {
 }
 
 /// A number the way `JSON.stringify` writes it.
-fn js_number(value: f64) -> String {
+pub(crate) fn js_number(value: f64) -> String {
     if !value.is_finite() {
         return "null".into();
     }
@@ -78,12 +78,12 @@ fn millis(time: SystemTime) -> f64 {
 
 /// The size and modification time a cache entry is checked against.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct SourceStats {
-    size: f64,
-    mtime_ms: f64,
+pub(crate) struct SourceStats {
+    pub(crate) size: f64,
+    pub(crate) mtime_ms: f64,
 }
 
-fn source_stats(path: &str) -> io::Result<SourceStats> {
+pub(crate) fn source_stats(path: &str) -> io::Result<SourceStats> {
     let metadata = fs::metadata(path)?;
     Ok(SourceStats {
         size: metadata.len() as f64,
@@ -91,11 +91,11 @@ fn source_stats(path: &str) -> io::Result<SourceStats> {
     })
 }
 
-fn number(value: &Value, key: &str) -> Option<f64> {
+pub(crate) fn number(value: &Value, key: &str) -> Option<f64> {
     value.get(key)?.as_f64()
 }
 
-fn matches_source(value: &Value, source: SourceStats) -> bool {
+pub(crate) fn matches_source(value: &Value, source: SourceStats) -> bool {
     number(value, "size") == Some(source.size)
         && number(value, "mtimeMs").map(f64::trunc) == Some(source.mtime_ms.trunc())
 }
@@ -161,7 +161,99 @@ pub fn write_bpm(directory: &Path, track_id: &str, path: &str, entry: &BpmEntry)
         serde_json::to_string(&entry.analyzed_at).unwrap_or_else(|_| "\"\"".into()),
     );
     fs::create_dir_all(directory)?;
-    write_atomically(&bpm_path(directory, track_id), json.as_bytes())
+    write_atomically_no_sync(&bpm_path(directory, track_id), json.as_bytes())
+}
+
+fn loudness_path(directory: &Path, track_id: &str) -> PathBuf {
+    directory.join(cache_file_name(track_id, ".loudness.json"))
+}
+
+/// Reads the cached integrated loudness (dB), or `None` when missing or the source file changed.
+pub fn read_loudness(directory: &Path, track_id: &str, path: &str) -> Option<f64> {
+    let source = source_stats(path).ok()?;
+    let raw = fs::read_to_string(loudness_path(directory, track_id)).ok()?;
+    let entry: Value = serde_json::from_str(&raw).ok()?;
+    let loudness_db = number(&entry, "loudnessDb")?;
+    let valid = number(&entry, "version") == Some(CACHE_VERSION)
+        && matches_source(&entry, source)
+        && loudness_db.is_finite();
+    valid.then_some(loudness_db)
+}
+
+/// Persists measured integrated loudness (dB) so Normalize volume applies instantly across launches.
+pub fn write_loudness(directory: &Path, track_id: &str, path: &str, loudness_db: f64) -> io::Result<()> {
+    if !loudness_db.is_finite() {
+        return Ok(());
+    }
+    let source = source_stats(path)?;
+    let json = format!(
+        "{{\"version\":1,\"size\":{},\"mtimeMs\":{},\"loudnessDb\":{}}}\n",
+        js_number(source.size),
+        js_number(source.mtime_ms),
+        js_number(loudness_db),
+    );
+    fs::create_dir_all(directory)?;
+    write_atomically_no_sync(&loudness_path(directory, track_id), json.as_bytes())
+}
+
+/// Fast check whether a fresh cached loudness measurement exists, reusing known `(size, mtime_ms)`.
+pub fn has_valid_loudness(
+    directory: &Path,
+    track_id: &str,
+    path: &str,
+    known_stats: Option<(f64, f64)>,
+) -> bool {
+    let source = match known_stats {
+        Some((size, mtime_ms)) if size > 0.0 && mtime_ms > 0.0 => SourceStats { size, mtime_ms },
+        _ => match source_stats(path) {
+            Ok(stats) => stats,
+            Err(_) => return false,
+        },
+    };
+    let Ok(raw) = fs::read_to_string(loudness_path(directory, track_id)) else {
+        return false;
+    };
+    let Ok(entry) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    number(&entry, "version") == Some(CACHE_VERSION)
+        && matches_source(&entry, source)
+        && number(&entry, "loudnessDb").is_some_and(f64::is_finite)
+}
+
+/// Fast check whether a fresh cached BPM exists, reusing known `(size, mtime_ms)` when available
+/// to avoid extra `stat()` syscalls on large or network libraries.
+pub fn has_valid_bpm(
+    directory: &Path,
+    track_id: &str,
+    path: &str,
+    known_stats: Option<(f64, f64)>,
+) -> bool {
+    let source = match known_stats {
+        Some((size, mtime_ms)) if size > 0.0 && mtime_ms > 0.0 => SourceStats { size, mtime_ms },
+        _ => match bpm_source_stats(path) {
+            Ok(stats) => stats,
+            Err(_) => return false,
+        },
+    };
+    let Ok(raw) = fs::read_to_string(bpm_path(directory, track_id)) else {
+        return false;
+    };
+    let Ok(entry) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    let Some(bpm) = number(&entry, "bpm") else {
+        return false;
+    };
+    let Some(tempo) = number(&entry, "tempo") else {
+        return false;
+    };
+    let has_ts = matches!(entry.get("analyzedAt"), Some(Value::String(text)) if !text.is_empty());
+    has_ts
+        && number(&entry, "version") == Some(CACHE_VERSION)
+        && matches_source(&entry, source)
+        && is_valid_bpm(bpm)
+        && is_valid_bpm(tempo)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -324,6 +416,70 @@ pub fn read_waveform(directory: &Path, track_id: &str, path: &str) -> Option<Wav
     Some(entry)
 }
 
+/// Fast check whether a valid cached waveform exists without decoding all peaks or touching mtime.
+pub fn has_valid_waveform(
+    directory: &Path,
+    track_id: &str,
+    path: &str,
+    known_stats: Option<(f64, f64)>,
+) -> bool {
+    let file_path = waveform_path(directory, track_id);
+    let Ok(file) = fs::File::open(&file_path) else {
+        return false;
+    };
+    let Ok(meta) = file.metadata() else {
+        return false;
+    };
+    let file_len = meta.len() as usize;
+    let source = match known_stats {
+        Some((size, mtime_ms)) if size > 0.0 && mtime_ms > 0.0 => SourceStats { size, mtime_ms },
+        _ => match source_stats(path) {
+            Ok(stats) => stats,
+            Err(_) => return false,
+        },
+    };
+    let mut reader = BufReader::with_capacity(512, file);
+    let mut magic = Vec::with_capacity(16);
+    if reader.read_until(b'\n', &mut magic).ok() != Some(WAVEFORM_MAGIC.len())
+        || magic.as_slice() != WAVEFORM_MAGIC
+    {
+        return false;
+    }
+    let mut header_line = Vec::with_capacity(256);
+    let Ok(header_bytes) = reader.read_until(b'\n', &mut header_line) else {
+        return false;
+    };
+    if header_bytes == 0 || *header_line.last().unwrap_or(&0) != b'\n' {
+        return false;
+    }
+    let Ok(header) = serde_json::from_slice::<Value>(&header_line[..header_bytes - 1]) else {
+        return false;
+    };
+    let Some(duration) = number(&header, "duration") else {
+        return false;
+    };
+    let Some(peak_count) = number(&header, "peakCount") else {
+        return false;
+    };
+    let Some(channels) = number(&header, "channels") else {
+        return false;
+    };
+    let valid = number(&header, "version") == Some(CACHE_VERSION)
+        && channels == WAVEFORM_CHANNELS as f64
+        && number(&header, "peakRate") == Some(WAVEFORM_PEAK_RATE)
+        && number(&header, "maxPeaks") == Some(WAVEFORM_MAX_PEAKS as f64)
+        && duration.is_finite()
+        && duration > 0.0
+        && peak_count.fract() == 0.0
+        && peak_count > 0.0
+        && matches_source(&header, source);
+    if !valid {
+        return false;
+    }
+    let expected_len = WAVEFORM_MAGIC.len() + header_bytes + WAVEFORM_CHANNELS * peak_count as usize;
+    file_len == expected_len
+}
+
 pub fn write_waveform(
     directory: &Path,
     track_id: &str,
@@ -344,7 +500,7 @@ pub fn write_waveform(
         .entry(directory.to_path_buf())
         .or_insert_with(|| load_index(directory));
     fs::create_dir_all(directory)?;
-    write_atomically(&file, &bytes)?;
+    write_atomically_no_sync(&file, &bytes)?;
     index.insert(
         file,
         CachedFile {
@@ -459,6 +615,10 @@ mod tests {
         assert!(directory.join("track%2F1.bpm.json").is_file());
         assert_eq!(read_bpm(&directory, "track/1", &source), Some(entry));
 
+        write_loudness(&directory, "track/1", &source, -14.2).unwrap();
+        assert_eq!(read_loudness(&directory, "track/1", &source), Some(-14.2));
+        assert!(has_valid_loudness(&directory, "track/1", &source, None));
+
         write_waveform(
             &directory,
             "track",
@@ -478,6 +638,7 @@ mod tests {
         // Rewriting the source invalidates both entries.
         fs::write(&source, b"longer audio").unwrap();
         assert_eq!(read_bpm(&directory, "track/1", &source), None);
+        assert_eq!(read_loudness(&directory, "track/1", &source), None);
         assert_eq!(read_waveform(&directory, "track", &source), None);
         fs::remove_dir_all(&directory).unwrap();
     }

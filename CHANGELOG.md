@@ -1,5 +1,244 @@
 # Changelog
 
+## 1.0.0
+
+Playhead 1.0 is the first stable release of the native app for macOS, Windows and Linux.
+
+> **Upgrading from 0.4?** Playhead backs up your library before importing your playlists, favorites, cue points and saved BPM analysis. You may need to reconnect SoundCloud and Last.fm in Settings.
+
+### Listening
+
+- **Gapless playback** keeps continuous albums and live sets flowing between local tracks. Playhead prepares the next waveform in advance and trims extra padding from AAC files.
+- **ListenBrainz** can share what’s playing and scrobble your listens. If you go offline, Playhead retries when you reconnect. You can also use your own server.
+- Open audio files directly from your file manager and check the signal path from the player. Windows users can enable WASAPI Exclusive for compatible devices.
+
+### Library and cue points
+
+- Combine groups of rules in **Smart Playlists** to match several genres alongside filters such as BPM or year.
+- Enter multiple start or end marker names separated by commas. Playhead uses the first matching cue point in track order.
+- Imports from djay Pro preserve hot cue slots. You can remove cue points from a single track’s context menu or clear them across your library in Settings › Data. Both actions ask for confirmation.
+
+### Interface and performance
+
+- Hide **Like** and **More options** in the column chooser, or adjust the tooltip delay in Settings › Appearance.
+- Playhead uses less CPU during playback, while hovering over tracks and when switching between Settings panels.
+- Fixed waveform flicker on macOS, player layout shifts behind dialogs and incorrect shortcut symbols on Linux. The audio output menu now stays open while scanning the network.
+
+## 1.0.0-beta.13
+
+This is the final release candidate for Playhead 1.0. Please [report any upgrade issues](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) and include your previous version and operating system.
+
+### Fixes
+
+- Playhead now imports older Electron libraries automatically on first launch, including playlists, favorites, markers and saved BPM analysis. It keeps the original files and saves a backup before importing. Existing SQLite libraries take priority.
+- Windows updates now reuse the installed copy of Playhead without asking you to choose a folder. The installer only cleans up known Electron files in a verified Playhead installation.
+
+If you used SoundCloud or Last.fm in the Electron app, you may need to reconnect your account in Settings.
+
+## 1.0.0-beta.12
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### Fixes
+
+- Fixed a waveform flash when hovering over playback controls or clicking Pause on macOS. Tooltips now leave the waveform on Core Animation unless they overlap it ([#84](https://github.com/edinabazi/playhead/issues/84), thanks @wex288)
+
+## 1.0.0-beta.11
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### Fixes
+
+- Fixed a brief playhead freeze and occasional waveform flicker after clicking to seek on macOS. Playback still uses Core Animation for low CPU usage ([#84](https://github.com/edinabazi/playhead/issues/84), thanks @wex288)
+
+## 1.0.0-beta.10
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### Fixes
+
+- Cut playback CPU usage down to ~1% (and ~0.6% minimized) while delivering silky-smooth native 60/120 Hz waveform playhead and track-list bar motion — moved macOS playback visuals onto Core Animation layers, eliminated playhead scrubbing CPU spikes, switched playback polling to event-driven updates, and removed idle spinning from the audio engine thread ([#83](https://github.com/edinabazi/playhead/issues/83), thanks @wex288)
+
+## 1.0.0-beta.9
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### Fixes
+
+- Cut visible-window playback CPU usage by ~3× while keeping playhead motion smooth — cached static waveform bars into Retina GPU sprites (3 primitives per frame instead of 300–500), cached spring settle durations so idle buttons stop running physics loops every frame, moved the track list's animated now-playing bars onto a sibling overlay so the track list stays cached during playback, and stepped playhead redraw cadence (15/20/30 Hz) based on physical pixel speed ([#82](https://github.com/edinabazi/playhead/issues/82), thanks @wex288)
+
+## 1.0.0-beta.8
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### Fixes
+
+- Restored smooth, steady 30 fps playhead movement on the waveform both while focused and unfocused — decoupled the waveform playhead onto its own isolated view timer reading live extrapolated playback position while keeping `#80`'s low CPU usage and dropping to ~1% CPU when the window is covered or minimized ([#81](https://github.com/edinabazi/playhead/issues/81), thanks @wex288)
+
+## 1.0.0-beta.7
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### New
+
+- **Windows audiophile output:** WASAPI Exclusive mode, automatic per-track sample-rate switching, DSD over PCM (DoP), and Bluetooth/USB DAC transport detection in **Settings › Sound**
+- **Audio file associations & direct file opening** on Windows, macOS, and Linux — set Playhead as a default music player, double-click or "Open with" audio files from File Explorer/Finder/file managers (including opening multiple files into a running window), or drop audio files directly onto Playhead without modifying your library ([#78](https://github.com/edinabazi/playhead/issues/78), thanks @Merena7)
+
+### Fixes
+
+- Major playback CPU usage reduction while the window or menu bar popover is open — paced playhead redraws to visual movement, cached static Sidebar/TrackList/Browser panes, stopped hidden Level Meters from running a background timer, and honored Reduce Motion for now-playing bars ([#80](https://github.com/edinabazi/playhead/issues/80), thanks @wex288)
+- Tightened the Signal Path trigger button in the transport bar to wrap only the visible format info text instead of stretching across the empty gap to Shuffle ([#79](https://github.com/edinabazi/playhead/issues/79), thanks @wex288)
+- Rounded the left corners of the Settings sidebar to match the dialog border
+
+## 1.0.0-beta.6
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### New
+
+- Nested **rule groups** (`Add group`) in Smart Playlists, so you can combine `Match any` groups (such as multiple genres) with `Match all` filters like Disc number, BPM, or Year ([#77](https://github.com/edinabazi/playhead/issues/77), thanks @wex288)
+
+### Fixes
+
+- Switched window hairline borders to translucent white/black so borders blend naturally over bright or colorful wallpapers on translucent macOS windows ([#75](https://github.com/edinabazi/playhead/issues/75), thanks @wex288)
+
+## 1.0.0-beta.5
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### Fixes
+
+- Menu bar icon and system Now Playing state no longer flash to paused while skipping to the next or previous track ([#73](https://github.com/edinabazi/playhead/issues/73), thanks @wex288)
+- Raised the minimum macOS window transparency to 75% (linear opacity) so muted text stays legible over bright wallpapers ([#74](https://github.com/edinabazi/playhead/issues/74), thanks @wex288)
+- Made Windows and Linux windows cleanly opaque and hid the macOS-only Transparency slider in Settings
+- On Windows, the Sound panel now starts below the native window controls and uses a collapse chevron instead of stacking a second close button beneath the window's close button
+
+## 1.0.0-beta.4
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### New
+
+- Import saved hot cues (with labels and colors) read-only from djay Pro's `MediaLibrary.db` via **Settings › DJ › Imports** or **Import playlist** ([#59](https://github.com/edinabazi/playhead/issues/59), thanks @wex288)
+
+### Fixes
+
+- Restoring a minimized or hidden window no longer replays the waveform appear sweep or track swap animation for a song that started while the app was hidden ([#70](https://github.com/edinabazi/playhead/issues/70), thanks @wex288)
+- Selecting an intermediate subfolder (e.g. `Music > Year > Month`) now lists all tracks in its nested subfolders, matching the root folder and sidebar track counts ([#71](https://github.com/edinabazi/playhead/issues/71), thanks @wex288)
+- Creating a playlist or tag from a track's right-click menu now keeps you on your current folder or list instead of switching away ([#72](https://github.com/edinabazi/playhead/issues/72), thanks @wex288)
+- **Reduce Motion** is now completely instant across the app, skipping sidebar pill glides, Settings pane fades, track change fades, Cmd+K and modal open/close animations, menus, panels, toasts, and tooltips
+
+## 1.0.0-beta.3
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### New
+
+- Play between named start and end markers in Settings › Playback ([#56](https://github.com/edinabazi/playhead/issues/56), thanks @wex288)
+- Added Disc metadata field to Smart Playlists ([#57](https://github.com/edinabazi/playhead/issues/57), thanks @wex288)
+- Added exact word match operators ("contains exact" and "doesn't contain exact") to Smart Playlists ([#58](https://github.com/edinabazi/playhead/issues/58), thanks @wex288)
+- SoundCloud preview-only tracks now play their 30-second preview with a label
+- Added this post-update "What's new" changelog modal (also available under Help › What's New)
+
+### Fixes
+
+- Play button no longer stays shrunken after clicking ([#52](https://github.com/edinabazi/playhead/issues/52), thanks @wex288)
+- Removed the layout jump at the end of the Levels panel hiding animation ([#53](https://github.com/edinabazi/playhead/issues/53), thanks @wex288)
+- "Jump to currently playing song" now jumps to the exact subfolder it started from ([#54](https://github.com/edinabazi/playhead/issues/54), thanks @wex288)
+- External ID3 tag and artwork edits now refresh automatically inside Playhead ([#55](https://github.com/edinabazi/playhead/issues/55), thanks @wex288)
+- Clicking the menu bar icon no longer brings a closed main window to the front ([#60](https://github.com/edinabazi/playhead/issues/60), thanks @wex288)
+- Fixed the menu bar panel footer occasionally rendering transparent ([#61](https://github.com/edinabazi/playhead/issues/61), thanks @wex288)
+- Editing a Smart Playlist's criteria now refreshes its track list immediately on save ([#62](https://github.com/edinabazi/playhead/issues/62), thanks @wex288)
+- Clicking an already-applied tag or playlist in a track's right-click menu now removes the track from it ([#63](https://github.com/edinabazi/playhead/issues/63), thanks @wex288)
+- "Add to Playlist → Create Playlist" and "Add Tag → Create Tag" now open the creation modal ([#64](https://github.com/edinabazi/playhead/issues/64), [#67](https://github.com/edinabazi/playhead/issues/67), thanks @wex288)
+- "Repeat All" now wraps back to the first track instead of replaying the last track ([#65](https://github.com/edinabazi/playhead/issues/65), thanks @wex288)
+- Volume sliders now keep dragging smoothly when the cursor leaves their bounds ([#66](https://github.com/edinabazi/playhead/issues/66), thanks @wex288)
+- Dragging the waveform playhead now previews the position and only seeks playback on release ([#68](https://github.com/edinabazi/playhead/issues/68), thanks @wex288)
+- "Open Playhead" in the menu bar panel now reliably brings the main window to the front ([#69](https://github.com/edinabazi/playhead/issues/69), thanks @wex288)
+
+## 1.0.0-beta.2
+
+> **Beta note:** Playhead 1.0 is a full native rewrite. If anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Your library and settings stay compatible with 0.4.
+
+### SoundCloud, the whole track
+
+- **Full tracks, start to finish:** SoundCloud tracks play their full length again instead of stopping at 0:29. They start in about two seconds, and a track you've played before starts instantly.
+- **Show in List finds SoundCloud tracks:** Show in List, ⌘J/Ctrl+J and clicking the cover jump to a SoundCloud track in the list you played it from, waiting for that list to load if it has to.
+- **The SoundCloud badge is back:** SoundCloud tracks wear the orange SoundCloud badge on the player's cover, as they did in 0.4.
+
+### Fixes
+
+- **Quieter in the background:** Playhead no longer sends an anonymous usage event on almost every playback update when Last.fm isn't connected. (Usage data stays anonymous and can be turned off in Settings.)
+- **Easier to diagnose a blank window:** Starting Playhead with `RUST_LOG=info` now logs which graphics adapters it found and why one failed, and a launch that only brings an already-open window forward says so.
+
+## 1.0.0-beta.1
+
+> **Beta note:** Playhead 1.0 is a full native Rust + GPUI rewrite (no Electron). macOS (`arm64` + `x64`) is tested; **Windows and Linux builds have not been thoroughly tested yet** — if anything looks or behaves off, please [report it on GitHub](https://github.com/edinabazi/playhead/issues/new?template=beta-bug.yml) (or use **Settings › General › Report a bug** in the app). Every report helps get 1.0 stable sooner. Your existing library and settings remain compatible with 0.4.
+
+### A whole new Playhead
+
+- **Native from top to bottom:** Electron is gone. Playhead 1.0 is written in Rust and drawn on the GPU, so it opens instantly, stays light on memory even at 100,000 tracks, and downloads at around 15 MB instead of 150.
+- **Your library comes with you:** Tracks, playlists, tags, markers, settings and your last session carry over from 0.4 untouched, and a short welcome shows what's new for you.
+- **A fresh look, light or dark:** A calmer, monochrome design with a floating sidebar card, and a new light theme alongside dark. Auto follows your system.
+- **Updates itself:** A native self-updater installs new versions in place, with an opt-in beta channel.
+- **Settings you can search:** Reorganized panes, new ones for Library health and DJ, a search field that finds any option, and changes that save as you make them.
+- **Only the tools you want:** Turn the lyrics, equalizer, level meters or the whole Sound panel off, and the player makes room.
+
+### Listen anywhere
+
+- **Your network music, in your library:** Play from Jellyfin, Subsonic and Navidrome, WebDAV and SMB shares, or a direct stream URL. Tracks on slow network or external drives get a local copy behind the scenes, so playback doesn't stutter.
+- **Cast to your speakers:** Send music to AirPlay 2 speakers, Apple TVs and HomePods, multi-room included (macOS), or to DLNA and UPnP speakers on your network.
+- **Mini player and menu bar player:** A compact 400×288 mini player that can stay on top, and on macOS a menu bar player with the cover, a waveform to seek, the transport, volume and what's up next.
+- **Gapless, sample-accurate playback:** Albums flow without gaps (encoder delay and padding are trimmed for AAC, Opus, MP3 and Vorbis), seeks land exactly where you click, and crossfade is there when you want it.
+- **CUE sheets:** Single-file albums split into their tracks, including EAC's multi-file layout and older text encodings.
+- **DSD:** DSD64 to DSD512 plays through a high-quality conversion filter, or goes out untouched as DoP to a DAC that supports it (macOS).
+- **Recently Played:** A history of what you've played, counted once a track has had 30 seconds (or half of a short one), with settings for when a play counts and a way to clear it.
+- **Pause when headphones unplug:** Playback stops when your output disconnects instead of switching to the speakers.
+- **Jump to what's playing:** Click the cover, use Show in List or press ⌘J/Ctrl+J to bring the playing track into view, even from another folder.
+- **Double-click your way:** Choose whether double-clicking a track plays from there, plays it next or adds it to the queue.
+
+### Sound
+
+- **Parametric equalizer:** Shape the sound on a live curve: drag bands, scroll to set Q, double-click to add or reset, and fine-tune each band's frequency, gain and Q. Import AutoEQ headphone profiles, save presets, and keep a separate curve for each output device. A clip warning offers a one-click fix.
+- **Bit-perfect output:** Exclusive access, automatic sample-rate switching and the DAC's deepest format get your files to the DAC untouched (macOS). Click the format line to see the Signal Path: every stage from file to hardware, and whether it's bit-perfect.
+- **Crossfeed:** Natural speaker-like imaging on headphones, based on libbs2b.
+- **Cleaner processing:** A look-ahead limiter that never clips, band changes that glide instead of clicking, ReplayGain that uses track peaks, high-quality resampling at every ratio, and a choice of output device.
+- **Memory play:** Load local tracks into memory before they play, for listeners who want the disk out of the way.
+
+### For DJs
+
+- **Hot cues 1–8:** Set and trigger numbered hot cues from the keyboard. They travel to and from rekordbox in XML, with names and colours.
+- **Harmonic and BPM matching:** Highlight or filter the track list to the tracks that mix with the one playing: compatible keys on the Camelot wheel, and tempos within range, half and double time included.
+- **Beat jump and bar loops:** Jump 8 or 16 bars with [ and ], loop 4 bars with O, and halve or double the loop with - and =.
+- **A DJ pane in Settings:** Key notation (Camelot, Open Key, musical or both), loop and jump sizes, a BPM range that corrects half- and double-time readings, a default folder for rekordbox and Traktor exports, and switches for the DJ keys.
+- **Tempo that shows its work:** The Sound panel shows the tempo change alongside the resulting BPM and key.
+
+### Library care
+
+- **Library health:** A Settings pane that counts duplicates, missing files and suspect lossless files in the background and opens the fix for each.
+- **Duplicates, sorted:** One card per song with the best copy marked first, and Keep Best moves the others to the Trash or Recycle Bin so they don't come back on the next scan.
+- **Find missing files:** Missing tracks are grouped by folder, each with Locate, and tracks on a drive that isn't plugged in are kept safe instead of removed.
+- **Spot fake lossless:** A lossless check finds FLAC, WAV, AIFF and ALAC files made from lossy sources or upsampled, and duplicates never pick one as the best copy.
+- **Spectrogram:** Right-click any track to see its full spectrogram, with the lossless verdict marked on it.
+- **Analysis in the background:** BPM and loudness are measured as tracks load, keys show in the list, and one click analyzes everything that's missing.
+- **Cleaner scans:** Skip folders by name, use cover.jpg or folder.jpg when a file has no artwork, and leave out hidden files, macOS `._*` files and `__MACOSX` folders (any already in the library are removed on launch).
+- **Drag and drop everywhere:** Drag tracks onto playlists and tags or into the queue, reorder playlists and sidebar groups, resize columns by their edges, and drag the sidebar wider.
+
+### Everything from 0.4, rebuilt
+
+- **SoundCloud, all of it:** Waveforms, timed comments and the comment composer, search in ⌘K/Ctrl+K, like sync, related-track stations, playlist editing and reordering, and the choice of collections to show.
+- **The rest you rely on:** Last.fm scrobbling and love sync, Discord presence, synced lyrics with live reload, waveform markers, smart playlists, folder watching, library backups, the sleep timer, level meters and playlist import and export in every format 0.4 supported.
+
+### Windows & Linux
+
+- **Playback from the tray:** Play, pause, skip and open the mini player straight from the Windows tray icon, without bringing the window back.
+- **A window that fits in:** Windows 11-style minimise, maximise and close buttons on a full-height window, and a proper title bar on GNOME Wayland, where the desktop draws none.
+- **One Playhead, always in front:** Launching it again or opening a `playhead://` link brings the running window forward instead of starting a second copy.
+- **SoundCloud sign-in from AppImage and tar.gz:** Linux builds register `playhead://` links on first launch, so signing in lands back in the app.
+- **Mini player on top, open at login, Recycle Bin:** The mini player floats above other windows on Windows, Playhead can start with Windows or your Linux desktop, and Move to Trash uses the Recycle Bin.
+- **Linux on ARM:** New `aarch64` AppImage, `.deb` and `.tar.gz` builds for ARM laptops, Raspberry Pi-class boards and Linux VMs on Apple silicon Macs. The AppImage keeps itself up to date like the Intel one.
+- **Its own taskbar identity:** Pinned shortcuts, the taskbar icon and media controls all group under Playhead on Windows.
+
 ## 0.4.1
 
 ### New

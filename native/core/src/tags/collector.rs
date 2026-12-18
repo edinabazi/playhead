@@ -128,6 +128,9 @@ enum Field {
     Comment,
     Bpm,
     ReplayGainTrackGain,
+    ReplayGainAlbumGain,
+    ReplayGainTrackPeak,
+    ReplayGainAlbumPeak,
     TotalTracks,
     TotalDiscs,
 }
@@ -166,6 +169,9 @@ fn field_for(tag_type: TagType, id: &str) -> Option<Field> {
             "TBPM" => Bpm,
             "TYER" => Year,
             "TXXX:REPLAYGAIN_TRACK_GAIN" => ReplayGainTrackGain,
+            "TXXX:REPLAYGAIN_ALBUM_GAIN" => ReplayGainAlbumGain,
+            "TXXX:REPLAYGAIN_TRACK_PEAK" => ReplayGainTrackPeak,
+            "TXXX:REPLAYGAIN_ALBUM_PEAK" => ReplayGainAlbumPeak,
             _ => return None,
         },
         TagType::Id3v22 => match id {
@@ -198,6 +204,9 @@ fn field_for(tag_type: TagType, id: &str) -> Option<Field> {
             "©CMT" | "©COM" | "----:COM.APPLE.ITUNES:NOTES" => Comment,
             "TMPO" => Bpm,
             "----:COM.APPLE.ITUNES:REPLAYGAIN_TRACK_GAIN" => ReplayGainTrackGain,
+            "----:COM.APPLE.ITUNES:REPLAYGAIN_ALBUM_GAIN" => ReplayGainAlbumGain,
+            "----:COM.APPLE.ITUNES:REPLAYGAIN_TRACK_PEAK" => ReplayGainTrackPeak,
+            "----:COM.APPLE.ITUNES:REPLAYGAIN_ALBUM_PEAK" => ReplayGainAlbumPeak,
             "----:COM.APPLE.ITUNES:ARTISTS" => Artists,
             _ => return None,
         },
@@ -218,6 +227,9 @@ fn field_for(tag_type: TagType, id: &str) -> Option<Field> {
             "DISCTOTAL" | "TOTALDISCS" => TotalDiscs,
             "BPM" => Bpm,
             "REPLAYGAIN_TRACK_GAIN" => ReplayGainTrackGain,
+            "REPLAYGAIN_ALBUM_GAIN" => ReplayGainAlbumGain,
+            "REPLAYGAIN_TRACK_PEAK" => ReplayGainTrackPeak,
+            "REPLAYGAIN_ALBUM_PEAK" => ReplayGainAlbumPeak,
             _ => return None,
         },
         TagType::Ape => match id {
@@ -235,6 +247,9 @@ fn field_for(tag_type: TagType, id: &str) -> Option<Field> {
             "COMMENT" => Comment,
             "BPM" => Bpm,
             "REPLAYGAIN_TRACK_GAIN" => ReplayGainTrackGain,
+            "REPLAYGAIN_ALBUM_GAIN" => ReplayGainAlbumGain,
+            "REPLAYGAIN_TRACK_PEAK" => ReplayGainTrackPeak,
+            "REPLAYGAIN_ALBUM_PEAK" => ReplayGainAlbumPeak,
             _ => return None,
         },
         TagType::Exif => match id {
@@ -287,6 +302,10 @@ pub struct Collected {
     pub year: Option<i64>,
     pub bpm: Option<f64>,
     pub replay_gain_track_db: Option<f64>,
+    pub replay_gain_album_db: Option<f64>,
+    /// ReplayGain peaks as linear sample values (1.0 = full scale).
+    pub replay_gain_track_peak: Option<f64>,
+    pub replay_gain_album_peak: Option<f64>,
     pub picture: Option<Vec<u8>>,
     pub tag_types: Vec<TagType>,
     pub raw_lyrics: Vec<String>,
@@ -316,6 +335,9 @@ pub struct Collector {
     year: Option<f64>,
     bpm: Option<f64>,
     replay_gain_db: Option<f64>,
+    replay_gain_album_db: Option<f64>,
+    replay_gain_peak: Option<f64>,
+    replay_gain_album_peak: Option<f64>,
     raw_lyrics: Vec<String>,
     sync_lyrics: Vec<SyncLyricsTag>,
     native_tags: Vec<(String, String)>,
@@ -460,12 +482,27 @@ impl Collector {
                     self.year = Some(year);
                 }
             }
-            Field::ReplayGainTrackGain => {
+            Field::ReplayGainTrackGain | Field::ReplayGainAlbumGain => {
                 // A number here made music-metadata throw; such files never reach this point.
                 let Value::Text(text) = value else { return };
                 let db = to_db(&text);
                 if self.can_set(field, priority) {
-                    self.replay_gain_db = Some(db);
+                    if field == Field::ReplayGainTrackGain {
+                        self.replay_gain_db = Some(db);
+                    } else {
+                        self.replay_gain_album_db = Some(db);
+                    }
+                }
+            }
+            Field::ReplayGainTrackPeak | Field::ReplayGainAlbumPeak => {
+                let Some(text) = value.as_text() else { return };
+                let peak = js_parse_float(js_trim(&text));
+                if peak.is_finite() && peak > 0.0 && self.can_set(field, priority) {
+                    if field == Field::ReplayGainTrackPeak {
+                        self.replay_gain_peak = Some(peak);
+                    } else {
+                        self.replay_gain_album_peak = Some(peak);
+                    }
                 }
             }
             Field::Title | Field::Album => {
@@ -612,6 +649,9 @@ impl Collector {
                 .map(|year| year as i64),
             bpm: self.bpm.filter(|bpm| bpm.is_finite()),
             replay_gain_track_db: self.replay_gain_db.filter(|db| db.is_finite()),
+            replay_gain_album_db: self.replay_gain_album_db.filter(|db| db.is_finite()),
+            replay_gain_track_peak: self.replay_gain_peak,
+            replay_gain_album_peak: self.replay_gain_album_peak,
             picture: self.picture,
             tag_types: self.type_order,
             raw_lyrics: self.raw_lyrics,

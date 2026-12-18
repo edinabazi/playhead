@@ -48,6 +48,8 @@ fn read_trailing_tags<R: Read + Seek>(
 #[derive(Debug, Default)]
 pub struct FlacStream {
     pub sample_rate: u32,
+    pub channels: u8,
+    pub bits_per_sample: u8,
     pub total_samples: u64,
     /// Where the audio frames start, `None` if the file ended inside a metadata block it read.
     pub audio_start: Option<u64>,
@@ -97,6 +99,8 @@ pub fn read_flac<R: Read + Seek>(
                     stream.sample_rate = (u32::from(block[10]) << 12)
                         | (u32::from(block[11]) << 4)
                         | (u32::from(block[12]) >> 4);
+                    stream.channels = ((block[12] >> 1) & 0x07) + 1;
+                    stream.bits_per_sample = (((block[12] & 0x01) << 4) | (block[13] >> 4)) + 1;
                     stream.total_samples = (u64::from(block[13] & 0x0f) << 32)
                         | u64::from(u32::from_be_bytes([
                             block[14], block[15], block[16], block[17],

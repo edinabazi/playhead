@@ -1,0 +1,98 @@
+[package]
+name = "playhead-app"
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# macOS names an unbundled app after its binary: the menu bar, the app switcher, the Dock and
+# Now Playing all show this name until the app is bundled.
+[[bin]]
+name = "Playhead"
+path = "src/main.rs"
+
+[build-dependencies]
+# Embeds the app icon in Playhead.exe (build.rs); does nothing for other targets.
+embed-resource = "3.0.12"
+
+[dependencies]
+playhead-core = { path = "../core" }
+playhead-model = { path = "../model" }
+# Pinned exactly: gpui-pre is a snapshot and can change between releases.
+gpui-kit = "=0.12.0"
+# The spectrogram picture is handed to GPUI as raw pixels in an `image::Frame`.
+image = { version = "0.25", default-features = false }
+rust-embed = "8.14.0"
+anyhow = "1.0.105"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"
+log = "0.4.35"
+smallvec = "1.16.6"
+# Media keys and Now Playing (macOS), SMTC (Windows) and MPRIS (Linux, over zbus, no libdbus).
+souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
+futures = "0.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The standard About panel, the Dock icon, and native AirPlay 2 (AVKit / AVFoundation).
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = [
+    "NSString",
+    "NSDictionary",
+    "NSData",
+    "NSURL",
+    "NSArray",
+    "NSError",
+    "NSNotification",
+    "NSGeometry",
+    "NSFileManager",
+    "NSValue",
+] }
+objc2-core-foundation = { version = "0.3", features = [
+    "CFCGTypes",
+    "CFData",
+] }
+objc2-core-graphics = { version = "0.3", features = [
+    "CGColor",
+    "CGColorSpace",
+    "CGDataProvider",
+    "CGImage",
+] }
+objc2-quartz-core = { version = "0.3", features = [
+    "CAAnimation",
+    "CABase",
+    "CALayer",
+    "CAMediaTiming",
+    "CAMediaTimingFunction",
+    "CATransaction",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
+objc2-app-kit = { version = "0.3", features = [
+    "NSApplication",
+    "NSResponder",
+    "NSImage",
+    "NSWindow",
+    "NSView",
+    "NSControl",
+    "NSButton",
+    "NSMenu",
+    "NSMenuItem",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSScreen",
+] }
+raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# The tray Electron shows on Windows, and the window handle to hide the window into it and to
+# give SMTC. GPUI has neither a tray nor a way to hide one window there.
+tray-icon = { version = "0.21", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+raw-window-handle = "0.6"
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
