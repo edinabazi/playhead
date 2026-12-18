@@ -290,7 +290,12 @@ fn execute_once(
 
     let mut wire = format!("{method} {target} HTTP/1.1\r\n");
     wire.push_str(&format!("Host: {host_header}\r\n"));
-    wire.push_str(&format!("User-Agent: {USER_AGENT}\r\n"));
+    if !headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
+    {
+        wire.push_str(&format!("User-Agent: {USER_AGENT}\r\n"));
+    }
     wire.push_str("Connection: close\r\n");
 
     let has_auth = headers
@@ -459,6 +464,41 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
     use std::thread;
+
+    #[test]
+    fn sends_one_user_agent_with_or_without_an_override() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        for (name, expected) in [
+            (None, USER_AGENT),
+            (Some("User-Agent"), "Playhead-Updater/1.0"),
+            (Some("user-agent"), "custom"),
+        ] {
+            let mut request = HttpRequest::get(&url);
+            if let Some(name) = name {
+                request = request.header(name, expected);
+            }
+            let client = thread::spawn(move || send(&request).unwrap());
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut agents = Vec::new();
+            for line in BufReader::new(&socket).lines() {
+                let line = line.unwrap();
+                if line.is_empty() {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':') {
+                    if name.eq_ignore_ascii_case("user-agent") {
+                        agents.push(value.trim().to_owned());
+                    }
+                }
+            }
+            socket
+                .write_all(b"HTTP/1.1 204 No Content\r\n\r\n")
+                .unwrap();
+            client.join().unwrap();
+            assert_eq!(agents, [expected]);
+        }
+    }
 
     #[test]
     fn handles_redirects_and_chunked_encoding() {
