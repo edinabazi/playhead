@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.2
+
+### Playback on macOS
+
+- Playhead uses less CPU when playing tracks with waveform markers, loops or SoundCloud comments. ([#104](https://github.com/edinabazi/playhead/issues/104), thanks @wex288)
+- Opening the queue or level meters no longer makes Playhead redraw the entire window for each animation frame.
+
+### Library and track list
+
+- Drag the new scrollbars in the sidebar and track list to jump through long lists. Track numbers now have enough room to stay clear of the cover art. ([#107](https://github.com/edinabazi/playhead/issues/107), thanks @mySilentScream)
+- The selected folder or playlist stays highlighted while you resize track list columns. ([#105](https://github.com/edinabazi/playhead/issues/105), thanks @wex288)
+
+### Updates
+
+- Fixed a download error that could prevent Playhead from installing an update from GitHub.
+
 ## 1.0.1
 
 ### Playback and waveforms
