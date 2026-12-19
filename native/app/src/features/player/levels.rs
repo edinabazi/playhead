@@ -36,8 +36,8 @@ pub struct LevelsMeter {
     channels: [Channel; 2],
     started: Instant,
     last: f64,
-    /// The width the meter was last painted at; the labels follow it.
-    width: Rc<Cell<f32>>,
+    /// The bounds the meter was last painted at; labels and tooltip overlap checks follow them.
+    bounds: Rc<Cell<Bounds<Pixels>>>,
     visible: bool,
     /// True when the meter strip is settled at full height/opacity and may composite its LED
     /// segments in Core Animation (0% GPUI/Metal redraw CPU at 30 Hz).
@@ -60,7 +60,7 @@ impl LevelsMeter {
             channels: [Channel::default(); 2],
             started: Instant::now(),
             last: 0.0,
-            width: Rc::new(Cell::new(0.0)),
+            bounds: Rc::new(Cell::new(Bounds::default())),
             visible: false,
             allow_native: false,
             using_native: Rc::new(Cell::new(false)),
@@ -139,7 +139,7 @@ impl LevelsMeter {
                 && self
                     .native_host
                     .as_ref()
-                    .is_some_and(|host| !host.read(cx).allowed());
+                    .is_some_and(|host| host.read(cx).overlay_blocked(self.bounds.get()));
             if !updated_native && !overlay_suppressed {
                 cx.notify();
             }
@@ -218,9 +218,10 @@ impl Render for LevelsMeter {
         let allow_native = self.allow_native && native_host.read(cx).allowed();
         let using_native = self.using_native.clone();
         let channels = self.channels;
-        let width = self.width.clone();
-        let layout = levels::layout(width.get());
-        let measured = width.get() > 0.0;
+        let bounds_cell = self.bounds.clone();
+        let width = f32::from(bounds_cell.get().size.width);
+        let layout = levels::layout(width);
+        let measured = width > 0.0;
         let label = |text: String, x: f32, y: f32, centered: bool| {
             div()
                 .absolute()
@@ -260,9 +261,10 @@ impl Render for LevelsMeter {
             .child(
                 canvas(
                     move |bounds, window, _| {
+                        let prev_width = f32::from(bounds_cell.get().size.width);
                         let painted = f32::from(bounds.size.width);
-                        if (width.get() - painted).abs() > 0.5 {
-                            width.set(painted);
+                        bounds_cell.set(bounds);
+                        if (prev_width - painted).abs() > 0.5 {
                             window.refresh();
                         }
                     },

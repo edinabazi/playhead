@@ -579,7 +579,7 @@ impl RenderOnce for WaveformStrip {
                         // GPUI fallback ticker so background/overlay frames stay at 1 Hz.
                         let suppressed = crate::window::native_layers::SUPPORTED
                             && (!allow_native
-                                || backing_split.is_none()
+                                || !settled
                                 || paint_native.read(cx).overlay_blocked(bounds));
                         let prev_using = using_native.replace(painted_native);
                         let prev_suppressed = ticker_suppressed.replace(suppressed);
