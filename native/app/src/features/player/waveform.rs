@@ -134,8 +134,7 @@ pub struct WaveformStrip {
     pub playing: bool,
     pub scrubbing: bool,
     pub allow_native: bool,
-    pub using_native: Rc<Cell<bool>>,
-    pub ticker_suppressed: Rc<Cell<bool>>,
+    pub needs_fallback_ticker: Rc<Cell<bool>>,
     pub native_host: Entity<NativeLayerHost>,
     pub markers: Entity<MarkerLayer>,
     pub comments: Entity<CommentLayer>,
@@ -445,6 +444,17 @@ fn paint_bars(
     );
 }
 
+/// Updates the shared fallback-ticker requirement from the actual painted result and returns
+/// `true` only when the requirement changed so `WaveformView::ensure_ticker` reconciles once.
+pub(super) fn reconcile_fallback_ticker(
+    slot: &Cell<bool>,
+    painted_native: bool,
+    suppressed: bool,
+) -> bool {
+    let next = !painted_native && !suppressed;
+    slot.replace(next) != next
+}
+
 fn fraction(bounds: Bounds<Pixels>, x: Pixels) -> f64 {
     let width = f32::from(bounds.size.width);
     if width <= 0.0 {
@@ -509,8 +519,7 @@ impl RenderOnce for WaveformStrip {
             self.scrubbing,
             self.allow_native,
         );
-        let using_native = self.using_native;
-        let ticker_suppressed = self.ticker_suppressed;
+        let needs_fallback_ticker = self.needs_fallback_ticker;
         let (paint_native, down_native, move_native) = (
             self.native_host.clone(),
             self.native_host.clone(),
@@ -577,13 +586,18 @@ impl RenderOnce for WaveformStrip {
                         // On macOS, transient overlays (dialogs, menus, toasts, overlapping
                         // tooltips, loop drags) and active appear sweeps suppress the 15-30 Hz
                         // GPUI fallback ticker so background/overlay frames stay at 1 Hz.
+                        // `needs_fallback_ticker` is updated only here (never reset during render)
+                        // so steady states like an overlapping tooltip never loop animation frames.
                         let suppressed = crate::window::native_layers::SUPPORTED
                             && (!allow_native
                                 || !settled
                                 || paint_native.read(cx).overlay_blocked(bounds));
-                        let prev_using = using_native.replace(painted_native);
-                        let prev_suppressed = ticker_suppressed.replace(suppressed);
-                        if (!painted_native && !suppressed) != (!prev_using && !prev_suppressed) {
+                        let need_ticker = reconcile_fallback_ticker(
+                            &needs_fallback_ticker,
+                            painted_native,
+                            suppressed,
+                        );
+                        if need_ticker {
                             window.request_animation_frame();
                         }
                         if backing_split.is_none() {

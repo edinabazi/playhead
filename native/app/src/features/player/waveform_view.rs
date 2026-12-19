@@ -98,13 +98,10 @@ pub struct WaveformView {
     scrub_throttle: ScrubThrottle,
     sprite_cache: WaveformSpriteCache,
     physical_width: Rc<Cell<f32>>,
-    /// True when the native macOS Core Animation layer owns steady playhead motion, so no GPUI
-    /// high-rate timer is needed.
-    using_native: Rc<Cell<bool>>,
-    /// True on macOS when native compositing is intentionally suppressed (modal dialog, menu,
-    /// toast, overlapping tooltip, loop-edge drag, or appear sweep), preventing the 15-30 Hz
-    /// GPUI fallback timer from burning CPU behind overlays.
-    ticker_suppressed: Rc<Cell<bool>>,
+    /// True when the GPUI 15-30 Hz playhead fallback timer is needed (non-macOS platforms, or
+    /// macOS when native compositing fails unexpectedly outside transient overlays/sweeps).
+    /// Written solely in `WaveformStrip`'s paint pass so render/paint never fight over its value.
+    needs_fallback_ticker: Rc<Cell<bool>>,
     playhead_task: Option<Task<()>>,
     playhead_running: Rc<Cell<bool>>,
     missed_renders: Rc<Cell<u8>>,
@@ -166,8 +163,7 @@ impl WaveformView {
             scrub_throttle: ScrubThrottle::new(Instant::now()),
             sprite_cache: WaveformSpriteCache::default(),
             physical_width: Rc::new(Cell::new(0.0)),
-            using_native: Rc::new(Cell::new(false)),
-            ticker_suppressed: Rc::new(Cell::new(false)),
+            needs_fallback_ticker: Rc::new(Cell::new(!frame::native_layers::SUPPORTED)),
             playhead_task: None,
             playhead_running: Rc::new(Cell::new(false)),
             missed_renders: Rc::new(Cell::new(0)),
@@ -176,7 +172,7 @@ impl WaveformView {
     }
 
     fn should_tick(&self, cx: &App) -> bool {
-        if self.using_native.get() || self.ticker_suppressed.get() {
+        if !self.needs_fallback_ticker.get() {
             return false;
         }
         let pb = self.playback.read(cx);
@@ -263,11 +259,6 @@ impl Render for WaveformView {
         };
         let error = playback.error().map(failure::classify);
         let can_use_native = allow_native && error.is_none() && playback.waveform().is_some();
-        if !can_use_native {
-            self.using_native.set(false);
-        }
-        self.ticker_suppressed
-            .set(frame::native_layers::SUPPORTED && (!native_host.read(cx).allowed() || dragging_loop));
 
         let track_id = track.as_ref().map(|track| track.id.clone());
         let scrub_fraction = self
@@ -297,8 +288,7 @@ impl Render for WaveformView {
             playing,
             scrubbing: scrub_fraction.is_some(),
             allow_native: can_use_native,
-            using_native: self.using_native.clone(),
-            ticker_suppressed: self.ticker_suppressed.clone(),
+            needs_fallback_ticker: self.needs_fallback_ticker.clone(),
             native_host,
             markers: self.markers.clone(),
             comments: self.comments.clone(),
@@ -366,5 +356,42 @@ mod tests {
         // Unknown dimensions default safely to steady 15 Hz.
         assert_eq!(playhead_tick(0.0, 1900.0), PLAYHEAD_TICK_STEADY);
         assert_eq!(playhead_tick(180.0, 0.0), PLAYHEAD_TICK_STEADY);
+    }
+
+    #[test]
+    fn fallback_ticker_reconciliation_never_loops_on_tooltip_overlap_or_recovery() {
+        use super::super::waveform::reconcile_fallback_ticker;
+
+        // macOS starts with fallback ticker disabled.
+        let slot = Cell::new(false);
+
+        // Normal native playback: 0 animation frame requests across consecutive frames.
+        for _ in 0..5 {
+            assert!(!reconcile_fallback_ticker(&slot, true, false));
+            assert!(!slot.get());
+        }
+
+        // Overlapping tooltip suppresses native compositing: still 0 requests (no 60-120 Hz loop).
+        for _ in 0..5 {
+            assert!(!reconcile_fallback_ticker(&slot, false, true));
+            assert!(!slot.get());
+        }
+
+        // Unexpected sprite failure while settled and unobstructed: requests 1 frame to start
+        // the fallback ticker, then 0 on subsequent frames.
+        assert!(reconcile_fallback_ticker(&slot, false, false));
+        assert!(slot.get());
+        for _ in 0..4 {
+            assert!(!reconcile_fallback_ticker(&slot, false, false));
+            assert!(slot.get());
+        }
+
+        // Native recovery (or overlay suppression): requests 1 frame to stop the ticker, then 0.
+        assert!(reconcile_fallback_ticker(&slot, true, false));
+        assert!(!slot.get());
+        for _ in 0..4 {
+            assert!(!reconcile_fallback_ticker(&slot, true, false));
+            assert!(!slot.get());
+        }
     }
 }
