@@ -7,8 +7,12 @@ use playhead_model::track_list::{self, TrackColumn};
 use crate::theme;
 use crate::widgets::ghost_button;
 
-/// The number column; with the gap after it, the design system's 32 px.
-pub const INDEX_WIDTH: f32 = 24.0;
+/// Reserve at least three digits, then grow the whole column together.
+fn index_width(count: usize) -> f32 {
+    let digits = count.max(1).ilog10() + 1;
+    digits.max(3) as f32 * 8.0
+}
+
 pub const CELL_GAP: f32 = theme::SPACE_3;
 pub const COLUMNS_BUTTON: f32 = 28.0;
 /// Align the chooser glyph with the right edge of the track list.
@@ -19,6 +23,7 @@ const MIN_CAPTION: f32 = 48.0;
 
 #[derive(Clone)]
 pub struct ColumnLayout {
+    pub index_width: f32,
     pub columns: Vec<(TrackColumn, Option<f32>)>,
     pub show_like_button: bool,
     pub show_menu_button: bool,
@@ -27,7 +32,7 @@ pub struct ColumnLayout {
 }
 
 impl ColumnLayout {
-    pub fn new(settings: &TrackListSettings) -> Self {
+    pub fn new(settings: &TrackListSettings, count: usize) -> Self {
         let columns: Vec<_> = track_list::visible_columns(settings)
             .into_iter()
             .map(|column| (column, track_list::column_width(settings, column)))
@@ -36,6 +41,7 @@ impl ColumnLayout {
             .iter()
             .any(|(column, width)| *column == TrackColumn::Title && width.is_some());
         Self {
+            index_width: index_width(count),
             columns,
             show_like_button: settings.show_like_button,
             show_menu_button: settings.show_menu_button,
@@ -110,6 +116,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn index_fits_the_largest_one_based_number() {
+        assert_eq!(index_width(0), 24.0);
+        assert_eq!(index_width(999), 24.0);
+        assert_eq!(index_width(1_000), 32.0);
+        assert_eq!(index_width(10_000), 40.0);
+    }
+
+    #[test]
     fn last_heading_leaves_room_for_pinned_tools_with_any_row_buttons() {
         for (like, menu) in [(true, true), (true, false), (false, true), (false, false)] {
             let settings = TrackListSettings {
@@ -118,7 +132,7 @@ mod tests {
                 columns: vec!["title".into(), "bpm".into(), "duration".into()],
                 ..Default::default()
             };
-            let layout = ColumnLayout::new(&settings);
+            let layout = ColumnLayout::new(&settings, 0);
             assert_eq!(layout.header_inset(TrackColumn::Title), 0.0);
             assert_eq!(layout.header_inset(TrackColumn::Bpm), 0.0);
 

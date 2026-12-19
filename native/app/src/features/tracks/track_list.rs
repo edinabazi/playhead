@@ -4,6 +4,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::{
     div, px, uniform_list, AnimationExt, Context, ElementId, Entity, EventEmitter, IntoElement,
     ParentElement, Render, Styled, Subscription, Task, UniformListScrollHandle, Window,
@@ -506,7 +507,6 @@ impl Render for TrackList {
             .session
             .track_list
             .clone();
-        let layout = Rc::new(ColumnLayout::new(&settings));
         // `TrackList.tsx` keys its rows by sort, so they fade in over 0.14 s on every sort.
         let (count, harmonic_mode, harmonic_target) = {
             let store = self.store.read(cx);
@@ -516,6 +516,7 @@ impl Render for TrackList {
                 store.harmonic_target().cloned(),
             )
         };
+        let layout = Rc::new(ColumnLayout::new(&settings, count));
         let rows_key = ElementId::Name(
             format!("track-rows-{:?}-{harmonic_mode:?}", settings.sort).into(),
         );
@@ -655,5 +656,8 @@ impl Render for TrackList {
             ))
             .child(header)
             .child(body)
+            .children(
+                (count > 0).then(|| Scrollbar::vertical(&self.scroll).mode(ScrollbarMode::Always)),
+            )
     }
 }

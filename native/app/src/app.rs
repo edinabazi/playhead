@@ -612,7 +612,9 @@ impl Render for PlayheadApp {
         let sound_dock = self.sound_dock(window, cx);
         let overlays_clear = self.onboarding.is_none()
             && !crate::widgets::menu::any_open(cx)
-            && !cx.has_active_drag()
+            // Column grips drag an empty view, so nothing obscures the cached sidebar pill.
+            && (!cx.has_active_drag()
+                || cx.active_drag_cursor_style() == Some(gpui_kit::CursorStyle::ResizeColumn))
             && self.views.as_ref().ok().is_none_or(|views| {
                 views.toasts.read(cx).items().is_empty()
                     && !views.player.read(cx).has_open_popover()

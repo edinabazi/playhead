@@ -4,9 +4,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::{
     div, prelude::*, px, App, Context, Entity, EventEmitter, IntoElement, ParentElement, Render,
-    Styled, Subscription, Window,
+    ScrollHandle, Styled, Subscription, Window,
 };
 use playhead_model::playlist_format::PlaylistFormat;
 use playhead_model::settings::SidebarGroupId;
@@ -59,6 +60,7 @@ pub struct Sidebar {
     /// The group order while a group header is dragged; saved when the drag ends.
     drag_order: Option<Vec<SidebarGroupId>>,
     dragged_group: Option<SidebarGroupId>,
+    scroll: ScrollHandle,
     pill: SelectionPill,
     _observe: [Subscription; 4],
 }
@@ -91,6 +93,7 @@ impl Sidebar {
             queue,
             drag_order: None,
             dragged_group: None,
+            scroll: ScrollHandle::new(),
             pill: SelectionPill::default(),
             _observe: observe,
         }
@@ -272,6 +275,7 @@ impl Render for Sidebar {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .on_drop(
                         cx.listener(|this, _: &DraggedGroup, _, cx| this.finish_group_drag(cx)),
                     )
@@ -288,6 +292,7 @@ impl Render for Sidebar {
                             .children(groups),
                     ),
             )
+            .child(Scrollbar::vertical(&self.scroll).mode(ScrollbarMode::Always))
             .children(update_footer)
             .into_any_element()
     }

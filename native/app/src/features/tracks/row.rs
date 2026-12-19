@@ -17,7 +17,7 @@ use playhead_model::settings::{BpmRange, KeyNotation};
 use playhead_model::track_list::TrackColumn;
 
 use super::drag::DraggedTracks;
-use super::layout::{ColumnLayout, CELL_GAP, INDEX_WIDTH};
+use super::layout::{ColumnLayout, CELL_GAP};
 use super::reorder;
 use super::row_menu::{self, RowMenuState};
 use super::track_list::{RowAction, TrackList};
@@ -110,7 +110,7 @@ impl TrackRow {
             .relative()
             .flex()
             .flex_none()
-            .w(px(INDEX_WIDTH))
+            .w(px(self.layout.index_width))
             .h(px(theme::SPACE_6))
             .items_center()
             .text_style(TextStyle::Caption)

@@ -12,9 +12,7 @@ use playhead_model::harmonic::{HarmonicMatchMode, HarmonicTarget};
 use playhead_model::settings::{SortDirection, TrackListSettings};
 use playhead_model::track_list::{self, TrackColumn};
 
-use super::layout::{
-    ColumnLayout, CELL_GAP, COLUMNS_BLEED, COLUMNS_BUTTON, HEADER_TOOLS, INDEX_WIDTH,
-};
+use super::layout::{ColumnLayout, CELL_GAP, COLUMNS_BLEED, COLUMNS_BUTTON, HEADER_TOOLS};
 use super::resize;
 use super::track_list::TrackList;
 use crate::theme::{self, TextStyle, TypeStyled};
@@ -240,7 +238,7 @@ impl RenderOnce for TrackListHeader {
                     .relative()
                     .flex()
                     .flex_none()
-                    .w(px(INDEX_WIDTH))
+                    .w(px(self.layout.index_width))
                     .h(px(theme::ROW_HEAD))
                     .cursor_pointer()
                     .items_center()
