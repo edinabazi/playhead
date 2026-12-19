@@ -135,6 +135,7 @@ pub struct WaveformStrip {
     pub scrubbing: bool,
     pub allow_native: bool,
     pub using_native: Rc<Cell<bool>>,
+    pub ticker_suppressed: Rc<Cell<bool>>,
     pub native_host: Entity<NativeLayerHost>,
     pub markers: Entity<MarkerLayer>,
     pub comments: Entity<CommentLayer>,
@@ -509,6 +510,7 @@ impl RenderOnce for WaveformStrip {
             self.allow_native,
         );
         let using_native = self.using_native;
+        let ticker_suppressed = self.ticker_suppressed;
         let (paint_native, down_native, move_native) = (
             self.native_host.clone(),
             self.native_host.clone(),
@@ -559,6 +561,7 @@ impl RenderOnce for WaveformStrip {
                                         playing,
                                         scrubbing,
                                         marker_range,
+                                        loop_section: section,
                                         ink: theme::ink(),
                                         unplayed: theme::line_strong(),
                                         brand: theme::brand(),
@@ -571,9 +574,16 @@ impl RenderOnce for WaveformStrip {
                                     window,
                                 )
                             });
-                        // Tooltip overlap is known only after prepaint. Reconcile the
-                        // playhead timer once when the actual renderer changes.
-                        if using_native.replace(painted_native) != painted_native {
+                        // On macOS, transient overlays (dialogs, menus, toasts, overlapping
+                        // tooltips, loop drags) and active appear sweeps suppress the 15-30 Hz
+                        // GPUI fallback ticker so background/overlay frames stay at 1 Hz.
+                        let suppressed = crate::window::native_layers::SUPPORTED
+                            && (!allow_native
+                                || backing_split.is_none()
+                                || paint_native.read(cx).overlay_blocked(bounds));
+                        let prev_using = using_native.replace(painted_native);
+                        let prev_suppressed = ticker_suppressed.replace(suppressed);
+                        if (!painted_native && !suppressed) != (!prev_using && !prev_suppressed) {
                             window.request_animation_frame();
                         }
                         if backing_split.is_none() {

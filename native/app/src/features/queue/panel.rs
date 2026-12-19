@@ -14,7 +14,7 @@ use playhead_model::settings::QueueItem;
 
 use super::drag::QueueDrag;
 use super::motion;
-use crate::features::tracks::DraggedTracks;
+use crate::features::tracks::{ActiveBarsSlot, DraggedTracks};
 use crate::stores::playback::QueuePosition;
 use crate::stores::{LibraryEvent, LibraryStore, PlaybackStore};
 use crate::theme::{self, TextStyle, TypeStyled};
@@ -43,12 +43,17 @@ pub struct QueuePanel {
     bars: BarsTicker,
     /// Where the now-playing bars are in their motion this frame.
     pub(super) bars_time: Option<f64>,
+    /// Shared screen-space bounds of the now-playing row's 20x20 bars slot, painted by a sibling
+    /// overlay in `PlayheadApp` so macOS runs them in Core Animation without busting `Sidebar`'s
+    /// view cache.
+    pub(super) active_bars: ActiveBarsSlot,
     /// What the panel last mounted (content or the empty state), how many times, and when:
     /// each mount plays the entrances again.
     shown: Option<bool>,
     mounts: u64,
     mounted_at: f64,
     _observe: Subscription,
+    _playback_observe: Subscription,
     _library_events: Subscription,
 }
 
@@ -64,8 +69,25 @@ impl QueuePanel {
             if !this.is_open(cx) {
                 this.shown = None;
                 this.tracks.clear();
+                this.active_bars.clear();
             }
             cx.notify();
+        });
+        let mut last_playing = {
+            let pb = playback.read(cx);
+            (pb.status().track_id.clone(), pb.is_playing())
+        };
+        let playback_observe = cx.observe(&playback, move |this, playback, cx| {
+            let pb = playback.read(cx);
+            let next = (pb.status().track_id.clone(), pb.is_playing());
+            if next != last_playing {
+                last_playing = next;
+                if this.is_open(cx) {
+                    cx.notify();
+                } else {
+                    this.active_bars.clear();
+                }
+            }
         });
         let library_events = cx.subscribe(&library, |this, _, event, cx| match event {
             LibraryEvent::TracksChanged => {
@@ -95,12 +117,18 @@ impl QueuePanel {
             hovered: None,
             bars: BarsTicker::default(),
             bars_time: None,
+            active_bars: ActiveBarsSlot::default(),
             shown: None,
             mounts: 0,
             mounted_at: 0.0,
             _observe: observe,
+            _playback_observe: playback_observe,
             _library_events: library_events,
         }
+    }
+
+    pub fn active_bars(&self) -> ActiveBarsSlot {
+        self.active_bars.clone()
     }
 
     /// Fetches only the requested track ids that are missing from the bounded local cache.
@@ -258,8 +286,12 @@ impl QueuePanel {
 
 impl Render for QueuePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The panel only animates bars while open and playing.
-        let bars_running = self.is_open(cx) && self.playback.read(cx).is_playing();
+        self.active_bars.clear();
+        // On macOS the sibling overlay composites the queue's bars in Core Animation (0% CPU);
+        // keep the 10 Hz GPUI ticker only on platforms without native layers.
+        let bars_running = !crate::window::native_layers::SUPPORTED
+            && self.is_open(cx)
+            && self.playback.read(cx).is_playing();
         self.bars.keep(bars_running, window, cx, |panel, cx| {
             panel.is_open(cx) && panel.playback.read(cx).is_playing()
         });

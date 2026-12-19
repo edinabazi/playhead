@@ -160,6 +160,7 @@ impl Render for CommentLayer {
             let hover_pos = slot.position;
             let visual = if show_avatars {
                 let badge = div()
+                    .relative()
                     .size(px(AVATAR_SIZE))
                     .rounded_full()
                     .overflow_hidden()
@@ -170,17 +171,19 @@ impl Render for CommentLayer {
                         theme::alpha(theme::ground(), 0.7)
                     })
                     .bg(theme::wash());
-                if let Some(path) = avatar_path {
-                    badge
-                        .child(img(path).size_full().object_fit(ObjectFit::Cover))
-                        .into_any_element()
+                let badge = if let Some(path) = avatar_path {
+                    badge.child(img(path).size_full().object_fit(ObjectFit::Cover))
                 } else {
-                    badge
-                        .bg(theme::alpha(theme::ink(), 0.35))
-                        .into_any_element()
-                }
+                    badge.bg(theme::alpha(theme::ink(), 0.35))
+                };
+                badge
+                    .child(crate::window::native_layers::waveform_cutout([
+                        AVATAR_SIZE * 0.5; 4
+                    ]))
+                    .into_any_element()
             } else {
                 div()
+                    .relative()
                     .w(px(TICK_WIDTH))
                     .h(px(TICK_HEIGHT))
                     .rounded_full()
@@ -189,6 +192,9 @@ impl Render for CommentLayer {
                     } else {
                         theme::alpha(theme::ink(), 0.5)
                     })
+                    .child(crate::window::native_layers::waveform_cutout([
+                        TICK_WIDTH * 0.5; 4
+                    ]))
                     .into_any_element()
             };
 
@@ -242,12 +248,16 @@ impl Render for CommentLayer {
             deferred(
                 anchor.child(
                     surface::popover(div())
+                        .relative()
                         .max_w(px(BUBBLE_MAX_WIDTH))
                         .px(px(theme::SPACE_3))
                         .py(px(theme::SPACE_2))
                         .flex()
                         .flex_col()
                         .gap(px(2.0))
+                        .child(crate::window::native_layers::waveform_cutout([
+                            theme::RADIUS_MD; 4
+                        ]))
                         .child(
                             div()
                                 .flex()

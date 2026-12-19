@@ -90,9 +90,7 @@ impl WaveformSnapshot {
 }
 
 pub struct WaveformView {
-    library: Entity<LibraryStore>,
     playback: Entity<PlaybackStore>,
-    integrations: Entity<IntegrationsStore>,
     markers: Entity<MarkerLayer>,
     comments: Entity<CommentLayer>,
     loop_drag: DragState,
@@ -103,6 +101,10 @@ pub struct WaveformView {
     /// True when the native macOS Core Animation layer owns steady playhead motion, so no GPUI
     /// high-rate timer is needed.
     using_native: Rc<Cell<bool>>,
+    /// True on macOS when native compositing is intentionally suppressed (modal dialog, menu,
+    /// toast, overlapping tooltip, loop-edge drag, or appear sweep), preventing the 15-30 Hz
+    /// GPUI fallback timer from burning CPU behind overlays.
+    ticker_suppressed: Rc<Cell<bool>>,
     playhead_task: Option<Task<()>>,
     playhead_running: Rc<Cell<bool>>,
     missed_renders: Rc<Cell<u8>>,
@@ -156,9 +158,7 @@ impl WaveformView {
             }),
         ];
         Self {
-            library,
             playback,
-            integrations,
             markers,
             comments,
             loop_drag: DragState::default(),
@@ -167,6 +167,7 @@ impl WaveformView {
             sprite_cache: WaveformSpriteCache::default(),
             physical_width: Rc::new(Cell::new(0.0)),
             using_native: Rc::new(Cell::new(false)),
+            ticker_suppressed: Rc::new(Cell::new(false)),
             playhead_task: None,
             playhead_running: Rc::new(Cell::new(false)),
             missed_renders: Rc::new(Cell::new(0)),
@@ -174,33 +175,8 @@ impl WaveformView {
         }
     }
 
-    fn has_waveform_overlays(&self, cx: &App) -> bool {
-        let pb = self.playback.read(cx);
-        if pb.section().is_some() {
-            return true;
-        }
-        let Some(track) = pb.track() else {
-            return false;
-        };
-        let shell = self.library.read(cx).shell();
-        if !shell.markers(&track.id).is_empty() {
-            return true;
-        }
-        if shell.settings.soundcloud.comments_enabled
-            && track.is_soundcloud()
-            && !self
-                .integrations
-                .read(cx)
-                .soundcloud_comments_for(&track.id)
-                .is_empty()
-        {
-            return true;
-        }
-        false
-    }
-
     fn should_tick(&self, cx: &App) -> bool {
-        if self.using_native.get() {
+        if self.using_native.get() || self.ticker_suppressed.get() {
             return false;
         }
         let pb = self.playback.read(cx);
@@ -270,9 +246,10 @@ impl Render for WaveformView {
         self.scrub_throttle.clear_pending();
 
         let native_host = frame::native_layers::host(window, cx);
+        let dragging_loop = self.loop_drag.get().is_some();
         let allow_native = frame::native_layers::SUPPORTED
             && native_host.read(cx).allowed()
-            && !self.has_waveform_overlays(cx);
+            && !dragging_loop;
         let (live_position, advancing) = self.playback.read(cx).waveform_playback();
 
         let playback = self.playback.read(cx);
@@ -289,6 +266,8 @@ impl Render for WaveformView {
         if !can_use_native {
             self.using_native.set(false);
         }
+        self.ticker_suppressed
+            .set(frame::native_layers::SUPPORTED && (!native_host.read(cx).allowed() || dragging_loop));
 
         let track_id = track.as_ref().map(|track| track.id.clone());
         let scrub_fraction = self
@@ -319,11 +298,12 @@ impl Render for WaveformView {
             scrubbing: scrub_fraction.is_some(),
             allow_native: can_use_native,
             using_native: self.using_native.clone(),
+            ticker_suppressed: self.ticker_suppressed.clone(),
             native_host,
             markers: self.markers.clone(),
             comments: self.comments.clone(),
             duration,
-            loading: status.loading || playback.waveform().is_none(),
+            loading: error.is_none() && (status.loading || playback.waveform().is_none()),
             track_id,
             has_track: track.is_some(),
             section: playback.section(),

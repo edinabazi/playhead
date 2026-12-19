@@ -13,6 +13,8 @@ use playhead_model::levels::{self, Channel, Layout};
 
 use crate::stores::PlaybackStore;
 use crate::theme;
+use crate::window as frame;
+use crate::window::native_layers::NativeLayerHost;
 
 const FRAME: Duration = Duration::from_millis(33);
 const UNLIT_ALPHA: f32 = 0.12;
@@ -37,6 +39,11 @@ pub struct LevelsMeter {
     /// The width the meter was last painted at; the labels follow it.
     width: Rc<Cell<f32>>,
     visible: bool,
+    /// True when the meter strip is settled at full height/opacity and may composite its LED
+    /// segments in Core Animation (0% GPUI/Metal redraw CPU at 30 Hz).
+    allow_native: bool,
+    using_native: Rc<Cell<bool>>,
+    native_host: Option<Entity<NativeLayerHost>>,
     task: Option<Task<()>>,
 }
 
@@ -55,13 +62,21 @@ impl LevelsMeter {
             last: 0.0,
             width: Rc::new(Cell::new(0.0)),
             visible: false,
+            allow_native: false,
+            using_native: Rc::new(Cell::new(false)),
+            native_host: None,
             task: None,
         }
     }
 
     /// Shows or hides the meter panel; when hidden no background frame timer runs.
-    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    /// `settled` is true once the open/close height & opacity transition has finished.
+    pub fn set_visible(&mut self, visible: bool, settled: bool, cx: &mut Context<Self>) {
         self.visible = visible;
+        self.allow_native = visible && settled && frame::native_layers::SUPPORTED;
+        if !self.allow_native {
+            self.using_native.set(false);
+        }
         if visible {
             if self.playback.read(cx).status().playing
                 || !self.channels.iter().all(Channel::at_rest)
@@ -92,6 +107,7 @@ impl LevelsMeter {
     /// Clears the meters when the panel closes, as Electron does.
     pub fn reset(&mut self) {
         self.channels = [Channel::default(); 2];
+        self.using_native.set(false);
         self.task = None;
     }
 
@@ -112,7 +128,21 @@ impl LevelsMeter {
             *channel = channel.step(playing.then_some(peak as f64), now, delta);
         }
         if self.channels != before {
-            cx.notify();
+            let channels = self.channels;
+            let updated_native = self.using_native.get()
+                && self
+                    .native_host
+                    .as_ref()
+                    .is_some_and(|host| host.update(cx, |h, _| h.update_levels(channels)));
+            let overlay_suppressed = frame::native_layers::SUPPORTED
+                && self.allow_native
+                && self
+                    .native_host
+                    .as_ref()
+                    .is_some_and(|host| !host.read(cx).allowed());
+            if !updated_native && !overlay_suppressed {
+                cx.notify();
+            }
         }
         playing || !self.channels.iter().all(Channel::at_rest)
     }
@@ -124,20 +154,25 @@ fn segment_color(index: usize, count: usize, alpha: f32) -> Hsla {
     color
 }
 
-fn paint(bounds: Bounds<Pixels>, channels: [Channel; 2], window: &mut Window) {
+fn paint_panel(bounds: Bounds<Pixels>, window: &mut Window) -> Layout {
     let origin = bounds.origin;
     let layout: Layout = levels::layout(f32::from(bounds.size.width));
-    let at = |x: f32, y: f32| point(origin.x + px(x), origin.y + px(y));
     window.paint_quad(
         fill(
             Bounds::new(
-                at(layout.panel_x, 0.0),
+                point(origin.x + px(layout.panel_x), origin.y),
                 size(px(layout.panel_width), px(levels::METER_HEIGHT)),
             ),
             theme::frame(),
         )
         .corner_radii(px(PANEL_RADIUS)),
     );
+    layout
+}
+
+fn paint_segments(bounds: Bounds<Pixels>, layout: Layout, channels: [Channel; 2], window: &mut Window) {
+    let origin = bounds.origin;
+    let at = |x: f32, y: f32| point(origin.x + px(x), origin.y + px(y));
     let count = layout.segment_count;
     for (row, channel) in channels.iter().enumerate() {
         let top = layout.row_tops[row];
@@ -177,7 +212,11 @@ fn paint(bounds: Bounds<Pixels>, channels: [Channel; 2], window: &mut Window) {
 }
 
 impl Render for LevelsMeter {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let native_host = frame::native_layers::host(window, cx);
+        self.native_host = Some(native_host.clone());
+        let allow_native = self.allow_native && native_host.read(cx).allowed();
+        let using_native = self.using_native.clone();
         let channels = self.channels;
         let width = self.width.clone();
         let layout = levels::layout(width.get());
@@ -227,7 +266,16 @@ impl Render for LevelsMeter {
                             window.refresh();
                         }
                     },
-                    move |bounds, _, window, _| paint(bounds, channels, window),
+                    move |bounds, _, window, cx| {
+                        let layout = paint_panel(bounds, window);
+                        let painted_native = allow_native
+                            && native_host
+                                .update(cx, |host, _| host.sync_levels(bounds, channels, window));
+                        using_native.set(painted_native);
+                        if !painted_native {
+                            paint_segments(bounds, layout, channels, window);
+                        }
+                    },
                 )
                 .absolute()
                 .inset_0(),

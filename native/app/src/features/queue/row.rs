@@ -2,8 +2,8 @@
 //! hover, and the drop line while another row is dragged over it.
 
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, Bounds, ClickEvent, Context, DragMoveEvent, IntoElement,
-    MouseButton, ParentElement, Pixels, Point, SharedString, Styled,
+    canvas, div, prelude::*, px, AnyElement, Bounds, ClickEvent, Context, DragMoveEvent,
+    IntoElement, MouseButton, ParentElement, Pixels, Point, SharedString, Styled,
 };
 use playhead_model::list::DropEdge;
 use playhead_model::queue;
@@ -85,6 +85,12 @@ impl QueuePanel {
             .as_ref()
             .filter(|(target, _)| *target == id)
             .map(|(_, edge)| *edge);
+        let playing = self.playback.read(cx).is_playing();
+        let use_native_bars = now_playing
+            && crate::window::native_layers::SUPPORTED
+            && playing
+            && !crate::widgets::motion::reduced(cx);
+        let active_bars = self.active_bars.clone();
         let cover = div()
             .relative()
             .flex_none()
@@ -99,7 +105,19 @@ impl QueuePanel {
                         .justify_center()
                         .rounded(px(artwork::SMALL_RADIUS))
                         .bg(theme::scrim())
-                        .child(NowPlayingBars::large(self.bars_time)),
+                        .child(if use_native_bars {
+                            canvas(
+                                move |bounds, window, _| {
+                                    active_bars.set(bounds, window.content_mask().bounds);
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .size(px(20.0))
+                            .into_any_element()
+                        } else {
+                            NowPlayingBars::large(playing.then_some(self.bars_time).flatten())
+                                .into_any_element()
+                        }),
                 )
             });
         let text = div()

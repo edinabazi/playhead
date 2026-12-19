@@ -268,6 +268,12 @@ impl MarkerLayer {
                 cx.stop_propagation();
                 this.seek(time, cx);
             }))
+            .child(crate::window::native_layers::waveform_cutout([
+                0.0,
+                0.0,
+                FLAG_RADIUS,
+                FLAG_RADIUS,
+            ]))
     }
 }
 
@@ -315,7 +321,8 @@ impl Render for MarkerLayer {
                     .when(position > 0.0, |line| line.ml(px(-1.0)))
                     .w(px(1.0))
                     .opacity(LINE_OPACITY)
-                    .bg(theme::marker_color(marker.color)),
+                    .bg(theme::marker_color(marker.color))
+                    .child(crate::window::native_layers::waveform_cutout([0.0; 4])),
             );
             flags.push(flag_anchor(position, self.flag(marker, slot, cx)));
             if self.hovered.as_deref() == Some(&marker.id)

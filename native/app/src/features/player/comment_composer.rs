@@ -34,12 +34,22 @@ impl CommentComposer {
         integrations: Entity<IntegrationsStore>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let mut last_track: Option<(String, bool)> = playback
+            .read(cx)
+            .track()
+            .map(|t| (t.id.clone(), t.is_soundcloud()));
         let subs = [
-            cx.observe(&playback, |this, playback, cx| {
-                let current_id = playback.read(cx).track().map(|t| t.id.clone());
+            cx.observe(&playback, move |this, playback, cx| {
+                let next = playback
+                    .read(cx)
+                    .track()
+                    .map(|t| (t.id.clone(), t.is_soundcloud()));
+                let current_id = next.as_ref().map(|(id, _)| id.clone());
                 if this.open_time.is_some() && current_id != this.open_track_id {
+                    last_track = next;
                     this.close(cx);
-                } else {
+                } else if next != last_track {
+                    last_track = next;
                     cx.notify();
                 }
             }),

@@ -31,8 +31,21 @@ use std::sync::Arc;
 #[cfg(not(target_os = "macos"))]
 use gpui_kit::Styled;
 use gpui_kit::{App, AppContext, BorrowAppContext, Bounds, Entity, Global, Hsla, Pixels, Window, WindowId};
+use playhead_model::levels::Channel as LevelChannel;
 use playhead_model::marker_range::MarkerRange;
+use playhead_model::playback_loop::PlaybackLoop;
 use playhead_model::waveform::Waveform;
+
+/// Screen-space rounded rectangle punched out of the native Core Animation waveform layer so
+/// GPUI overlays (marker lines, cue flags, hover bubbles, loop borders/clear button, SoundCloud
+/// avatars/popups) stay painted above the 120 Hz Core Animation playhead (#104).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub struct WaveformCutout {
+    pub bounds: Bounds<Pixels>,
+    /// Corner radii in logical pixels: `[top_left, top_right, bottom_right, bottom_left]`.
+    pub corner_radii: [f32; 4],
+}
 
 /// Parameters describing a waveform strip (main player or pocket/mini-player scrubber) to be
 /// composited in Core Animation.
@@ -50,6 +63,7 @@ pub struct WaveformLayerSpec<'a> {
     pub playing: bool,
     pub scrubbing: bool,
     pub marker_range: Option<MarkerRange>,
+    pub loop_section: Option<PlaybackLoop>,
     pub ink: Hsla,
     pub unplayed: Hsla,
     pub brand: Hsla,
@@ -122,13 +136,40 @@ impl PillSlot {
     const COUNT: usize = 2;
 }
 
+/// Logical owner of native Core Animation now-playing equalizer bars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(usize)]
+pub enum BarsSlot {
+    TrackList = 0,
+    Queue = 1,
+}
+
+#[cfg(target_os = "macos")]
+impl BarsSlot {
+    const COUNT: usize = 2;
+
+    const fn heights(self) -> [f32; 4] {
+        match self {
+            Self::TrackList => [5.0, 10.0, 7.0, 13.0],
+            Self::Queue => [6.0, 12.0, 8.0, 15.0],
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub use mac::{
-    begin_hover_scope, control_hover, control_hover_line, row_hover, NativeLayerHost, SUPPORTED,
+    begin_hover_scope, control_hover, control_hover_line, row_hover, waveform_cutout,
+    NativeLayerHost, SUPPORTED,
 };
 
 #[cfg(not(target_os = "macos"))]
 pub fn begin_hover_scope(_scope: HoverScope) -> gpui_kit::AnyElement {
+    use gpui_kit::IntoElement;
+    gpui_kit::div().into_any_element()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn waveform_cutout(_corner_radii: [f32; 4]) -> gpui_kit::AnyElement {
     use gpui_kit::IntoElement;
     gpui_kit::div().into_any_element()
 }
@@ -182,6 +223,10 @@ mod stub {
             false
         }
 
+        pub fn overlay_blocked(&self, _bounds: Bounds<Pixels>) -> bool {
+            false
+        }
+
         pub fn sync_pill(
             &mut self,
             _slot: PillSlot,
@@ -214,11 +259,25 @@ mod stub {
 
         pub fn sync_bars(
             &mut self,
+            _which: BarsSlot,
             _slot: Bounds<Pixels>,
             _clip: Bounds<Pixels>,
             _brand: Hsla,
             _window: &Window,
         ) -> bool {
+            false
+        }
+
+        pub fn sync_levels(
+            &mut self,
+            _bounds: Bounds<Pixels>,
+            _channels: [LevelChannel; 2],
+            _window: &Window,
+        ) -> bool {
+            false
+        }
+
+        pub fn update_levels(&mut self, _channels: [LevelChannel; 2]) -> bool {
             false
         }
     }
@@ -254,14 +313,21 @@ mod mac {
 
     pub const SUPPORTED: bool = true;
 
-    /// Matches `widgets::now_playing` track-list bar geometry.
-    const TRACK_BAR_HEIGHTS: [f32; 4] = [5.0, 10.0, 7.0, 13.0];
+    /// Matches `widgets::now_playing` bar width, gap, and corner radius.
     const TRACK_BAR_WIDTH: f32 = 2.0;
     const TRACK_BAR_GAP: f32 = 1.5;
     const TRACK_BAR_RADIUS: f32 = 1.0;
 
-    /// Matches `features::player::waveform::SKIPPED_BAR_ALPHA`.
+    /// Matches `features::player::waveform::SKIPPED_BAR_ALPHA` and `loop_region::BAND_ALPHA`.
     const SKIPPED_BAR_ALPHA: f32 = 0.35;
+    const LOOP_BAND_ALPHA: f32 = 0.15;
+
+    /// Matches `features::player::levels` LED geometry and alpha constants.
+    const LEVEL_UNLIT_ALPHA: f32 = 0.12;
+    const LEVEL_SEGMENT_RADIUS: f32 = 1.5;
+    const LEVEL_HALO: f32 = 1.5;
+    const LEVEL_HALO_RADIUS: f32 = 3.0;
+    const LEVEL_HALO_ALPHA: f32 = 0.28;
 
     /// Drift tolerance (in logical px) before re-anchoring a running linear playhead animation.
     const DRIFT_TOLERANCE_PX: f64 = 1.5;
@@ -276,11 +342,30 @@ mod mac {
         scale_bits: u32,
         duration_bits: u64,
         marker_range: Option<MarkerRange>,
+        loop_section: Option<PlaybackLoop>,
         ink: [u8; 4],
         unplayed: [u8; 4],
+        brand: [u8; 4],
         bar_width_bits: u32,
         bar_gap_bits: u32,
         bar_radius_bits: u32,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct LocalCutout {
+        x0: i32,
+        y0: i32,
+        x1: i32,
+        y1: i32,
+        radii: [u16; 4],
+    }
+
+    #[derive(Clone, PartialEq, Eq)]
+    struct WaveformMaskKey {
+        w_px: u32,
+        h_px: u32,
+        flip_y: bool,
+        cutouts: Vec<LocalCutout>,
     }
 
     #[derive(Clone, Copy)]
@@ -308,6 +393,8 @@ mod mac {
         played: Retained<CALayer>,
         backing_split: Option<f64>,
         cursor: Retained<CALayer>,
+        mask_layer: Option<Retained<CALayer>>,
+        mask_key: Option<WaveformMaskKey>,
         image_key: Option<WaveformImageKey>,
         brand_bgra: Option<[u8; 4]>,
         width: f64,
@@ -319,6 +406,7 @@ mod mac {
 
     impl Drop for WaveformLayers {
         fn drop(&mut self) {
+            unsafe { self.root.setMask(None) };
             self.root.removeFromSuperlayer();
         }
     }
@@ -327,9 +415,56 @@ mod mac {
         clip: Retained<CALayer>,
         slot: Retained<CALayer>,
         bars: [Retained<CALayer>; 4],
+        heights: [f32; 4],
         brand_bgra: Option<[u8; 4]>,
         visible: bool,
         animating: bool,
+    }
+
+    struct LevelSegmentPair {
+        halo: Retained<CALayer>,
+        bar: Retained<CALayer>,
+        on: bool,
+    }
+
+    struct LevelsLayers {
+        root: Retained<CALayer>,
+        width_bits: u32,
+        height_bits: u32,
+        is_flipped: bool,
+        segment_count: usize,
+        segments: Vec<LevelSegmentPair>,
+        visible: bool,
+    }
+
+    impl Drop for LevelsLayers {
+        fn drop(&mut self) {
+            self.root.removeFromSuperlayer();
+        }
+    }
+
+    /// Registers an overlay element's prepainted bounds (clipped to its content mask) as a cutout
+    /// in the native macOS waveform layer so markers, bubbles, loop controls, and SoundCloud
+    /// avatars stay rendered cleanly above the 120 Hz Core Animation playhead (#104).
+    pub fn waveform_cutout(corner_radii: [f32; 4]) -> AnyElement {
+        canvas(
+            move |bounds, window, cx| {
+                let clipped = bounds.intersect(&window.content_mask().bounds);
+                if clipped.is_empty() {
+                    return;
+                }
+                host(window, cx).update(cx, |h, _| {
+                    h.add_waveform_cutout(WaveformCutout {
+                        bounds: clipped,
+                        corner_radii,
+                    });
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
     }
 
     impl Drop for BarsLayers {
@@ -668,10 +803,13 @@ mod mac {
         frame_gen: u64,
         allow_native: bool,
         tooltip: Option<Bounds<Pixels>>,
+        waveform_cutouts: Vec<WaveformCutout>,
         waveform: Option<WaveformLayers>,
         waveform_claimed_gen: u64,
-        bars: Option<BarsLayers>,
-        bars_claimed_gen: u64,
+        bars: [Option<BarsLayers>; BarsSlot::COUNT],
+        bars_claimed_gen: [u64; BarsSlot::COUNT],
+        levels: Option<LevelsLayers>,
+        levels_claimed_gen: u64,
     }
 
     impl NativeLayerHost {
@@ -691,10 +829,13 @@ mod mac {
                 frame_gen: 0,
                 allow_native: true,
                 tooltip: None,
+                waveform_cutouts: Vec::new(),
                 waveform: None,
                 waveform_claimed_gen: 0,
-                bars: None,
-                bars_claimed_gen: 0,
+                bars: [None, None],
+                bars_claimed_gen: [0; BarsSlot::COUNT],
+                levels: None,
+                levels_claimed_gen: 0,
             }
         }
 
@@ -1120,6 +1261,7 @@ mod mac {
                 self.frame_gen = 1;
             }
             self.tooltip = None;
+            self.waveform_cutouts.clear();
             self.backing_layer = None;
             self.allow_native = allow_native;
             self.allow_hover = allow_native;
@@ -1133,6 +1275,14 @@ mod mac {
             self.allow_native
         }
 
+        pub fn overlay_blocked(&self, bounds: Bounds<Pixels>) -> bool {
+            !self.allows_layer(bounds)
+        }
+
+        pub fn add_waveform_cutout(&mut self, cutout: WaveformCutout) {
+            self.waveform_cutouts.push(cutout);
+        }
+
         pub fn set_tooltip_bounds(&mut self, bounds: Bounds<Pixels>) {
             self.tooltip = Some(bounds);
         }
@@ -1143,11 +1293,12 @@ mod mac {
 
         fn hide_all(&mut self) {
             let hide_wf = self.waveform.as_ref().is_some_and(|w| w.visible);
-            let hide_bars = self.bars.as_ref().is_some_and(|b| b.visible);
+            let hide_bars = self.bars.iter().any(|b| b.as_ref().is_some_and(|b| b.visible));
+            let hide_levels = self.levels.as_ref().is_some_and(|l| l.visible);
             let hide_sidebar_pill = self.pills[PillSlot::Sidebar as usize]
                 .as_ref()
                 .is_some_and(|p| p.visible);
-            if !hide_wf && !hide_bars && !hide_sidebar_pill {
+            if !hide_wf && !hide_bars && !hide_levels && !hide_sidebar_pill {
                 return;
             }
             with_no_actions(|| {
@@ -1157,8 +1308,15 @@ mod mac {
                     }
                 }
                 if hide_bars {
-                    if let Some(bars) = self.bars.as_mut() {
-                        bars.hide();
+                    for bars in self.bars.iter_mut().flatten() {
+                        if bars.visible {
+                            bars.hide();
+                        }
+                    }
+                }
+                if hide_levels {
+                    if let Some(levels) = self.levels.as_mut() {
+                        levels.hide();
                     }
                 }
                 if hide_sidebar_pill {
@@ -1175,10 +1333,18 @@ mod mac {
                 .waveform
                 .as_ref()
                 .is_some_and(|w| w.visible && (!allowed || self.waveform_claimed_gen != self.frame_gen));
-            let hide_bars = self
-                .bars
+            let hide_bars = [
+                self.bars[0]
+                    .as_ref()
+                    .is_some_and(|b| b.visible && (!allowed || self.bars_claimed_gen[0] != self.frame_gen)),
+                self.bars[1]
+                    .as_ref()
+                    .is_some_and(|b| b.visible && (!allowed || self.bars_claimed_gen[1] != self.frame_gen)),
+            ];
+            let hide_levels = self
+                .levels
                 .as_ref()
-                .is_some_and(|b| b.visible && (!allowed || self.bars_claimed_gen != self.frame_gen));
+                .is_some_and(|l| l.visible && (!allowed || self.levels_claimed_gen != self.frame_gen));
             let sidebar_mounted = (self.mounted_scopes & HoverScope::Sidebar.bit()) != 0;
             let sidebar_pill = self.pills[PillSlot::Sidebar as usize].as_ref();
             let sidebar_visible = sidebar_mounted
@@ -1193,7 +1359,9 @@ mod mac {
             let stop_settings_fade = !self.allow_settings && self.settings_fade.is_some();
 
             if !hide_wf
-                && !hide_bars
+                && !hide_bars[0]
+                && !hide_bars[1]
+                && !hide_levels
                 && !show_sidebar_pill
                 && !hide_sidebar_pill
                 && !hide_settings_pill
@@ -1207,9 +1375,16 @@ mod mac {
                         wf.hide();
                     }
                 }
-                if hide_bars {
-                    if let Some(bars) = self.bars.as_mut() {
-                        bars.hide();
+                for (index, hide) in hide_bars.into_iter().enumerate() {
+                    if hide {
+                        if let Some(bars) = self.bars[index].as_mut() {
+                            bars.hide();
+                        }
+                    }
+                }
+                if hide_levels {
+                    if let Some(levels) = self.levels.as_mut() {
+                        levels.hide();
                     }
                 }
                 if show_sidebar_pill {
@@ -1269,8 +1444,10 @@ mod mac {
                 scale_bits: spec.scale.to_bits(),
                 duration_bits: spec.duration.to_bits(),
                 marker_range: spec.marker_range,
+                loop_section: spec.loop_section,
                 ink: ink_bgra,
                 unplayed: unplayed_bgra,
+                brand: brand_bgra,
                 bar_width_bits: spec.bar_width.to_bits(),
                 bar_gap_bits: spec.bar_gap.to_bits(),
                 bar_radius_bits: spec.bar_radius.to_bits(),
@@ -1283,12 +1460,43 @@ mod mac {
                     (width, height, spec.scale),
                     spec.duration,
                     spec.marker_range,
-                    (ink_bgra, unplayed_bgra),
+                    spec.loop_section,
+                    (ink_bgra, unplayed_bgra, brand_bgra),
                     (spec.bar_width, spec.bar_gap, spec.bar_radius),
                 ) else {
                     return false;
                 };
                 Some(imgs)
+            } else {
+                None
+            };
+
+            let w_px = (width * spec.scale).round().max(1.0) as u32;
+            let h_px = (height * spec.scale).round().max(1.0) as u32;
+            let parent_flipped = parent_layer.isGeometryFlipped();
+            let local_cutouts = collect_local_cutouts(
+                &self.waveform_cutouts,
+                spec.bounds,
+                spec.scale,
+                w_px,
+                h_px,
+            );
+            let next_mask_key = (!local_cutouts.is_empty()).then_some(WaveformMaskKey {
+                w_px,
+                h_px,
+                flip_y: parent_flipped,
+                cutouts: local_cutouts,
+            });
+            let new_mask = if wf.mask_key != next_mask_key {
+                match next_mask_key.as_ref() {
+                    Some(key) => {
+                        let Some(img) = rasterize_mask_cgimage(key) else {
+                            return false;
+                        };
+                        Some(Some(img))
+                    }
+                    None => Some(None),
+                }
             } else {
                 None
             };
@@ -1329,6 +1537,36 @@ mod mac {
                         wf.unplayed.setContents(Some(unplayed_obj));
                     }
                     wf.image_key = Some(image_key);
+                }
+                if let Some(mask_update) = new_mask {
+                    match mask_update {
+                        Some(mask_img) => {
+                            let mask = wf.mask_layer.get_or_insert_with(CALayer::new);
+                            mask.setFrame(CGRect::new(
+                                CGPoint::new(0.0, 0.0),
+                                CGSize::new(width_f64, height_f64),
+                            ));
+                            mask.setContentsScale(CGFloat::from(spec.scale));
+                            unsafe {
+                                let mask_obj: &AnyObject =
+                                    &*(CFRetained::as_ptr(&mask_img).as_ptr().cast::<AnyObject>());
+                                mask.setContents(Some(mask_obj));
+                                wf.root.setMask(Some(mask));
+                            }
+                        }
+                        None => {
+                            unsafe { wf.root.setMask(None) };
+                            wf.mask_layer = None;
+                        }
+                    }
+                    wf.mask_key = next_mask_key;
+                } else if size_changed {
+                    if let Some(mask) = wf.mask_layer.as_ref() {
+                        mask.setFrame(CGRect::new(
+                            CGPoint::new(0.0, 0.0),
+                            CGSize::new(width_f64, height_f64),
+                        ));
+                    }
                 }
                 if wf.brand_bgra != Some(brand_bgra) {
                     let color = hsla_to_cgcolor(spec.brand);
@@ -1401,16 +1639,18 @@ mod mac {
 
         pub fn sync_bars(
             &mut self,
+            which: BarsSlot,
             slot: Bounds<Pixels>,
             clip: Bounds<Pixels>,
             brand: Hsla,
             window: &Window,
         ) -> bool {
+            let idx = which as usize;
             let visible_rect = slot.intersect(&clip);
             if !self.allows_layer(visible_rect) {
-                if self.bars.as_ref().is_some_and(|b| b.visible) {
+                if self.bars[idx].as_ref().is_some_and(|b| b.visible) {
                     with_no_actions(|| {
-                        if let Some(bars) = self.bars.as_mut() {
+                        if let Some(bars) = self.bars[idx].as_mut() {
                             bars.hide();
                         }
                     });
@@ -1423,9 +1663,8 @@ mod mac {
             let Some(parent_layer) = gpui_backing_layer(window) else {
                 return false;
             };
-            let bars = self
-                .bars
-                .get_or_insert_with(|| BarsLayers::attach(&parent_layer));
+            let bars = self.bars[idx]
+                .get_or_insert_with(|| BarsLayers::attach(&parent_layer, which.heights()));
 
             let clip_ca = gpui_bounds_to_ca_rect(clip, &parent_layer);
             let slot_ca = gpui_bounds_to_ca_rect(slot, &parent_layer);
@@ -1458,7 +1697,56 @@ mod mac {
                 }
             });
 
-            self.bars_claimed_gen = self.frame_gen;
+            self.bars_claimed_gen[idx] = self.frame_gen;
+            true
+        }
+
+        /// Composites the level meter LED segments in Core Animation so 30 Hz ballistics never
+        /// trigger full-window GPUI/Metal redraws while the meters are open.
+        pub fn sync_levels(
+            &mut self,
+            bounds: Bounds<Pixels>,
+            channels: [LevelChannel; 2],
+            window: &Window,
+        ) -> bool {
+            if !self.allows_layer(bounds) {
+                if self.levels.as_ref().is_some_and(|l| l.visible) {
+                    with_no_actions(|| {
+                        if let Some(levels) = self.levels.as_mut() {
+                            levels.hide();
+                        }
+                    });
+                }
+                return false;
+            }
+            let width = f32::from(bounds.size.width);
+            let height = f32::from(bounds.size.height);
+            if width <= 0.0 || height <= 0.0 {
+                return false;
+            }
+            let Some(parent_layer) = gpui_backing_layer(window) else {
+                return false;
+            };
+            let is_flipped = parent_layer.isGeometryFlipped();
+            let root_rect = gpui_bounds_to_ca_rect(bounds, &parent_layer);
+            let levels = self
+                .levels
+                .get_or_insert_with(|| LevelsLayers::attach(&parent_layer));
+            levels.sync(root_rect, width, height, is_flipped, channels);
+            self.levels_claimed_gen = self.frame_gen;
+            true
+        }
+
+        /// Updates lit LED segments directly in Core Animation from the 30 Hz meter loop,
+        /// skipping `CATransaction` completely when no segment changed state.
+        pub fn update_levels(&mut self, channels: [LevelChannel; 2]) -> bool {
+            if !self.allowed() {
+                return false;
+            }
+            let Some(levels) = self.levels.as_mut().filter(|l| l.visible) else {
+                return false;
+            };
+            levels.apply_channels(channels);
             true
         }
     }
@@ -1495,6 +1783,8 @@ mod mac {
                 played,
                 backing_split: None,
                 cursor,
+                mask_layer: None,
+                mask_key: None,
                 image_key: None,
                 brand_bgra: None,
                 width: 0.0,
@@ -1656,7 +1946,7 @@ mod mac {
     }
 
     impl BarsLayers {
-        fn attach(parent: &CALayer) -> Self {
+        fn attach(parent: &CALayer, heights: [f32; 4]) -> Self {
             let clip = CALayer::new();
             let slot = CALayer::new();
             let bars = std::array::from_fn(|_| CALayer::new());
@@ -1677,6 +1967,7 @@ mod mac {
                 clip,
                 slot,
                 bars,
+                heights,
                 brand_bgra: None,
                 visible: false,
                 animating: false,
@@ -1734,7 +2025,7 @@ mod mac {
             for (index, ((bar, base_h), delay)) in self
                 .bars
                 .iter()
-                .zip(TRACK_BAR_HEIGHTS)
+                .zip(self.heights)
                 .zip(DELAYS)
                 .enumerate()
             {
@@ -1782,6 +2073,184 @@ mod mac {
                 bar.addAnimation_forKey(&o_anim, Some(&o_key));
             }
             self.animating = true;
+        }
+    }
+
+    impl LevelsLayers {
+        fn attach(parent: &CALayer) -> Self {
+            let root = CALayer::new();
+            with_no_actions(|| {
+                root.setMasksToBounds(true);
+                root.setHidden(true);
+                parent.addSublayer(&root);
+            });
+            Self {
+                root,
+                width_bits: 0,
+                height_bits: 0,
+                is_flipped: false,
+                segment_count: 0,
+                segments: Vec::new(),
+                visible: false,
+            }
+        }
+
+        fn hide(&mut self) {
+            self.root.setHidden(true);
+            self.visible = false;
+        }
+
+        fn rebuild(&mut self, width: f32, height: f32, is_flipped: bool) {
+            for pair in self.segments.drain(..) {
+                pair.halo.removeFromSuperlayer();
+                pair.bar.removeFromSuperlayer();
+            }
+            let layout = playhead_model::levels::layout(width);
+            let count = layout.segment_count;
+            let seg_h = playhead_model::levels::SEGMENT_HEIGHT;
+            let local_y = |top: f32, h: f32| -> f64 {
+                if is_flipped {
+                    f64::from(top)
+                } else {
+                    f64::from(height - top - h)
+                }
+            };
+            let mut segments = Vec::with_capacity(2 * count);
+            for (row, &top) in layout.row_tops.iter().enumerate() {
+                let _ = row;
+                for index in 0..count {
+                    let x = layout.segment_x(index);
+                    let rgb_u32 = playhead_model::levels::segment_color(index, count);
+                    let r = f64::from((rgb_u32 >> 16) & 0xff) / 255.0;
+                    let g = f64::from((rgb_u32 >> 8) & 0xff) / 255.0;
+                    let b = f64::from(rgb_u32 & 0xff) / 255.0;
+                    let bar_color = CGColor::new_srgb(r, g, b, 1.0);
+                    let halo_color = CGColor::new_srgb(r, g, b, f64::from(LEVEL_HALO_ALPHA));
+
+                    let halo = CALayer::new();
+                    halo.setFrame(CGRect::new(
+                        CGPoint::new(
+                            f64::from(x - LEVEL_HALO),
+                            local_y(top - LEVEL_HALO, seg_h + 2.0 * LEVEL_HALO),
+                        ),
+                        CGSize::new(
+                            f64::from(layout.segment_width + 2.0 * LEVEL_HALO),
+                            f64::from(seg_h + 2.0 * LEVEL_HALO),
+                        ),
+                    ));
+                    halo.setCornerRadius(CGFloat::from(LEVEL_HALO_RADIUS));
+                    halo.setBackgroundColor(Some(&halo_color));
+                    halo.setHidden(true);
+                    self.root.addSublayer(&halo);
+
+                    let bar = CALayer::new();
+                    bar.setFrame(CGRect::new(
+                        CGPoint::new(f64::from(x), local_y(top, seg_h)),
+                        CGSize::new(f64::from(layout.segment_width), f64::from(seg_h)),
+                    ));
+                    bar.setCornerRadius(CGFloat::from(LEVEL_SEGMENT_RADIUS));
+                    bar.setBackgroundColor(Some(&bar_color));
+                    bar.setOpacity(LEVEL_UNLIT_ALPHA);
+                    self.root.addSublayer(&bar);
+
+                    segments.push(LevelSegmentPair {
+                        halo,
+                        bar,
+                        on: false,
+                    });
+                }
+            }
+            self.width_bits = width.to_bits();
+            self.height_bits = height.to_bits();
+            self.is_flipped = is_flipped;
+            self.segment_count = count;
+            self.segments = segments;
+        }
+
+        fn sync(
+            &mut self,
+            root_rect: CGRect,
+            width: f32,
+            height: f32,
+            is_flipped: bool,
+            channels: [LevelChannel; 2],
+        ) {
+            let needs_rebuild = self.segments.is_empty()
+                || self.width_bits != width.to_bits()
+                || self.height_bits != height.to_bits()
+                || self.is_flipped != is_flipped;
+            with_no_actions(|| {
+                self.root.setFrame(root_rect);
+                if needs_rebuild {
+                    self.rebuild(width, height, is_flipped);
+                }
+                self.apply_channels_inner(channels);
+                if !self.visible {
+                    self.root.setHidden(false);
+                    self.visible = true;
+                }
+            });
+        }
+
+        fn apply_channels(&mut self, channels: [LevelChannel; 2]) -> usize {
+            let count = self.segment_count;
+            if count == 0 || self.segments.len() != 2 * count {
+                return 0;
+            }
+            let lit = [
+                channels[0].lit_segments(count),
+                channels[1].lit_segments(count),
+            ];
+            let hold = [
+                channels[0].hold_segment(count),
+                channels[1].hold_segment(count),
+            ];
+            let mut any_changed = false;
+            for row in 0..2 {
+                let base = row * count;
+                for index in 0..count {
+                    let on = index < lit[row] || hold[row] == Some(index);
+                    if self.segments[base + index].on != on {
+                        any_changed = true;
+                        break;
+                    }
+                }
+                if any_changed {
+                    break;
+                }
+            }
+            if !any_changed {
+                return 0;
+            }
+            let mut changed = 0;
+            with_no_actions(|| {
+                changed = self.apply_channels_inner(channels);
+            });
+            changed
+        }
+
+        fn apply_channels_inner(&mut self, channels: [LevelChannel; 2]) -> usize {
+            let count = self.segment_count;
+            if count == 0 || self.segments.len() != 2 * count {
+                return 0;
+            }
+            let mut changed = 0;
+            for (row, channel) in channels.iter().enumerate() {
+                let lit = channel.lit_segments(count);
+                let hold = channel.hold_segment(count);
+                let base = row * count;
+                for index in 0..count {
+                    let on = index < lit || hold == Some(index);
+                    let pair = &mut self.segments[base + index];
+                    if pair.on != on {
+                        pair.on = on;
+                        pair.halo.setHidden(!on);
+                        pair.bar.setOpacity(if on { 1.0 } else { LEVEL_UNLIT_ALPHA });
+                        changed += 1;
+                    }
+                }
+            }
+            changed
         }
     }
 
@@ -1865,6 +2334,139 @@ mod mac {
         }
     }
 
+    /// Porter-Duff source-over of a tinted overlay (`src` at `src_alpha`) onto a bar color `dst`.
+    fn blend_over_bgra(dst: [u8; 4], src: [u8; 4], src_alpha: f32) -> [u8; 4] {
+        let sa = (f32::from(src[3]) / 255.0) * src_alpha;
+        let da = f32::from(dst[3]) / 255.0;
+        let out_a = sa + da * (1.0 - sa);
+        if out_a <= 1e-6 {
+            return [0, 0, 0, 0];
+        }
+        let mix = |d: u8, s: u8| {
+            let v = (f32::from(s) * sa + f32::from(d) * da * (1.0 - sa)) / out_a;
+            v.round().clamp(0.0, 255.0) as u8
+        };
+        [
+            mix(dst[0], src[0]),
+            mix(dst[1], src[1]),
+            mix(dst[2], src[2]),
+            (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
+        ]
+    }
+
+    fn collect_local_cutouts(
+        cutouts: &[WaveformCutout],
+        strip: Bounds<Pixels>,
+        scale: f32,
+        w_px: u32,
+        h_px: u32,
+    ) -> Vec<LocalCutout> {
+        let sx = f32::from(strip.origin.x);
+        let sy = f32::from(strip.origin.y);
+        let max_x = w_px as i32;
+        let max_y = h_px as i32;
+        let mut out = Vec::with_capacity(cutouts.len());
+        for cutout in cutouts {
+            let clipped = cutout.bounds.intersect(&strip);
+            if clipped.is_empty() {
+                continue;
+            }
+            let x0 = ((f32::from(clipped.origin.x) - sx) * scale)
+                .floor()
+                .clamp(0.0, max_x as f32) as i32;
+            let y0 = ((f32::from(clipped.origin.y) - sy) * scale)
+                .floor()
+                .clamp(0.0, max_y as f32) as i32;
+            let x1 = ((f32::from(clipped.origin.x + clipped.size.width) - sx) * scale)
+                .ceil()
+                .clamp(0.0, max_x as f32) as i32;
+            let y1 = ((f32::from(clipped.origin.y + clipped.size.height) - sy) * scale)
+                .ceil()
+                .clamp(0.0, max_y as f32) as i32;
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let max_r = ((x1 - x0).min(y1 - y0) as f32 * 0.5).max(0.0);
+            let radii = cutout.corner_radii.map(|r| {
+                (r * scale).clamp(0.0, max_r).round().min(u16::MAX as f32) as u16
+            });
+            out.push(LocalCutout {
+                x0,
+                y0,
+                x1,
+                y1,
+                radii,
+            });
+        }
+        out
+    }
+
+    fn rasterize_mask_bytes(key: &WaveformMaskKey) -> Option<Vec<u8>> {
+        if key.w_px == 0 || key.h_px == 0 || key.w_px > 8192 || key.h_px > 1024 {
+            return None;
+        }
+        let byte_len = (key.w_px as usize)
+            .checked_mul(key.h_px as usize)?
+            .checked_mul(4)?;
+        let mut buf = vec![255u8; byte_len];
+        for cutout in &key.cutouts {
+            let x0 = cutout.x0 as f32;
+            let y0 = cutout.y0 as f32;
+            let x1 = cutout.x1 as f32;
+            let y1 = cutout.y1 as f32;
+            let cx = (x0 + x1) * 0.5;
+            let cy = (y0 + y1) * 0.5;
+            let [r_tl, r_tr, r_br, r_bl] = cutout.radii.map(f32::from);
+
+            let xs = cutout.x0.clamp(0, key.w_px as i32) as u32;
+            let xe = cutout.x1.clamp(0, key.w_px as i32) as u32;
+            let ys = cutout.y0.clamp(0, key.h_px as i32) as u32;
+            let ye = cutout.y1.clamp(0, key.h_px as i32) as u32;
+
+            for py in ys..ye {
+                let fy = py as f32 + 0.5;
+                let dst_y = if key.flip_y {
+                    key.h_px - 1 - py
+                } else {
+                    py
+                };
+                let row_offset = (dst_y as usize * key.w_px as usize) * 4;
+                for px in xs..xe {
+                    let fx = px as f32 + 0.5;
+                    let r = match (fx >= cx, fy >= cy) {
+                        (false, false) => r_tl,
+                        (true, false) => r_tr,
+                        (true, true) => r_br,
+                        (false, true) => r_bl,
+                    };
+                    let hx = ((x1 - x0) * 0.5 - r).max(0.0);
+                    let hy = ((y1 - y0) * 0.5 - r).max(0.0);
+                    let dx = (fx - cx).abs() - hx;
+                    let dy = (fy - cy).abs() - hy;
+                    let dist = (dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0)) - r;
+                    let inside = (0.5 - dist).clamp(0.0, 1.0);
+                    if inside <= 0.0 {
+                        continue;
+                    }
+                    let keep = ((1.0 - inside) * 255.0).round() as u8;
+                    let i = row_offset + px as usize * 4;
+                    let prev = buf[i + 3];
+                    let next = ((u16::from(prev) * u16::from(keep)) / 255) as u8;
+                    buf[i] = next;
+                    buf[i + 1] = next;
+                    buf[i + 2] = next;
+                    buf[i + 3] = next;
+                }
+            }
+        }
+        Some(buf)
+    }
+
+    fn rasterize_mask_cgimage(key: &WaveformMaskKey) -> Option<CFRetained<CGImage>> {
+        let buf = rasterize_mask_bytes(key)?;
+        make_bgra_premul_cgimage(key.w_px, key.h_px, &buf)
+    }
+
     /// Rasterizes the static played and unplayed waveform bars into premultiplied BGRA `CGImage`s
     /// matching GPUI's exact bar SDF geometry and anti-aliasing.
     fn rasterize_waveform_cgimages(
@@ -1872,11 +2474,12 @@ mod mac {
         size_px: (f32, f32, f32),
         duration: f64,
         marker_range: Option<MarkerRange>,
-        colors: ([u8; 4], [u8; 4]),
+        loop_section: Option<PlaybackLoop>,
+        colors: ([u8; 4], [u8; 4], [u8; 4]),
         bar_geom: (f32, f32, f32),
     ) -> Option<(CFRetained<CGImage>, CFRetained<CGImage>)> {
         let (width, height, scale) = size_px;
-        let (ink, unplayed) = colors;
+        let (ink, unplayed, brand) = colors;
         let (bar_width, bar_gap, bar_radius) = bar_geom;
         let bar_stride = bar_width + bar_gap;
         let w_px = (width * scale).round().max(1.0) as u32;
@@ -1898,10 +2501,14 @@ mod mac {
             let offset = index as f32 * bar_stride;
             let center_x = offset + bar_width * 0.5;
             let fraction = (center_x / width).clamp(0.0, 1.0);
+            let time = f64::from(fraction) * duration;
             let dimmed = marker_range
                 .filter(|_| duration > 0.0)
-                .is_some_and(|range| range.is_skipped(f64::from(fraction) * duration));
+                .is_some_and(|range| range.is_skipped(time));
             let bar_alpha = if dimmed { SKIPPED_BAR_ALPHA } else { 1.0 };
+            let in_loop = loop_section
+                .filter(|_| duration > 0.0)
+                .is_some_and(|section| time >= section.start && time <= section.end);
             let half = (peak * max_half).max(1.0);
 
             let px_x0 = offset * scale;
@@ -1919,8 +2526,19 @@ mod mac {
             let y_start = (px_y0.floor() as i32).clamp(0, h_px as i32) as u32;
             let y_end = (px_y1.ceil() as i32).clamp(0, h_px as i32) as u32;
 
-            let ink_a = f32::from(ink[3]) * bar_alpha;
-            let unplayed_a = f32::from(unplayed[3]) * bar_alpha;
+            let mut played_col = [ink[0], ink[1], ink[2], (f32::from(ink[3]) * bar_alpha).round() as u8];
+            let mut unplayed_col = [
+                unplayed[0],
+                unplayed[1],
+                unplayed[2],
+                (f32::from(unplayed[3]) * bar_alpha).round() as u8,
+            ];
+            if in_loop {
+                played_col = blend_over_bgra(played_col, brand, LOOP_BAND_ALPHA);
+                unplayed_col = blend_over_bgra(unplayed_col, brand, LOOP_BAND_ALPHA);
+            }
+            let ink_a = f32::from(played_col[3]);
+            let unplayed_a = f32::from(unplayed_col[3]);
 
             for py in y_start..y_end {
                 let dy = (py as f32 + 0.5 - cy).abs() - hy;
@@ -1936,16 +2554,16 @@ mod mac {
 
                     let pa = (ink_a * cov).round();
                     let pf = pa / 255.0;
-                    played_buf[i] = (f32::from(ink[0]) * pf).round() as u8;
-                    played_buf[i + 1] = (f32::from(ink[1]) * pf).round() as u8;
-                    played_buf[i + 2] = (f32::from(ink[2]) * pf).round() as u8;
+                    played_buf[i] = (f32::from(played_col[0]) * pf).round() as u8;
+                    played_buf[i + 1] = (f32::from(played_col[1]) * pf).round() as u8;
+                    played_buf[i + 2] = (f32::from(played_col[2]) * pf).round() as u8;
                     played_buf[i + 3] = pa as u8;
 
                     let ua = (unplayed_a * cov).round();
                     let uf = ua / 255.0;
-                    unplayed_buf[i] = (f32::from(unplayed[0]) * uf).round() as u8;
-                    unplayed_buf[i + 1] = (f32::from(unplayed[1]) * uf).round() as u8;
-                    unplayed_buf[i + 2] = (f32::from(unplayed[2]) * uf).round() as u8;
+                    unplayed_buf[i] = (f32::from(unplayed_col[0]) * uf).round() as u8;
+                    unplayed_buf[i + 1] = (f32::from(unplayed_col[1]) * uf).round() as u8;
+                    unplayed_buf[i + 2] = (f32::from(unplayed_col[2]) * uf).round() as u8;
                     unplayed_buf[i + 3] = ua as u8;
                 }
             }
@@ -2127,6 +2745,92 @@ mod mac {
             host.begin_frame(false);
             assert!(!host.allows_layer(waveform));
             assert!(!host.allows_layer(bars));
+        }
+
+        #[test]
+        fn waveform_cutout_mask_punches_flags_and_lines_and_keeps_bars_visible() {
+            let strip = Bounds::new(point(px(100.), px(50.)), size(px(200.), px(60.)));
+            let flag = WaveformCutout {
+                bounds: Bounds::new(point(px(120.), px(50.)), size(px(13.), px(14.))),
+                corner_radii: [0.0, 0.0, 3.0, 3.0],
+            };
+            let line = WaveformCutout {
+                bounds: Bounds::new(point(px(126.), px(50.)), size(px(1.), px(60.))),
+                corner_radii: [0.0; 4],
+            };
+            let outside = WaveformCutout {
+                bounds: Bounds::new(point(px(0.), px(0.)), size(px(20.), px(20.))),
+                corner_radii: [0.0; 4],
+            };
+            let cutouts = collect_local_cutouts(&[flag, line, outside], strip, 2.0, 400, 120);
+            assert_eq!(cutouts.len(), 2);
+
+            let key = WaveformMaskKey {
+                w_px: 400,
+                h_px: 120,
+                flip_y: false,
+                cutouts: cutouts.clone(),
+            };
+            let bytes = rasterize_mask_bytes(&key).expect("mask bytes");
+            let alpha = |x: u32, y: u32| bytes[((y * 400 + x) * 4 + 3) as usize];
+
+            // Inside the marker flag (local logical x=26, y=6 -> physical x=52, y=12): punched out.
+            assert_eq!(alpha(52, 12), 0);
+            // Along the 1px vertical line below the flag (local x=26, y=40 -> physical x=52, y=80).
+            assert_eq!(alpha(52, 80), 0);
+            // Elsewhere in the waveform (local x=100, y=30 -> physical x=200, y=60): fully visible.
+            assert_eq!(alpha(200, 60), 255);
+
+            // Flipped parent flips Y rows cleanly.
+            let flipped = rasterize_mask_bytes(&WaveformMaskKey {
+                flip_y: true,
+                ..key
+            })
+            .expect("flipped mask bytes");
+            let alpha_flipped = |x: u32, y: u32| flipped[((y * 400 + x) * 4 + 3) as usize];
+            assert_eq!(alpha_flipped(52, 120 - 1 - 12), 0);
+            assert_eq!(alpha_flipped(52, 12), 0); // 1px line spans full height
+            assert_eq!(alpha_flipped(44, 12), 255); // flag is at bottom in flipped buffer
+            assert_eq!(alpha_flipped(44, 120 - 1 - 12), 0);
+        }
+
+        #[test]
+        fn levels_layers_only_updates_changed_segments() {
+            let parent = CALayer::new();
+            let mut levels = LevelsLayers::attach(&parent);
+            let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(600.0, 58.0));
+            let quiet = [LevelChannel::default(); 2];
+            levels.sync(rect, 600.0, 58.0, false, quiet);
+            assert!(levels.visible);
+            assert!(!levels.segments.is_empty());
+            assert_eq!(levels.apply_channels(quiet), 0);
+
+            let loud = [LevelChannel::default().step(Some(1.0), 0.0, 0.016); 2];
+            let lit_changes = levels.apply_channels(loud);
+            assert_eq!(lit_changes, levels.segment_count * 2);
+            // Repeating the exact same levels touches zero layers.
+            assert_eq!(levels.apply_channels(loud), 0);
+
+            levels.hide();
+            assert!(!levels.visible);
+        }
+
+        #[test]
+        fn bars_slots_claim_and_hide_independently() {
+            let mut host = NativeLayerHost::new();
+            let parent = CALayer::new();
+            host.bars[BarsSlot::TrackList as usize] =
+                Some(BarsLayers::attach(&parent, BarsSlot::TrackList.heights()));
+            host.bars[BarsSlot::Queue as usize] =
+                Some(BarsLayers::attach(&parent, BarsSlot::Queue.heights()));
+            host.bars[BarsSlot::TrackList as usize].as_mut().unwrap().visible = true;
+            host.bars[BarsSlot::Queue as usize].as_mut().unwrap().visible = true;
+
+            host.begin_frame(true);
+            host.bars_claimed_gen[BarsSlot::Queue as usize] = host.frame_gen;
+            host.end_frame();
+            assert!(!host.bars[BarsSlot::TrackList as usize].as_ref().unwrap().visible);
+            assert!(host.bars[BarsSlot::Queue as usize].as_ref().unwrap().visible);
         }
     }
 }

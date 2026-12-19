@@ -464,11 +464,62 @@ impl PlayheadApp {
         }
     }
 
-    fn sidebar_content(&self) -> AnyElement {
+    fn sidebar_content(
+        &self,
+        native_host: Entity<frame::native_layers::NativeLayerHost>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         match &self.views {
-            Ok(views) => AnyView::from(views.sidebar.clone())
-                .cached(StyleRefinement::default().flex_1().min_h_0().size_full())
-                .into_any_element(),
+            Ok(views) => {
+                let queue_bars = views.sidebar.read(cx).queue_bars(cx);
+                let fill_slot = StyleRefinement::default().flex_1().min_h_0().size_full();
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .size_full()
+                    .child(AnyView::from(views.sidebar.clone()).cached(fill_slot))
+                    .child(
+                        canvas(
+                            |_, _, _| {},
+                            move |_, _, window, cx| {
+                                let Some(geom) = queue_bars.get() else {
+                                    return;
+                                };
+                                let mask = geom.clip.intersect(&window.content_mask().bounds);
+                                if mask.is_empty() {
+                                    return;
+                                }
+                                let reduced = crate::widgets::motion::reduced(cx);
+                                let used_native = !reduced
+                                    && native_host.update(cx, |host, _| {
+                                        host.sync_bars(
+                                            frame::native_layers::BarsSlot::Queue,
+                                            geom.slot,
+                                            mask,
+                                            theme::brand(),
+                                            window,
+                                        )
+                                    });
+                                if !used_native {
+                                    let time =
+                                        crate::widgets::now_playing::bars_time(window, cx);
+                                    window.with_content_mask(
+                                        Some(ContentMask { bounds: mask }),
+                                        |window| {
+                                            crate::widgets::now_playing::paint_large_bars(
+                                                geom.slot, time, window,
+                                            );
+                                        },
+                                    );
+                                }
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .into_any_element()
+            }
             Err(_) => div().into_any_element(),
         }
     }
@@ -531,6 +582,7 @@ impl PlayheadApp {
                                                 let used_native = !reduced
                                                     && bars_host.update(cx, |host, _| {
                                                         host.sync_bars(
+                                                            frame::native_layers::BarsSlot::TrackList,
                                                             geom.slot,
                                                             mask,
                                                             theme::brand(),
@@ -723,7 +775,7 @@ impl Render for PlayheadApp {
                             .border_color(theme::hairline())
                             // A tint over the page, so it stays one step off it at any transparency.
                             .bg(theme::hover_tint())
-                            .child(self.sidebar_content()),
+                            .child(self.sidebar_content(native_host.clone(), cx)),
                     )
                     .child(
                         div()

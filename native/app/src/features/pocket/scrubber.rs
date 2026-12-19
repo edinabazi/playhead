@@ -172,6 +172,7 @@ impl RenderOnce for Scrubber {
                                         playing,
                                         scrubbing,
                                         marker_range: None,
+                                        loop_section: None,
                                         ink: theme::ink(),
                                         unplayed: theme::line_strong(),
                                         brand: theme::brand(),

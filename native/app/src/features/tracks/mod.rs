@@ -11,4 +11,5 @@ pub mod row_menu;
 mod track_list;
 
 pub use drag::DraggedTracks;
+pub use row::ActiveBarsSlot;
 pub use track_list::{RowAction, TrackList, TrackListEvent};

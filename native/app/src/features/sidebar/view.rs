@@ -151,6 +151,10 @@ impl Sidebar {
     pub fn is_collapsed(&self, group: SidebarGroupId) -> bool {
         self.collapsed.contains(&group)
     }
+
+    pub fn queue_bars(&self, cx: &App) -> crate::features::tracks::ActiveBarsSlot {
+        self.queue.read(cx).active_bars()
+    }
 }
 
 impl Render for Sidebar {
@@ -162,6 +166,9 @@ impl Render for Sidebar {
         let header = SidebarHeader::new(queue_open, move |event, _: &mut Window, cx: &mut App| {
             header_target.update(cx, |_, cx| cx.emit(event));
         });
+        if !queue_open {
+            self.queue.read(cx).active_bars().clear();
+        }
         // The queue takes the groups' place under the same header (`QueueSidebar.tsx`).
         if queue_open {
             crate::window::native_layers::host(window, cx).update(cx, |host, _| {

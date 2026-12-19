@@ -13,6 +13,7 @@ use playhead_model::bars::{self, BarPose, DELAYS, TICK};
 use crate::theme;
 
 const HEIGHTS: [f32; 4] = [5.0, 10.0, 7.0, 13.0];
+const LARGE_HEIGHTS: [f32; 4] = [6.0, 12.0, 8.0, 15.0];
 /// Each bar's width and corner, and the gap between bars.
 const BAR_WIDTH: f32 = 2.0;
 const BAR_RADIUS: f32 = 1.0;
@@ -23,14 +24,17 @@ pub fn bars_time(_window: &Window, cx: &App) -> Option<f64> {
     (!super::motion::reduced(cx)).then(super::motion::now)
 }
 
-/// Paints the 4 track-list bars directly as quads centered in `bounds`, used by the sibling
-/// overlay so animating the active row's bars never invalidates `TrackList`'s view cache (#82).
-pub fn paint_bars(bounds: Bounds<Pixels>, time: Option<f64>, window: &mut Window) {
+fn paint_bars_with(
+    bounds: Bounds<Pixels>,
+    heights: [f32; 4],
+    time: Option<f64>,
+    window: &mut Window,
+) {
     let total_w = BAR_WIDTH * 4.0 + BAR_GAP * 3.0;
     let start_x = f32::from(bounds.origin.x) + (f32::from(bounds.size.width) - total_w) * 0.5;
     let mid_y = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
     let brand = theme::brand();
-    for (index, (height, delay)) in HEIGHTS.into_iter().zip(DELAYS).enumerate() {
+    for (index, (height, delay)) in heights.into_iter().zip(DELAYS).enumerate() {
         let BarPose { scale, opacity } = match time {
             Some(time) => bars::sample(time, delay),
             None => bars::resting(delay),
@@ -45,6 +49,18 @@ pub fn paint_bars(bounds: Bounds<Pixels>, time: Option<f64>, window: &mut Window
             .corner_radii(px(BAR_RADIUS)),
         );
     }
+}
+
+/// Paints the 4 track-list bars directly as quads centered in `bounds`, used by the sibling
+/// overlay so animating the active row's bars never invalidates `TrackList`'s view cache (#82).
+pub fn paint_bars(bounds: Bounds<Pixels>, time: Option<f64>, window: &mut Window) {
+    paint_bars_with(bounds, HEIGHTS, time, window);
+}
+
+/// Paints the 4 larger queue-panel bars directly as quads centered in `bounds`, used by the
+/// sibling sidebar overlay when native Core Animation bars yield to an overlay.
+pub fn paint_large_bars(bounds: Bounds<Pixels>, time: Option<f64>, window: &mut Window) {
+    paint_bars_with(bounds, LARGE_HEIGHTS, time, window);
 }
 
 #[derive(IntoElement)]

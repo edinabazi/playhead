@@ -370,7 +370,7 @@ impl Render for Player {
             window.request_animation_frame();
         }
         self.levels
-            .update(cx, |levels, cx| levels.set_visible(strip.shown, cx));
+            .update(cx, |levels, cx| levels.set_visible(strip.shown, !strip.animating, cx));
         let section = self.section.get();
         let signal_popover = self.signal_path.clone().map(|popover| {
             let section_h = f32::from(section.size.height);

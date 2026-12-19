@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, prelude::*, px, relative, Entity, IntoElement, MouseButton, ParentElement, Styled,
+    canvas, div, prelude::*, px, relative, Entity, IntoElement, MouseButton, ParentElement, Styled,
 };
 use playhead_model::format;
 use playhead_model::playback_loop::{LoopDrag, PlaybackLoop};
@@ -70,6 +70,44 @@ pub fn overlay(
         .border_x_2()
         .border_color(theme::alpha(theme::brand(), EDGE_ALPHA))
         .bg(theme::alpha(theme::brand(), BAND_ALPHA))
+        .child(
+            canvas(
+                |bounds, window, cx| {
+                    #[cfg(target_os = "macos")]
+                    {
+                        use crate::window::native_layers::{self, WaveformCutout};
+                        use gpui_kit::{point, size, Bounds};
+                        let mask = window.content_mask().bounds;
+                        let left = Bounds::new(bounds.origin, size(px(2.0), bounds.size.height))
+                            .intersect(&mask);
+                        let right = Bounds::new(
+                            point(bounds.right() - px(2.0), bounds.origin.y),
+                            size(px(2.0), bounds.size.height),
+                        )
+                        .intersect(&mask);
+                        native_layers::host(window, cx).update(cx, |host, _| {
+                            if !left.is_empty() {
+                                host.add_waveform_cutout(WaveformCutout {
+                                    bounds: left,
+                                    corner_radii: [0.0; 4],
+                                });
+                            }
+                            if !right.is_empty() {
+                                host.add_waveform_cutout(WaveformCutout {
+                                    bounds: right,
+                                    corner_radii: [0.0; 4],
+                                });
+                            }
+                        });
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    let _ = (bounds, window, cx);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
         .child(edge("loop-start", LoopDrag::Start, drag))
         .child(edge("loop-end", LoopDrag::End, drag))
         .child(
@@ -86,6 +124,9 @@ pub fn overlay(
                 .bg(theme::alpha(theme::brand(), CLEAR_ALPHA))
                 .hover(|button| button.bg(theme::brand()))
                 .child(icon(Icon::X, CLEAR_ICON, theme::on_brand()))
+                .child(crate::window::native_layers::waveform_cutout([
+                    CLEAR * 0.5; 4
+                ]))
                 .map(|button| crate::widgets::tooltip::component_tooltip(button, title))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, _, cx| {

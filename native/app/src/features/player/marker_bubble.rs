@@ -228,6 +228,9 @@ impl RenderOnce for Bubble {
                     layer.hover(&hover_id, Part::Bubble, *hovered, cx)
                 })
             })
+            .child(crate::window::native_layers::waveform_cutout([
+                theme::RADIUS_SM; 4
+            ]))
             .child(dot)
             .child(body)
     }
