@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.3
+
+### Interface
+
+- Hovering over the **Like** button in the player now shows the same circular highlight as the other player controls. ([#110](https://github.com/edinabazi/playhead/issues/110), thanks @wex288)
+- Opening **Signal Path** keeps the selected folder or playlist highlighted in the sidebar and leaves the waveform animating smoothly. ([#113](https://github.com/edinabazi/playhead/issues/113), thanks @wex288)
+- Added padding around the hover highlight on clickable sidebar section headers. ([#108](https://github.com/edinabazi/playhead/issues/108), thanks @wex288)
+
+### Onboarding
+
+- Volume normalisation now stays off by default when choosing **I just want to listen** during setup.
+
 ## 1.0.2
 
 ### Playback on macOS
