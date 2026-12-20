@@ -669,7 +669,6 @@ impl Render for PlayheadApp {
                 || cx.active_drag_cursor_style() == Some(gpui_kit::CursorStyle::ResizeColumn))
             && self.views.as_ref().ok().is_none_or(|views| {
                 views.toasts.read(cx).items().is_empty()
-                    && !views.player.read(cx).has_open_popover()
                     && !views.sound_dock.read(cx).is_floating_open()
             });
         let settings_open = overlays_clear

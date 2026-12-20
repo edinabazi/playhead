@@ -15,10 +15,11 @@
 //!   Core Animation claim their slot for `frame_gen`; `end_frame()` (a trailing paint hook in the
 //!   same `Window::draw` pass) hides any unclaimed layer immediately so switching to Mini-Player,
 //!   Lyrics, Browser, Onboarding, or scrolling off-screen never leaves a stale layer behind.
-//! - **Overlay yield**: whenever any GPUI overlay could sit above the waveform or bars (dialogs,
-//!   menus, toasts, signal-path popover, floating Sound dock, active drag, onboarding),
+//! - **Overlay yield**: whenever any global GPUI overlay could sit above the waveform or bars
+//!   (dialogs, menus, toasts, floating Sound dock, active drag, onboarding),
 //!   `allow_native` is `false` and GPUI paints them into Metal behind the overlay.
-//!   Tooltips yield only the layers they overlap, based on this window’s prepaint bounds.
+//!   Localized overlays (tooltips and the signal-path popover) yield only the layers and hover
+//!   pills they overlap, based on this window’s prepaint bounds.
 //! - **Atomic live resize**: GPUI sets `presents_with_transaction = true` during live resize, so
 //!   updating `CALayer` frames inside `CATransaction` (`disableActions = true`) during GPUI paint
 //!   commits atomically with the Metal frame.
@@ -158,12 +159,18 @@ impl BarsSlot {
 
 #[cfg(target_os = "macos")]
 pub use mac::{
-    begin_hover_scope, control_hover, control_hover_line, row_hover, waveform_cutout,
-    NativeLayerHost, SUPPORTED,
+    begin_hover_scope, control_hover, control_hover_line, overlay_occluder, row_hover,
+    waveform_cutout, NativeLayerHost, SUPPORTED,
 };
 
 #[cfg(not(target_os = "macos"))]
 pub fn begin_hover_scope(_scope: HoverScope) -> gpui_kit::AnyElement {
+    use gpui_kit::IntoElement;
+    gpui_kit::div().into_any_element()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn overlay_occluder(_shadow_blur_half: f32, _shadow_offset_y: f32) -> gpui_kit::AnyElement {
     use gpui_kit::IntoElement;
     gpui_kit::div().into_any_element()
 }
@@ -441,6 +448,36 @@ mod mac {
         fn drop(&mut self) {
             self.root.removeFromSuperlayer();
         }
+    }
+
+    /// Registers a floating overlay's prepainted bounds (expanded by its drop shadow) so only
+    /// native layers and hover pills underneath it yield to Metal, keeping unrelated native
+    /// layers (like the sidebar selection pill and waveform) active (#113).
+    pub fn overlay_occluder(shadow_blur_half: f32, shadow_offset_y: f32) -> AnyElement {
+        canvas(
+            move |bounds, window, cx| {
+                if bounds.is_empty() {
+                    return;
+                }
+                let top_pad = (shadow_blur_half - shadow_offset_y).max(0.0);
+                let bottom_pad = (shadow_blur_half + shadow_offset_y).max(0.0);
+                let rect = Bounds::new(
+                    point(
+                        bounds.origin.x - px(shadow_blur_half),
+                        bounds.origin.y - px(top_pad),
+                    ),
+                    size(
+                        bounds.size.width + px(shadow_blur_half * 2.0),
+                        bounds.size.height + px(top_pad + bottom_pad),
+                    ),
+                );
+                host(window, cx).update(cx, |h, _| h.add_occluder_bounds(rect));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
     }
 
     /// Registers an overlay element's prepainted bounds (clipped to its content mask) as a cutout
@@ -802,7 +839,7 @@ mod mac {
         settings_fade: Option<SettingsFadeLayer>,
         frame_gen: u64,
         allow_native: bool,
-        tooltip: Option<Bounds<Pixels>>,
+        occluders: Vec<Bounds<Pixels>>,
         waveform_cutouts: Vec<WaveformCutout>,
         waveform: Option<WaveformLayers>,
         waveform_claimed_gen: u64,
@@ -828,7 +865,7 @@ mod mac {
                 settings_fade: None,
                 frame_gen: 0,
                 allow_native: true,
-                tooltip: None,
+                occluders: Vec::new(),
                 waveform_cutouts: Vec::new(),
                 waveform: None,
                 waveform_claimed_gen: 0,
@@ -874,8 +911,12 @@ mod mac {
             }
         }
 
+        fn is_occluded(&self, bounds: Bounds<Pixels>) -> bool {
+            self.occluders.iter().any(|rect| rect.intersects(&bounds))
+        }
+
         fn allows_hover(&self, bounds: Bounds<Pixels>) -> bool {
-            self.allow_hover && !self.tooltip.is_some_and(|tip| tip.intersects(&bounds))
+            self.allow_hover && !self.is_occluded(bounds)
         }
 
         pub fn allows_pill(&self, slot: PillSlot) -> bool {
@@ -1110,8 +1151,7 @@ mod mac {
             }
             // Selection can change under a toast. Keep the hidden layer up to date because
             // GPUI may reuse the sidebar without repainting it when the toast disappears.
-            let allowed =
-                self.allows_pill(slot) && !self.tooltip.is_some_and(|tip| tip.intersects(&bounds));
+            let allowed = self.allows_pill(slot) && !self.is_occluded(bounds);
             let clip_rect = gpui_bounds_to_ca_rect(clip, parent);
             let pill_in_parent = gpui_bounds_to_ca_rect(bounds, parent);
             let local_rect = CGRect::new(
@@ -1260,7 +1300,7 @@ mod mac {
             if self.frame_gen == 0 {
                 self.frame_gen = 1;
             }
-            self.tooltip = None;
+            self.occluders.clear();
             self.waveform_cutouts.clear();
             self.backing_layer = None;
             self.allow_native = allow_native;
@@ -1283,12 +1323,18 @@ mod mac {
             self.waveform_cutouts.push(cutout);
         }
 
+        pub fn add_occluder_bounds(&mut self, bounds: Bounds<Pixels>) {
+            if !bounds.is_empty() {
+                self.occluders.push(bounds);
+            }
+        }
+
         pub fn set_tooltip_bounds(&mut self, bounds: Bounds<Pixels>) {
-            self.tooltip = Some(bounds);
+            self.add_occluder_bounds(bounds);
         }
 
         fn allows_layer(&self, bounds: Bounds<Pixels>) -> bool {
-            self.allowed() && !self.tooltip.is_some_and(|tip| tip.intersects(&bounds))
+            self.allowed() && !self.is_occluded(bounds)
         }
 
         fn hide_all(&mut self) {
@@ -2745,6 +2791,64 @@ mod mac {
             host.begin_frame(false);
             assert!(!host.allows_layer(waveform));
             assert!(!host.allows_layer(bars));
+        }
+
+        #[test]
+        fn signal_path_popover_keeps_sidebar_pill_and_waveform_visible_while_occluding_overlap() {
+            let mut host = NativeLayerHost::new();
+            let parent = CALayer::new();
+            let sidebar_clip = Bounds::new(point(px(8.), px(60.)), size(px(220.), px(500.)));
+            let sidebar_row = Bounds::new(point(px(18.), px(120.)), size(px(200.), px(32.)));
+            let waveform = Bounds::new(point(px(260.), px(100.)), size(px(600.), px(60.)));
+            let popover = Bounds::new(point(px(245.), px(240.)), size(px(340.), px(260.)));
+            let occluded_bars = Bounds::new(point(px(270.), px(280.)), size(px(16.), px(16.)));
+            let clear_bars = Bounds::new(point(px(270.), px(540.)), size(px(16.), px(16.)));
+            let tooltip_over_waveform = Bounds::new(point(px(300.), px(110.)), size(px(90.), px(28.)));
+
+            // Frame 1: normal playback with sidebar selection pill visible.
+            host.begin_frame(true);
+            assert!(host.sync_pill_on_layer(
+                PillSlot::Sidebar,
+                "folder-1",
+                sidebar_row,
+                sidebar_clip,
+                false,
+                &parent,
+            ));
+            host.end_frame();
+            assert!(!host.pills[PillSlot::Sidebar as usize].as_ref().unwrap().clip.isHidden());
+
+            // Frame 2: Signal Path popover opens in the main column (below waveform, right of
+            // sidebar). Sidebar is cached (no sync_pill call). Pill and waveform stay allowed,
+            // while bars/hover underneath the popover yield.
+            host.begin_frame(true);
+            host.add_occluder_bounds(popover);
+            assert!(host.allows_layer(waveform));
+            assert!(host.allows_layer(clear_bars));
+            assert!(!host.allows_layer(occluded_bars));
+            assert!(!host.allows_hover(occluded_bars));
+            assert!(host.allows_hover(sidebar_row));
+            host.end_frame();
+            assert!(!host.pills[PillSlot::Sidebar as usize].as_ref().unwrap().clip.isHidden());
+
+            // Frame 3: simultaneous tooltip over waveform + Signal Path popover over track list
+            // both apply without overwriting each other, while sidebar pill still stays visible.
+            host.begin_frame(true);
+            host.add_occluder_bounds(popover);
+            host.set_tooltip_bounds(tooltip_over_waveform);
+            assert!(!host.allows_layer(waveform));
+            assert!(!host.allows_layer(occluded_bars));
+            assert!(host.allows_layer(clear_bars));
+            host.end_frame();
+            assert!(!host.pills[PillSlot::Sidebar as usize].as_ref().unwrap().clip.isHidden());
+
+            // Frame 4: popover and tooltip dismissed -> everything immediately allowed again.
+            host.begin_frame(true);
+            assert!(host.allows_layer(waveform));
+            assert!(host.allows_layer(occluded_bars));
+            assert!(host.allows_hover(occluded_bars));
+            host.end_frame();
+            assert!(!host.pills[PillSlot::Sidebar as usize].as_ref().unwrap().clip.isHidden());
         }
 
         #[test]

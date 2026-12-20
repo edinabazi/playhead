@@ -3,11 +3,14 @@
 //! appears already loved, like a row scrolling into view, stays still.
 
 use gpui_kit::{
-    div, prelude::*, px, App, BoxShadow, ClickEvent, ElementId, IntoElement, ParentElement,
+    canvas, div, prelude::*, px, App, BoxShadow, ClickEvent, ElementId, IntoElement, ParentElement,
     RenderOnce, Styled, Window,
 };
+use playhead_model::motion::buttons::{self, icon_button as halo_value, IconMotion};
 use playhead_model::motion::heart::heart;
+use playhead_model::motion::Gesture;
 
+use super::halo_button;
 use super::icon::{icon, Icon};
 use super::motion;
 use super::tooltip::{self, Side};
@@ -16,9 +19,6 @@ use crate::window::no_drag;
 
 const SIZE: f32 = 28.0;
 const ICON: f32 = 18.0;
-/// The room around the glyph inside the button: how far a heart at a row's end reaches past
-/// the column so its glyph sits on the column's edge.
-pub const BLEED: f32 = (SIZE - ICON) / 2.0;
 const DISABLED_OPACITY: f32 = 0.4;
 const TOOLTIP_GAP: f32 = 8.0;
 /// The burst: an ink ring, and sparks with a soft ink glow.
@@ -37,6 +37,9 @@ struct HeartState {
 pub struct FavoriteHeart {
     id: ElementId,
     loved: bool,
+    size: f32,
+    icon_size: f32,
+    halo: bool,
     disabled: bool,
     in_list: bool,
     tooltip_side: Side,
@@ -48,11 +51,31 @@ impl FavoriteHeart {
         Self {
             id: id.into(),
             loved,
+            size: SIZE,
+            icon_size: ICON,
+            halo: false,
             disabled: false,
             in_list: false,
             tooltip_side: Side::Top,
             on_click: None,
         }
+    }
+
+    pub fn size(mut self, size: f32) -> Self {
+        self.size = size;
+        self
+    }
+
+    pub fn icon_size(mut self, size: f32) -> Self {
+        self.icon_size = size;
+        self
+    }
+
+    /// Uses the player's springy hover halo (`halo_button`) so the heart matches sibling player
+    /// controls in size, hover tint and fade curve.
+    pub fn halo(mut self) -> Self {
+        self.halo = true;
+        self
     }
 
     /// Marks this heart as living inside a cached track row so macOS uses a zero-redraw
@@ -90,6 +113,7 @@ impl RenderOnce for FavoriteHeart {
             changed_at: None,
         });
         let now = motion::now();
+        let reduced = motion::reduced(cx);
         let changed_at = state.update(cx, |state, _| {
             if state.loved != loved {
                 state.loved = loved;
@@ -97,17 +121,56 @@ impl RenderOnce for FavoriteHeart {
             }
             state.changed_at
         });
-        let frame = heart(loved, changed_at.map(|at| now - at), motion::reduced(cx));
-        if frame.animating {
+        let frame = heart(loved, changed_at.map(|at| now - at), reduced);
+        let use_native_hover = self.in_list && crate::window::native_layers::SUPPORTED;
+        let use_halo = self.halo && !use_native_hover;
+        let halo_state = use_halo.then(|| {
+            let halo = window.use_keyed_state((self.id.clone(), "halo"), cx, |_, _| {
+                buttons::icon_button(false)
+            });
+            halo.update(cx, |press, _| {
+                if self.disabled {
+                    press.hovered = false;
+                    press.pressed = false;
+                }
+                let gesture = if self.disabled {
+                    Gesture::of(false, false, false)
+                } else {
+                    Gesture::of(false, press.hovered, press.pressed)
+                };
+                let pose = buttons::icon_button_pose(gesture, false, IconMotion::Default);
+                press.pose(&pose, now, |index| reduced && halo_value::moves(index));
+            });
+            halo
+        });
+        let (halo_tint, halo_lit, halo_animating) = match &halo_state {
+            Some(halo) => {
+                let press = halo.read(cx);
+                (
+                    press.value(halo_value::HALO_OPACITY, now).clamp(0.0, 1.0) as f32,
+                    press.value(halo_value::LIT, now).clamp(0.0, 1.0) as f32,
+                    press.is_animating(now),
+                )
+            }
+            None => (0.0, 0.0, false),
+        };
+        if frame.animating || halo_animating {
             window.request_animation_frame();
         }
-        let color = if loved { theme::brand() } else { theme::muted() };
+        let color = if loved {
+            theme::brand()
+        } else if use_halo {
+            motion::mix(theme::muted(), theme::ink(), halo_lit)
+        } else {
+            theme::muted()
+        };
         let label = if loved {
             "Remove from Loved"
         } else {
             "Add to Loved"
         };
-        let center = SIZE / 2.0;
+        let button_size = self.size;
+        let center = button_size / 2.0;
         let ring = frame.ring.map(|(scale, opacity)| {
             let size = SIZE * scale;
             div()
@@ -134,14 +197,13 @@ impl RenderOnce for FavoriteHeart {
                     BoxShadow::new(px(0.0), px(0.0), glow).blur_radius(px(GLOW_BLUR))
                 ])
         });
-        let icon_size = ICON * frame.icon_scale;
-        let use_native_hover = self.in_list && crate::window::native_layers::SUPPORTED;
+        let icon_size = self.icon_size * frame.icon_scale;
         let heart_group = gpui_kit::SharedString::from(format!("favorite-heart-{:?}", self.id));
         let mut button = no_drag(div().id(self.id))
             .relative()
             .flex()
             .flex_none()
-            .size(px(SIZE))
+            .size(px(button_size))
             .rounded_full()
             .items_center()
             .justify_center()
@@ -153,14 +215,50 @@ impl RenderOnce for FavoriteHeart {
                     theme::RADIUS_FULL,
                 )
             })
-            .when(!self.disabled && !use_native_hover && !loved, |button| {
-                button.group(heart_group.clone())
+            .when(!self.disabled && !use_native_hover && !use_halo, |button| {
+                button.hover(|style| style.bg(theme::hover_tint()))
+            })
+            .when(
+                !self.disabled && !use_native_hover && !use_halo && !loved,
+                |button| button.group(heart_group.clone()),
+            )
+            .when_some(halo_state.clone(), |button, sync| {
+                button
+                    .child(
+                        // Clear stuck hover/press whenever the pointer leaves this button (e.g.
+                        // after an occluding menu opens/closes or a brief disabled cycle).
+                        canvas(
+                            move |bounds, window, cx| {
+                                if !bounds.contains(&window.mouse_position()) {
+                                    let stuck = sync.read(cx);
+                                    if stuck.hovered || stuck.pressed {
+                                        sync.update(cx, |press, _| {
+                                            press.hovered = false;
+                                            press.pressed = false;
+                                        });
+                                        window.request_animation_frame();
+                                    }
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .size_full()
+                            .rounded_full()
+                            .bg(theme::hover_tint())
+                            .opacity(halo_tint),
+                    )
             })
             .children(ring)
             .child(
                 div()
                     .flex()
-                    .size(px(ICON))
+                    .size(px(self.icon_size))
                     .items_center()
                     .justify_center()
                     .child(
@@ -173,12 +271,20 @@ impl RenderOnce for FavoriteHeart {
                             icon_size,
                             color,
                         )
-                        .when(!self.disabled && !use_native_hover && !loved, |icon| {
-                            icon.group_hover(heart_group, |style| style.text_color(theme::ink()))
-                        }),
+                        .when(
+                            !self.disabled && !use_native_hover && !use_halo && !loved,
+                            |icon| {
+                                icon.group_hover(heart_group, |style| {
+                                    style.text_color(theme::ink())
+                                })
+                            },
+                        ),
                     ),
             )
             .children(sparks);
+        if let Some(halo) = halo_state.filter(|_| !self.disabled) {
+            button = halo_button::gestures(button, &halo);
+        }
         button = if self.in_list {
             tooltip::tooltip_with_delay(
                 button,

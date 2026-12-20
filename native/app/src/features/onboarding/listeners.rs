@@ -22,9 +22,9 @@ pub fn copy(listener: Listener) -> Copy {
         Listener::Casual => Copy {
             title: "I just want to listen",
             line: if cfg!(target_os = "macos") {
-                "Browse by artist and album, keep every track at the same volume, control it from the menu bar"
+                "Browse by artist and album, control it from the menu bar"
             } else {
-                "Browse by artist and album, keep every track at the same volume"
+                "Browse by artist and album"
             },
             icon: Icon::Music,
         },

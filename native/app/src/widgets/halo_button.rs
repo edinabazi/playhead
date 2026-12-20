@@ -126,7 +126,7 @@ pub fn render(
 
 /// Hover and press feed the button's `Pressable`, notifying only on actual state changes so
 /// clicks elsewhere in the window (e.g. Settings) never invalidate `Player`.
-fn gestures(
+pub(super) fn gestures(
     element: gpui_kit::Stateful<gpui_kit::Div>,
     state: &Entity<Pressable>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {

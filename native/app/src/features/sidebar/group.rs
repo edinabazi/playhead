@@ -187,6 +187,10 @@ impl RenderOnce for SidebarGroup {
             .flex()
             .items_center()
             .gap(px(theme::SPACE_2))
+            .px(px(theme::SPACE_2))
+            .py(px(theme::SPACE_1))
+            .ml(px(-theme::SPACE_2))
+            .my(px(-theme::SPACE_1))
             .rounded(px(theme::RADIUS_XS))
             .text_style(TextStyle::Caption)
             .text_color(theme::muted());

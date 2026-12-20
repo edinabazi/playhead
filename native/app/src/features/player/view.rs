@@ -153,10 +153,6 @@ impl Player {
         }
     }
 
-    pub fn has_open_popover(&self) -> bool {
-        self.signal_path.is_some()
-    }
-
     pub fn toggle_sound(&mut self, cx: &mut Context<Self>) {
         self.sound.update(cx, |dock, cx| dock.toggle(cx));
         let open = self.sound.read(cx).is_open();

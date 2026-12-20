@@ -23,11 +23,45 @@ pub struct SignalPathPopover {
     playback: Entity<PlaybackStore>,
 }
 
+#[derive(Clone, PartialEq)]
+struct SignalPathSnapshot {
+    path: SignalPath,
+    track_id: Option<String>,
+    audio_format: Option<String>,
+    bit_depth: Option<u8>,
+    sample_rate_bits: Option<u64>,
+    norm_active: bool,
+    casting_label: Option<String>,
+}
+
+impl SignalPathSnapshot {
+    fn of(playback: &PlaybackStore) -> Self {
+        let track = playback.track();
+        Self {
+            path: playback.signal_path(),
+            track_id: track.map(|t| t.id.clone()),
+            audio_format: track.and_then(|t| t.audio_format.clone()),
+            bit_depth: track.and_then(|t| t.bit_depth),
+            sample_rate_bits: track.and_then(|t| t.sample_rate).map(f64::to_bits),
+            norm_active: playback.normalization_active(),
+            casting_label: playback.active_cast_label(),
+        }
+    }
+}
+
 impl EventEmitter<SignalPathEvent> for SignalPathPopover {}
 
 impl SignalPathPopover {
     pub fn new(playback: Entity<PlaybackStore>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        let mut last = SignalPathSnapshot::of(playback.read(cx));
+        cx.observe(&playback, move |_, playback, cx| {
+            let next = SignalPathSnapshot::of(playback.read(cx));
+            if next != last {
+                last = next;
+                cx.notify();
+            }
+        })
+        .detach();
         Self { playback }
     }
 
@@ -207,9 +241,13 @@ impl Render for SignalPathPopover {
             path.exclusive_mode || quality == SignalQuality::BitPerfect,
         ));
 
-        surface::panel(div().id("signal-path-popover").occlude().w(px(WIDTH)))
+        surface::panel(div().id("signal-path-popover").relative().occlude().w(px(WIDTH)))
             .p(px(theme::SPACE_6))
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(SignalPathEvent::Close)))
+            .child(crate::window::native_layers::overlay_occluder(
+                theme::SHADOW_OVERLAY_BLUR / 2.0,
+                theme::SHADOW_OVERLAY_Y,
+            ))
             .child(
                 div()
                     .flex()

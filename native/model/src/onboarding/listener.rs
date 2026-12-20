@@ -1,6 +1,6 @@
 //! The four kinds of listener onboarding asks about, and the defaults each one sets. Picking
 //! several combines them; where two disagree, the more particular one wins (a DJ's folders over
-//! artist and album, untouched sound over volume levelling).
+//! artist and album).
 
 use crate::settings::{AppSettings, KeyNotation, LibraryMode, PlayerTools};
 
@@ -40,7 +40,6 @@ pub fn apply(picked: &[Listener], settings: &mut AppSettings) {
         LibraryMode::Library
     };
     if has(Listener::Casual) {
-        settings.playback.normalize_volume = true;
         settings.general.menu_bar_icon = true;
     }
     if has(Listener::Audiophile) {
@@ -103,11 +102,11 @@ mod tests {
     }
 
     #[test]
-    fn a_casual_listener_gets_artists_and_albums_and_levelled_volume() {
+    fn a_casual_listener_gets_artists_and_albums_with_normalization_off() {
         let mut settings = AppSettings::default();
         apply(&[Listener::Casual], &mut settings);
         assert_eq!(settings.library.mode, LibraryMode::Library);
-        assert!(settings.playback.normalize_volume);
+        assert!(!settings.playback.normalize_volume);
         assert!(settings.general.menu_bar_icon);
     }
 

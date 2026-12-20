@@ -113,7 +113,7 @@ impl RenderOnce for NowPlaying {
                     .flex_none()
                     .items_center()
                     .gap(px(theme::SPACE_2))
-                    .mr(px(-crate::widgets::heart::BLEED))
+                    .mr(px(-((TOOL_BUTTON - TOOL_ICON) / 2.0)))
                     .child(self.cast)
                     .when(self.tools.equalizer, |row| {
                         row.child(
@@ -161,6 +161,9 @@ impl RenderOnce for NowPlaying {
                     .child(self.comment_composer)
                     .child(
                         FavoriteHeart::new("player-favorite", self.favorite)
+                            .size(TOOL_BUTTON)
+                            .icon_size(TOOL_ICON)
+                            .halo()
                             .tooltip_side(Side::Bottom)
                             .disabled(!in_library)
                             .on_click(favorite),
