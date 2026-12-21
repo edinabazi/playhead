@@ -45,22 +45,9 @@ fn edge(id: &'static str, kind: LoopDrag, drag: &DragState) -> impl IntoElement 
         })
 }
 
-pub fn overlay(
-    section: PlaybackLoop,
-    bars: Option<String>,
-    duration: f64,
-    drag: &DragState,
-    playback: &Entity<PlaybackStore>,
-) -> impl IntoElement {
+pub(crate) fn band(section: PlaybackLoop, duration: f64) -> gpui_kit::Div {
     let left = (section.start / duration).clamp(0.0, 1.0) as f32;
     let width = ((section.end - section.start) / duration).clamp(0.0, 1.0) as f32;
-    let playback = playback.clone();
-    let length = bars.map(|bars| format!(" · {bars}")).unwrap_or_default();
-    let title = format!(
-        "Looping {}–{}{length} · Click to clear",
-        format::duration(section.start),
-        format::duration(section.end)
-    );
     div()
         .absolute()
         .top_0()
@@ -108,6 +95,23 @@ pub fn overlay(
             .absolute()
             .inset_0(),
         )
+}
+
+pub fn overlay(
+    section: PlaybackLoop,
+    bars: Option<String>,
+    duration: f64,
+    drag: &DragState,
+    playback: &Entity<PlaybackStore>,
+) -> impl IntoElement {
+    let playback = playback.clone();
+    let length = bars.map(|bars| format!(" · {bars}")).unwrap_or_default();
+    let title = format!(
+        "Looping {}–{}{length} · Click to clear",
+        format::duration(section.start),
+        format::duration(section.end)
+    );
+    band(section, duration)
         .child(edge("loop-start", LoopDrag::Start, drag))
         .child(edge("loop-end", LoopDrag::End, drag))
         .child(

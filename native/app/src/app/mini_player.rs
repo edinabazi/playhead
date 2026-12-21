@@ -23,28 +23,14 @@ const EXPAND_INSET: f32 = theme::SPACE_3;
 impl PlayheadApp {
     pub(super) fn toggle_mini_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let animate = !motion::reduced(cx);
-        self.mini_anim_gen = self.mini_anim_gen.wrapping_add(1);
-        if self.mini_player {
-            self.mini_player = false;
-            native::set_traffic_lights_hidden(window, false);
-            native::set_resizable(window, true);
-            native::set_floating(window, false);
-            if let Some(prev) = self.full_size_before_mini.take() {
-                frame::resize_animated(window, prev, animate);
-            }
-        } else {
-            self.full_size_before_mini = Some(window.viewport_size());
-            self.mini_player = true;
-            native::set_traffic_lights_hidden(window, true);
-            native::set_resizable(window, false);
-            native::set_floating(window, self.mini_player_on_top(cx));
-            frame::resize_animated(window, size(px(WIDTH), px(HEIGHT)), animate);
+        let mini = !self.mini_player;
+        self.set_mini_player(mini, animate, window, cx);
+        if let Err(error) = super::RuntimeState::update(&self.paths.native_runtime(), |rt| {
+            rt.mini_player = mini;
+        }) {
+            log::warn!("could not save mini player mode: {error}");
         }
         if let Ok(views) = &self.views {
-            let mini = self.mini_player;
-            views
-                .pocket
-                .update(cx, |pocket, cx| pocket.set_visible(mini, cx));
             crate::telemetry::track(
                 &views.library,
                 "mini_player_toggled",
@@ -53,6 +39,36 @@ impl PlayheadApp {
             );
         }
         cx.notify();
+    }
+
+    pub(super) fn set_mini_player(
+        &mut self,
+        mini: bool,
+        animate: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.mini_player = mini;
+        self.mini_anim_gen = self.mini_anim_gen.wrapping_add(1);
+        if !mini {
+            native::set_traffic_lights_hidden(window, false);
+            native::set_resizable(window, true);
+            native::set_floating(window, false);
+            if let Some(prev) = self.full_size_before_mini.take() {
+                frame::resize_animated(window, prev, animate);
+            }
+        } else {
+            self.full_size_before_mini = Some(window.viewport_size());
+            native::set_traffic_lights_hidden(window, true);
+            native::set_resizable(window, false);
+            native::set_floating(window, self.mini_player_on_top(cx));
+            frame::resize_animated(window, size(px(WIDTH), px(HEIGHT)), animate);
+        }
+        if let Ok(views) = &self.views {
+            views
+                .pocket
+                .update(cx, |pocket, cx| pocket.set_visible(mini, cx));
+        }
     }
 
     /// The root in mini mode.

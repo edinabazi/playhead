@@ -163,6 +163,8 @@ fn toast(item: &ToastItem) -> AnyElement {
 fn animated(item: &ToastItem, has_above: bool, cx: &App) -> AnyElement {
     let shift = estimated_height(&item.kind) + theme::SPACE_3;
     let body = div().relative().child(toast(item));
+    #[cfg(target_os = "macos")]
+    let body = body.child(crate::window::native_layers::waveform_cutout([0.0; 4]));
     if motion::reduced(cx) {
         return body.into_any_element();
     }

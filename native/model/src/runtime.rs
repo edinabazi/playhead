@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 pub struct RuntimeState {
     pub volume: f64,
     pub muted: bool,
+    pub mini_player: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -27,6 +28,7 @@ impl Default for RuntimeState {
         Self {
             volume: 1.0,
             muted: false,
+            mini_player: false,
             sidebar_width: None,
             output_device: None,
             onboarded: None,
@@ -71,6 +73,7 @@ mod tests {
         let state = RuntimeState {
             volume: 0.4,
             muted: true,
+            mini_player: true,
             sidebar_width: Some(280.0),
             output_device: Some("USB DAC".into()),
             onboarded: Some("1.0".into()),
@@ -84,9 +87,12 @@ mod tests {
     fn update_preserves_other_fields() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("native-runtime.json");
-        RuntimeState::update(&path, |s| s.volume = 0.5).unwrap();
+        std::fs::write(&path, r#"{"volume":0.5}"#).unwrap();
+        assert!(!RuntimeState::load(&path).mini_player);
+        RuntimeState::update(&path, |s| s.mini_player = true).unwrap();
         RuntimeState::update(&path, |s| s.sidebar_width = Some(300.0)).unwrap();
         let loaded = RuntimeState::load(&path);
+        assert!(loaded.mini_player);
         assert_eq!(loaded.volume, 0.5);
         assert_eq!(loaded.sidebar_width, Some(300.0));
     }

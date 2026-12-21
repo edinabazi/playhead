@@ -13,10 +13,12 @@ use gpui_kit::{
     Render, Styled, Subscription, Window,
 };
 use playhead_model::actions::toggle_favorite;
+use playhead_model::playback_loop::PlaybackLoop;
 use playhead_model::records::LibraryTrack;
 use playhead_model::settings::RepeatMode;
 use playhead_model::{format, queue};
 
+use crate::features::player::markers::MarkerLayer;
 use crate::features::player::play_button;
 use crate::features::player::waveform::{ScrubPreview, ScrubThrottle};
 use crate::stores::{LibraryStore, PlaybackStore};
@@ -50,12 +52,13 @@ pub enum PocketEvent {
 /// Visual fields of `PlaybackStore` that actually change what `PocketPlayer` draws.
 /// Quantizing progress to the scrubber's ~260 px width and whole seconds avoids redrawing the
 /// menu bar popover 30 times a second when the cursor hasn't moved a pixel (#80).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct PocketSnapshot {
     track_id: Option<String>,
     playing: bool,
     loading: bool,
     has_waveform: bool,
+    section: Option<PlaybackLoop>,
     volume_pct: i32,
     muted: bool,
     shown_second: i64,
@@ -85,6 +88,7 @@ impl PocketSnapshot {
         Self {
             track_id: track.map(|t| t.id.clone()),
             playing: pb.is_playing(),
+            section: pb.section(),
             loading: status.loading,
             has_waveform: pb.waveform().is_some(),
             volume_pct: (pb.volume() * 100.0).round() as i32,
@@ -106,6 +110,7 @@ pub struct PocketPlayer {
     /// loaded for.
     up_next: Vec<(String, LibraryTrack)>,
     up_next_for: Vec<String>,
+    markers: Option<Entity<MarkerLayer>>,
     scrub: Entity<Option<ScrubPreview>>,
     scrub_throttle: ScrubThrottle,
     _subscriptions: Vec<Subscription>,
@@ -145,7 +150,10 @@ impl PocketPlayer {
                 }
             }),
         ];
+        let markers = (layout == Layout::Mini)
+            .then(|| cx.new(|_| MarkerLayer::new(library.clone(), playback.clone())));
         Self {
+            markers,
             library,
             playback,
             layout,
@@ -373,6 +381,15 @@ impl PocketPlayer {
             .gap(px(theme::SPACE_2))
             .child(Scrubber {
                 waveform: playback.waveform().cloned(),
+                markers: self.markers.clone(),
+                section: playback
+                    .section()
+                    .filter(|_| self.layout == Layout::Mini && duration > 0.0),
+                marker_range: self
+                    .markers
+                    .as_ref()
+                    .map(|_| playback.active_marker_range(cx))
+                    .filter(|range| range.is_active()),
                 progress,
                 position,
                 duration,

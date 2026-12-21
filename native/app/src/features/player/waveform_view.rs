@@ -102,6 +102,7 @@ pub struct WaveformView {
     /// macOS when native compositing fails unexpectedly outside transient overlays/sweeps).
     /// Written solely in `WaveformStrip`'s paint pass so render/paint never fight over its value.
     needs_fallback_ticker: Rc<Cell<bool>>,
+    clock_start: Option<Task<()>>,
     playhead_task: Option<Task<()>>,
     playhead_running: Rc<Cell<bool>>,
     missed_renders: Rc<Cell<u8>>,
@@ -164,6 +165,7 @@ impl WaveformView {
             sprite_cache: WaveformSpriteCache::default(),
             physical_width: Rc::new(Cell::new(0.0)),
             needs_fallback_ticker: Rc::new(Cell::new(!frame::native_layers::SUPPORTED)),
+            clock_start: None,
             playhead_task: None,
             playhead_running: Rc::new(Cell::new(false)),
             missed_renders: Rc::new(Cell::new(0)),
@@ -244,7 +246,7 @@ impl Render for WaveformView {
         let native_host = frame::native_layers::host(window, cx);
         let dragging_loop = self.loop_drag.get().is_some();
         let allow_native = frame::native_layers::SUPPORTED
-            && native_host.read(cx).allowed()
+            && native_host.read(cx).waveform_allowed()
             && !dragging_loop;
         let (live_position, advancing) = self.playback.read(cx).waveform_playback();
 
@@ -309,6 +311,33 @@ impl Render for WaveformView {
             physical_width: self.physical_width.clone(),
             playback: self.playback.clone(),
         };
+        // Without an entrance sweep, the first paint can precede the first audio buffer.
+        // Wait briefly for the heard clock, waking the view only once when it starts.
+        if !can_use_native || !playing || advancing > 0.0 || scrub_fraction.is_some() {
+            self.clock_start = None;
+        } else if self.clock_start.is_none() {
+            self.clock_start = Some(cx.spawn_in(window, async move |this, cx| {
+                for delay in [16, 32, 64, 128, 256] {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(delay))
+                        .await;
+                    let waiting = this.update(cx, |this, cx| {
+                        let pb = this.playback.read(cx);
+                        if !pb.is_playing() || pb.error().is_some() || pb.status().buffering {
+                            return false;
+                        }
+                        if pb.waveform_playback().1 > 0.0 {
+                            cx.notify();
+                            return false;
+                        }
+                        true
+                    });
+                    if !waiting.unwrap_or(false) {
+                        break;
+                    }
+                }
+            }));
+        }
         self.ensure_ticker(window, cx);
         let retry = self.playback.clone();
         // The waveform is a canvas in Electron, and canvases never drag the window.
@@ -365,13 +394,13 @@ mod tests {
         // macOS starts with fallback ticker disabled.
         let slot = Cell::new(false);
 
-        // Normal native playback: 0 animation frame requests across consecutive frames.
+        // Native playback, including masked tooltips, needs no GPUI animation frames.
         for _ in 0..5 {
             assert!(!reconcile_fallback_ticker(&slot, true, false));
             assert!(!slot.get());
         }
 
-        // Overlapping tooltip suppresses native compositing: still 0 requests (no 60-120 Hz loop).
+        // Temporary suppression during a loop drag also needs no ticker.
         for _ in 0..5 {
             assert!(!reconcile_fallback_ticker(&slot, false, true));
             assert!(!slot.get());

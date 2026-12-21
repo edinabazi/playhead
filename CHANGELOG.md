@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.4
+
+### Mini player
+
+- The mini waveform now shows markers, hot cues, loops and skipped sections. Click a cue flag to jump to it.
+- Playhead remembers whether you last used the mini player or the full window. Expanding the mini player restores your previous window size.
+
+### Playback on macOS
+
+- The playhead keeps moving smoothly when a tooltip, menu or dialog covers part of the waveform. ([#117](https://github.com/edinabazi/playhead/issues/117), thanks @wex288)
+- With **Reduce Motion** on, the playhead now starts moving at full height as soon as playback begins. ([#115](https://github.com/edinabazi/playhead/issues/115), thanks @wex288)
+
+### Interface
+
+- The selected folder or playlist stays highlighted in the sidebar when you open menus and dialogs. ([#116](https://github.com/edinabazi/playhead/issues/116), thanks @wex288)
+- Pressing **⌘F** or **Ctrl+F** repeatedly no longer opens multiple copies of Search. ([#114](https://github.com/edinabazi/playhead/issues/114), thanks @wex288)
+
 ## 1.0.3
 
 ### Interface

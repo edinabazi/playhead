@@ -72,10 +72,12 @@ fn main() {
                 cx.new(|cx| app::PlayheadApp::new(paths, window, cx))
             })
             .expect("the main window should open");
-        let _ = main.update(cx, |_, window, cx| {
+        let _ = main.update(cx, |app, window, cx| {
+            let full_frame = app.full_window_frame();
             window.on_window_should_close(cx, move |window, cx| {
-                let state = window::frame_of(window.window_bounds());
-                let _ = state.write(&paths_on_close.window_state());
+                if let Some(state) = full_frame.get() {
+                    let _ = state.write(&paths_on_close.window_state());
+                }
                 platform::menu::close_window(Some(window), cx);
                 // The window stays, hidden, for the Dock or the tray to show again.
                 !platform::menu::close_keeps_running()

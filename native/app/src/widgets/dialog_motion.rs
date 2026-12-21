@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui_kit::{
-    px, AnimationExt, AnyElement, App, ElementId, EntityId, Global, IntoElement, Styled,
+    px, AnimationExt, AnyElement, App, ElementId, EntityId, Global, IntoElement, ParentElement, Styled,
 };
 use playhead_model::motion::{CubicBezier, Transition};
 
@@ -88,8 +88,10 @@ where
 /// The panel: rises 18 px into place and fades in; when exiting, sinks 10 px and fades out.
 pub fn panel_motion<E>(panel: E, dialog: EntityId, exiting: bool, cx: &App) -> AnyElement
 where
-    E: IntoElement + Styled + 'static,
+    E: IntoElement + ParentElement + Styled + 'static,
 {
+    #[cfg(target_os = "macos")]
+    let panel = panel.child(crate::window::native_layers::waveform_cutout([0.0; 4]));
     if motion::reduced(cx) {
         return panel.into_any_element();
     }

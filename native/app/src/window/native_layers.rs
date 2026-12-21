@@ -18,6 +18,7 @@
 //! - **Overlay yield**: whenever any global GPUI overlay could sit above the waveform or bars
 //!   (dialogs, menus, toasts, floating Sound dock, active drag, onboarding),
 //!   `allow_native` is `false` and GPUI paints them into Metal behind the overlay.
+//!   The main waveform can keep moving through a mask when overlay bounds are known.
 //!   Localized overlays (tooltips and the signal-path popover) yield only the layers and hover
 //!   pills they overlap, based on this window’s prepaint bounds.
 //! - **Atomic live resize**: GPUI sets `presents_with_transaction = true` during live resize, so
@@ -225,6 +226,10 @@ mod stub {
         pub fn allow_settings_native(&mut self) {}
 
         pub fn end_frame(&mut self) {}
+
+        pub fn waveform_allowed(&self) -> bool {
+            false
+        }
 
         pub fn allowed(&self) -> bool {
             false
@@ -754,6 +759,7 @@ mod mac {
         color_bgra: Option<[u8; 4]>,
         cached_cgcolor: Option<CFRetained<CGColor>>,
         row_bounds: Option<Bounds<Pixels>>,
+        row_clip: Bounds<Pixels>,
         visible: bool,
     }
 
@@ -775,6 +781,7 @@ mod mac {
                 color_bgra: None,
                 cached_cgcolor: None,
                 row_bounds: None,
+                row_clip: Bounds::default(),
                 visible: false,
             }
         }
@@ -839,6 +846,7 @@ mod mac {
         settings_fade: Option<SettingsFadeLayer>,
         frame_gen: u64,
         allow_native: bool,
+        waveform_opacity: Option<f32>,
         occluders: Vec<Bounds<Pixels>>,
         waveform_cutouts: Vec<WaveformCutout>,
         waveform: Option<WaveformLayers>,
@@ -865,6 +873,7 @@ mod mac {
                 settings_fade: None,
                 frame_gen: 0,
                 allow_native: true,
+                waveform_opacity: None,
                 occluders: Vec::new(),
                 waveform_cutouts: Vec::new(),
                 waveform: None,
@@ -1227,12 +1236,31 @@ mod mac {
                 p.key = Some(key.to_string());
                 p.last_rect = Some(local_rect);
                 p.row_bounds = Some(bounds);
+                p.row_clip = clip;
                 if allowed && !p.visible {
                     p.clip.setHidden(false);
                     p.visible = true;
                 }
             });
             allowed
+        }
+
+        fn sidebar_fallback(&self) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
+            let pill = self.pills[PillSlot::Sidebar as usize].as_ref()?;
+            let row = pill.row_bounds?;
+            (!self.allows_layer(row)).then_some((row, pill.row_clip))
+        }
+
+        /// The cached sidebar may not paint its row again when a menu opens. Replay its
+        /// selection in Metal under the overlay, clipped to the original scroll viewport.
+        pub fn paint_sidebar_selection(&self, window: &mut Window) {
+            let Some((row, clip)) = self.sidebar_fallback() else { return };
+            let bounds = clip.intersect(&window.content_mask().bounds);
+            window.with_content_mask(Some(gpui_kit::ContentMask { bounds }), |window| {
+                window.paint_quad(
+                    gpui_kit::fill(row, theme::wash_tint()).corner_radii(px(theme::RADIUS_SM)),
+                );
+            });
         }
 
         pub fn clear_pill(&mut self, slot: PillSlot) {
@@ -1304,11 +1332,21 @@ mod mac {
             self.waveform_cutouts.clear();
             self.backing_layer = None;
             self.allow_native = allow_native;
+            self.waveform_opacity = None;
             self.allow_hover = allow_native;
             self.allow_settings = false;
             if !self.allowed() {
-                self.hide_all();
+                self.hide_non_waveform_layers();
             }
+        }
+
+        /// Only the main waveform has a complete Metal backing under the masked areas.
+        pub fn allow_masked_waveform(&mut self, opacity: f32) {
+            self.waveform_opacity = Some(opacity);
+        }
+
+        pub fn waveform_allowed(&self) -> bool {
+            self.allowed() || self.waveform_opacity.is_some()
         }
 
         pub fn allowed(&self) -> bool {
@@ -1326,6 +1364,10 @@ mod mac {
         pub fn add_occluder_bounds(&mut self, bounds: Bounds<Pixels>) {
             if !bounds.is_empty() {
                 self.occluders.push(bounds);
+                self.add_waveform_cutout(WaveformCutout {
+                    bounds,
+                    corner_radii: [0.0; 4],
+                });
             }
         }
 
@@ -1337,22 +1379,18 @@ mod mac {
             self.allowed() && !self.is_occluded(bounds)
         }
 
-        fn hide_all(&mut self) {
-            let hide_wf = self.waveform.as_ref().is_some_and(|w| w.visible);
+        fn hide_non_waveform_layers(&mut self) {
+            // The waveform may still claim this frame with an overlay mask. Defer its
+            // visibility decision to end_frame so we don't restart a running sweep.
             let hide_bars = self.bars.iter().any(|b| b.as_ref().is_some_and(|b| b.visible));
             let hide_levels = self.levels.as_ref().is_some_and(|l| l.visible);
             let hide_sidebar_pill = self.pills[PillSlot::Sidebar as usize]
                 .as_ref()
                 .is_some_and(|p| p.visible);
-            if !hide_wf && !hide_bars && !hide_levels && !hide_sidebar_pill {
+            if !hide_bars && !hide_levels && !hide_sidebar_pill {
                 return;
             }
             with_no_actions(|| {
-                if hide_wf {
-                    if let Some(wf) = self.waveform.as_mut() {
-                        wf.hide();
-                    }
-                }
                 if hide_bars {
                     for bars in self.bars.iter_mut().flatten() {
                         if bars.visible {
@@ -1378,7 +1416,10 @@ mod mac {
             let hide_wf = self
                 .waveform
                 .as_ref()
-                .is_some_and(|w| w.visible && (!allowed || self.waveform_claimed_gen != self.frame_gen));
+                .is_some_and(|w| {
+                    w.visible
+                        && (!self.waveform_allowed() || self.waveform_claimed_gen != self.frame_gen)
+                });
             let hide_bars = [
                 self.bars[0]
                     .as_ref()
@@ -1456,7 +1497,12 @@ mod mac {
         }
 
         pub fn sync_waveform(&mut self, spec: WaveformLayerSpec<'_>, window: &Window) -> bool {
-            if !self.allows_layer(spec.bounds) {
+            let allowed = if spec.backing_split.is_some() {
+                self.waveform_allowed()
+            } else {
+                self.allows_layer(spec.bounds)
+            };
+            if !allowed {
                 if self.waveform.as_ref().is_some_and(|w| w.visible) {
                     with_no_actions(|| {
                         if let Some(wf) = self.waveform.as_mut() {
@@ -1556,6 +1602,7 @@ mod mac {
 
             with_no_actions(|| {
                 wf.root.setFrame(root_rect);
+                wf.root.setOpacity(self.waveform_opacity.unwrap_or(1.0));
                 wf.root.setCornerRadius(CGFloat::from(spec.corner_radius));
                 wf.root.setHidden(false);
                 wf.visible = true;
@@ -2626,6 +2673,29 @@ mod mac {
         use gpui_kit::{point, px, size};
 
         #[test]
+        fn masked_waveform_keeps_its_claim_only_while_painted() {
+            let mut host = NativeLayerHost::new();
+            let parent = CALayer::new();
+            let mut waveform = WaveformLayers::attach(&parent);
+            waveform.visible = true;
+            waveform.root.setHidden(false);
+            host.waveform = Some(waveform);
+
+            host.begin_frame(false);
+            host.allow_masked_waveform(0.5);
+            assert!(!host.allowed());
+            assert!(host.waveform_allowed());
+            host.waveform_claimed_gen = host.frame_gen;
+            host.end_frame();
+            assert!(!host.waveform.as_ref().unwrap().root.isHidden());
+
+            host.begin_frame(false);
+            assert!(!host.waveform_allowed());
+            host.end_frame();
+            assert!(host.waveform.as_ref().unwrap().root.isHidden());
+        }
+
+        #[test]
         fn native_waveform_only_covers_progress_since_the_last_metal_frame() {
             let parent = CALayer::new();
             let mut wave = WaveformLayers::attach(&parent);
@@ -2669,11 +2739,14 @@ mod mac {
             let slot = PillSlot::Sidebar;
             host.begin_frame(true);
             assert!(host.sync_pill_on_layer(slot, "first", first, clip, false, &parent));
+            assert_eq!(host.sidebar_fallback(), None);
             host.end_frame();
 
             host.begin_frame(false);
+            assert_eq!(host.sidebar_fallback(), Some((first, clip)));
             host.clear_hover_scope(HoverScope::Sidebar);
             assert!(!host.sync_pill_on_layer(slot, "loved", loved, clip, true, &parent));
+            assert_eq!(host.sidebar_fallback(), Some((loved, clip)));
             host.end_frame();
             assert!(host.pills[slot as usize].as_ref().unwrap().clip.isHidden());
 
@@ -2836,6 +2909,10 @@ mod mac {
             host.begin_frame(true);
             host.add_occluder_bounds(popover);
             host.set_tooltip_bounds(tooltip_over_waveform);
+            assert!(host.waveform_allowed());
+            let mask = collect_local_cutouts(&host.waveform_cutouts, waveform, 1.0, 600, 60);
+            assert_eq!(mask.len(), 1);
+            assert_eq!((mask[0].x0, mask[0].x1), (40, 130));
             assert!(!host.allows_layer(waveform));
             assert!(!host.allows_layer(occluded_bars));
             assert!(host.allows_layer(clear_bars));
@@ -2844,6 +2921,7 @@ mod mac {
 
             // Frame 4: popover and tooltip dismissed -> everything immediately allowed again.
             host.begin_frame(true);
+            assert!(host.waveform_cutouts.is_empty());
             assert!(host.allows_layer(waveform));
             assert!(host.allows_layer(occluded_bars));
             assert!(host.allows_hover(occluded_bars));

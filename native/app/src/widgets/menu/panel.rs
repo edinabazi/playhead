@@ -95,6 +95,9 @@ impl MenuView {
                     .opacity(opacity as f32)
             }))
             .children(entries)
+            .when(crate::window::native_layers::SUPPORTED, |panel| {
+                panel.child(crate::window::native_layers::waveform_cutout([0.0; 4]))
+            })
     }
 
     /// Whether `position` is on this menu's open submenu, bridge included.

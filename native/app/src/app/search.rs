@@ -189,6 +189,9 @@ impl PlayheadApp {
             settings.update(cx, |settings, cx| settings.focus_search(window, cx));
             return;
         }
+        if self.dialog_open::<SearchDialog>() {
+            return;
+        }
         let Ok(views) = &self.views else { return };
         crate::telemetry::track(&views.library, "search_opened", Default::default(), cx);
         let title = scope_title(views.library.read(cx));

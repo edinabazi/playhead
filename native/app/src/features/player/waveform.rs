@@ -489,7 +489,7 @@ impl RenderOnce for WaveformStrip {
             .relative()
             .h(px(WAVEFORM_HEIGHT))
             .w_full()
-            .rounded(px(theme::RADIUS_XS))
+            .rounded(px(BAR_RADIUS))
             .overflow_hidden();
         let Some(waveform) = waveform else {
             return strip.children(placeholders).into_any_element();
@@ -578,20 +578,17 @@ impl RenderOnce for WaveformStrip {
                                         bar_gap: BAR_GAP,
                                         bar_radius: BAR_RADIUS,
                                         cursor_width: CURSOR_WIDTH,
-                                        corner_radius: theme::RADIUS_XS,
+                                        corner_radius: BAR_RADIUS,
                                     },
                                     window,
                                 )
                             });
-                        // On macOS, transient overlays (dialogs, menus, toasts, overlapping
-                        // tooltips, loop drags) and active appear sweeps suppress the 15-30 Hz
-                        // GPUI fallback ticker so background/overlay frames stay at 1 Hz.
+                        // Masked overlays keep the native sweep. Only actual rendering failure
+                        // should start the GPUI ticker, never a drag or an appearance sweep.
                         // `needs_fallback_ticker` is updated only here (never reset during render)
                         // so steady states like an overlapping tooltip never loop animation frames.
                         let suppressed = crate::window::native_layers::SUPPORTED
-                            && (!allow_native
-                                || !settled
-                                || paint_native.read(cx).overlay_blocked(bounds));
+                            && (!allow_native || !settled);
                         let need_ticker = reconcile_fallback_ticker(
                             &needs_fallback_ticker,
                             painted_native,

@@ -136,7 +136,8 @@ pub struct PlayheadApp {
 impl PlayheadApp {
     pub fn new(paths: DataPaths, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let latest_frame = Rc::new(Cell::new(Some(frame::frame_of(window.window_bounds()))));
-        let sidebar_width = RuntimeState::load(&paths.native_runtime())
+        let runtime = RuntimeState::load(&paths.native_runtime());
+        let sidebar_width = runtime
             .sidebar_width
             .map(|w| w as f32)
             .unwrap_or(theme::SIDEBAR_COLUMN)
@@ -385,7 +386,22 @@ impl PlayheadApp {
             _subscriptions: subscriptions,
         };
         app.maybe_show_post_update_changelog(window, cx);
+        if runtime.mini_player
+            && app.views.is_ok()
+            && app.onboarding.is_none()
+            && app.dialogs.is_empty()
+        {
+            // GPUI must have installed the window's resize handler before shrinking it.
+            cx.defer_in(window, |app, window, cx| {
+                app.set_mini_player(true, false, window, cx);
+                cx.notify();
+            });
+        }
         app
+    }
+
+    pub(crate) fn full_window_frame(&self) -> Rc<Cell<Option<WindowState>>> {
+        self.latest_frame.clone()
     }
 
     fn save_sidebar_width(&self) {
@@ -483,6 +499,8 @@ impl PlayheadApp {
                         canvas(
                             |_, _, _| {},
                             move |_, _, window, cx| {
+                                #[cfg(target_os = "macos")]
+                                native_host.read(cx).paint_sidebar_selection(window);
                                 let Some(geom) = queue_bars.get() else {
                                     return;
                                 };
@@ -612,7 +630,11 @@ impl PlayheadApp {
                             .into_any_element()
                     }
                 };
-                let player_el = if !self.dialogs.is_empty() && self.transparency_preview.is_none() {
+                // A moving waveform must claim its layer and update the mask as dialogs move.
+                let player_el = if !self.dialogs.is_empty()
+                    && self.transparency_preview.is_none()
+                    && !(frame::native_layers::SUPPORTED && views.playback.read(cx).is_playing())
+                {
                     let h = views.player.read(cx).measured_height();
                     if h > 0.0 {
                         AnyView::from(views.player.clone())
@@ -700,8 +722,25 @@ impl Render for PlayheadApp {
             }
         }
         let native_host = frame::native_layers::host(window, cx);
-        native_host.update(cx, |host, _| {
+        native_host.update(cx, |host, _cx| {
             host.begin_frame(overlays_clear && self.dialogs.is_empty());
+            #[cfg(target_os = "macos")]
+            if !host.allowed()
+                && !self.mini_player
+                && self.onboarding.is_none()
+                && !_cx.has_active_drag()
+                && self.views.as_ref().is_ok_and(|views| {
+                    views.playback.read(_cx).is_playing()
+                        && !views.sound_dock.read(_cx).is_floating_open()
+                })
+            {
+                let scrims = if self.transparency_preview.is_some() {
+                    0
+                } else {
+                    self.dialogs.len()
+                };
+                host.allow_masked_waveform((1.0 - theme::scrim().a).powi(scrims as i32));
+            }
             host.set_mounted_scopes(mounted_scopes);
             // Settings owns its own hoverable rows, pill and fade above the occluding backdrop.
             if settings_open {

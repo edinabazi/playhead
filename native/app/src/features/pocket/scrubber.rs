@@ -10,9 +10,12 @@ use gpui_kit::{
     IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce,
     Styled, Window,
 };
+use playhead_model::marker_range::MarkerRange;
+use playhead_model::playback_loop::PlaybackLoop;
 use playhead_model::waveform::Waveform;
 
 use crate::features::player::waveform::{ScrubPreview, ScrubThrottle};
+use crate::features::player::{loop_region, markers::MarkerLayer};
 use crate::stores::PlaybackStore;
 use crate::theme;
 use crate::window::native_layers::{NativeLayerHost, WaveformLayerSpec};
@@ -27,6 +30,9 @@ const DOT: f32 = 9.0;
 #[derive(IntoElement)]
 pub struct Scrubber {
     pub waveform: Option<Arc<Waveform>>,
+    pub markers: Option<Entity<MarkerLayer>>,
+    pub marker_range: Option<MarkerRange>,
+    pub section: Option<PlaybackLoop>,
     pub progress: f32,
     pub position: f64,
     pub duration: f64,
@@ -42,7 +48,14 @@ pub struct Scrubber {
     pub playback: Entity<PlaybackStore>,
 }
 
-fn paint_bars(bounds: Bounds<Pixels>, waveform: &Waveform, progress: f32, window: &mut Window) {
+fn paint_bars(
+    bounds: Bounds<Pixels>,
+    waveform: &Waveform,
+    progress: f32,
+    duration: f64,
+    marker_range: Option<MarkerRange>,
+    window: &mut Window,
+) {
     let width = f32::from(bounds.size.width).max(BAR);
     let height = f32::from(bounds.size.height);
     let (left, top) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
@@ -52,11 +65,15 @@ fn paint_bars(bounds: Bounds<Pixels>, waveform: &Waveform, progress: f32, window
     for (index, &peak) in waveform.columns_cached(count).iter().enumerate() {
         let offset = index as f32 * (BAR + GAP);
         let half = (peak * (height / 2.0 - 1.0)).max(1.0);
-        let color = if offset + BAR / 2.0 < played {
+        let mut color = if offset + BAR / 2.0 < played {
             theme::ink()
         } else {
             theme::line_strong()
         };
+        let time = f64::from((offset + BAR / 2.0) / width) * duration;
+        if marker_range.is_some_and(|range| range.is_skipped(time)) {
+            color.a *= 0.35;
+        }
         window.paint_quad(
             fill(
                 Bounds::new(
@@ -124,6 +141,8 @@ impl RenderOnce for Scrubber {
         let bounds = Rc::new(Cell::new(Bounds::default()));
         let (paint_at, down_at) = (bounds.clone(), bounds);
         let (progress, enabled) = (self.progress, self.enabled);
+        let marker_range = self.marker_range;
+        let section = self.section;
         let waveform = self.waveform.filter(|waveform| !waveform.is_empty());
         let (down_scrub, move_scrub, up_scrub) =
             (self.scrub.clone(), self.scrub.clone(), self.scrub);
@@ -146,8 +165,7 @@ impl RenderOnce for Scrubber {
             self.native_host.clone(),
             self.native_host,
         );
-        let (down_throttle, move_throttle) =
-            (self.scrub_throttle.clone(), self.scrub_throttle);
+        let (down_throttle, move_throttle) = (self.scrub_throttle.clone(), self.scrub_throttle);
         div()
             .id("pocket-scrubber")
             .relative()
@@ -171,8 +189,8 @@ impl RenderOnce for Scrubber {
                                         advancing,
                                         playing,
                                         scrubbing,
-                                        marker_range: None,
-                                        loop_section: None,
+                                        marker_range,
+                                        loop_section: section,
                                         ink: theme::ink(),
                                         unplayed: theme::line_strong(),
                                         brand: theme::brand(),
@@ -189,9 +207,14 @@ impl RenderOnce for Scrubber {
                         };
                         if !painted_native {
                             match (&waveform, enabled) {
-                                (Some(waveform), true) => {
-                                    paint_bars(bounds, waveform, progress, window)
-                                }
+                                (Some(waveform), true) => paint_bars(
+                                    bounds,
+                                    waveform,
+                                    progress,
+                                    duration,
+                                    marker_range,
+                                    window,
+                                ),
                                 _ => paint_line(bounds, progress, enabled, window),
                             }
                         }
@@ -256,9 +279,8 @@ impl RenderOnce for Scrubber {
                             if let Some(preview) = prev {
                                 if preview.track_id == up_track_id {
                                     let at = fraction(bounds, event.position.x);
-                                    up_playback.update(cx, |playback, cx| {
-                                        playback.seek_fraction(at, cx)
-                                    });
+                                    up_playback
+                                        .update(cx, |playback, cx| playback.seek_fraction(at, cx));
                                 }
                             }
                         });
@@ -266,6 +288,8 @@ impl RenderOnce for Scrubber {
                 )
                 .size_full(),
             )
+            .children(section.map(|section| loop_region::band(section, duration)))
+            .children(self.markers)
             .when(enabled, |strip| {
                 strip
                     .cursor_pointer()
