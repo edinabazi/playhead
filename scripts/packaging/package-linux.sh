@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Packages Playhead on Linux into, for x86_64 (the names 0.4 shipped, which its updater looks for):
-#   - Playhead-linux-x86_64.AppImage (for 0.4 AppImageUpdater + 1.x self-update)
+#   - Playhead-linux-x86_64.AppImage (for 0.4 AppImageUpdater + 1.x self-update), and its .zsync
+#     for AppImageUpdate and the AppImage managers that use it (needs zsyncmake)
 #   - Playhead-linux-amd64.deb
 #   - Playhead-linux-x64.tar.gz
 # and for aarch64: Playhead-linux-aarch64.AppImage, Playhead-linux-arm64.deb, Playhead-linux-arm64.tar.gz.
@@ -33,6 +34,7 @@ case "$ARCH" in
   *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
 esac
 
+GITHUB_REPO="edinabazi/playhead"
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
@@ -58,6 +60,14 @@ Categories=AudioVideo;Audio;Player;
 MimeType=x-scheme-handler/playhead;audio/mpeg;audio/flac;audio/x-flac;audio/wav;audio/x-wav;audio/mp4;audio/x-m4a;audio/aac;audio/ogg;audio/opus;audio/x-opus+ogg;audio/aiff;audio/x-aiff;audio/x-dsf;audio/x-dff;
 StartupWMClass=playhead
 DESKTOP
+# AppImage managers read these to name the app, tell its version and find newer ones (#123).
+cat >> "$APPDIR/playhead.desktop" <<DESKTOP
+X-AppImage-Name=Playhead
+X-AppImage-Version=${VERSION}
+X-AppImage-Arch=${APPIMAGE_ARCH}
+X-AppImage-Homepage=https://github.com/${GITHUB_REPO}
+X-AppImage-UpdateURL=https://github.com/${GITHUB_REPO}
+DESKTOP
 cp "$APPDIR/playhead.desktop" "$APPDIR/usr/share/applications/playhead.desktop"
 
 cat > "$APPDIR/AppRun" <<'APPRUN'
@@ -74,9 +84,21 @@ curl -fsSL -o "$APPIMAGETOOL" \
   "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$(uname -m).AppImage"
 chmod +x "$APPIMAGETOOL"
 
-APPIMAGE_OUT="$OUT_DIR/Playhead-linux-${APPIMAGE_ARCH}.AppImage"
-rm -f "$APPIMAGE_OUT"
-ARCH="$APPIMAGE_ARCH" "$APPIMAGETOOL" --appimage-extract-and-run "$APPDIR" "$APPIMAGE_OUT"
+APPIMAGE_NAME="Playhead-linux-${APPIMAGE_ARCH}.AppImage"
+APPIMAGE_OUT="$OUT_DIR/$APPIMAGE_NAME"
+rm -f "$APPIMAGE_OUT" "$APPIMAGE_OUT.zsync"
+# The update information goes into the AppImage. With it, appimagetool also runs zsyncmake, which
+# writes the .zsync into the current folder; without zsyncmake it only warns, hence the check.
+(
+  cd "$OUT_DIR"
+  ARCH="$APPIMAGE_ARCH" "$APPIMAGETOOL" --appimage-extract-and-run \
+    --updateinformation "gh-releases-zsync|${GITHUB_REPO/\//|}|latest|$APPIMAGE_NAME.zsync" \
+    "$APPDIR" "$APPIMAGE_NAME"
+)
+if [[ ! -f "$APPIMAGE_OUT.zsync" ]]; then
+  echo "No $APPIMAGE_NAME.zsync was made: install zsync (zsyncmake)." >&2
+  exit 1
+fi
 chmod +x "$APPIMAGE_OUT"
 
 # --- 2. .deb ---
@@ -125,4 +147,4 @@ TAR_OUT="$OUT_DIR/Playhead-linux-${TAR_ARCH}.tar.gz"
 rm -f "$TAR_OUT"
 tar -czf "$TAR_OUT" -C "$WORK_DIR" "Playhead-${VERSION}-linux-${TAR_ARCH}"
 
-echo "Packaged Linux: $APPIMAGE_OUT, $DEB_OUT, $TAR_OUT"
+echo "Packaged Linux: $APPIMAGE_OUT, $APPIMAGE_OUT.zsync, $DEB_OUT, $TAR_OUT"

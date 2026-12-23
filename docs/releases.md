@@ -61,9 +61,9 @@ GitHub creates the tag when you publish the draft with all the files in place.
 | --- | --- | --- |
 | macOS arm64 and x64 | Signed and notarized ZIP and DMG for each architecture | `latest-mac.yml` |
 | Windows x64 | NSIS installer and portable ZIP | `latest.yml` |
-| Linux x86_64 and aarch64 | AppImage, Debian package and tarball for each architecture | `latest-linux.yml` |
+| Linux x86_64 and aarch64 | AppImage (with a `.zsync` for AppImageUpdate), Debian package and tarball for each architecture | `latest-linux.yml` |
 
-A full stable draft has 12 packages and three manifests. A prerelease such as `1.1.0-beta.1`
+A full stable draft has 12 packages, two `.zsync` files and three manifests. A prerelease such as `1.1.0-beta.1`
 also includes channel copies (`beta-mac.yml`, `beta.yml`, `beta-linux.yml`). Keep the filenames,
 the Windows installer identity and the Linux x86_64 entries first in the Linux manifest for
 0.4 updater compatibility. The [manifest generator](../scripts/packaging/generate-manifest.mjs)
