@@ -64,6 +64,10 @@ fn main() {
         // Let Settings lay out Open at login on its first frame.
         platform::login_item::refresh(None, cx);
         platform::about::set_dock_icon();
+        // Before the window: opening it builds the app, which connects its player to the tray.
+        // Installed after, the tray never got it, and Mini Player only revealed the window (#121).
+        #[cfg(target_os = "windows")]
+        platform::tray::install(cx);
         let options = window::window_options(&paths, cx);
         let paths = paths.clone();
         let paths_on_close = paths.clone();
@@ -83,8 +87,6 @@ fn main() {
                 !platform::menu::close_keeps_running()
             });
         });
-        #[cfg(target_os = "windows")]
-        platform::tray::install(cx);
         // Keep the single-instance lock alive for the app lifetime and reveal the main window
         // whenever a second instance forwards a launch or `playhead://` deep link.
         cx.spawn(async move |cx| {
