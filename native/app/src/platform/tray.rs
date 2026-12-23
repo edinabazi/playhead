@@ -27,6 +27,8 @@ const MINI_PLAYER: &str = "mini-player";
 const QUIT: &str = "quit";
 /// Windows draws tray icons at 16 px (32 px on 2x displays); the 1024 px icon is scaled once.
 const ICON_SIZE: u32 = 32;
+/// The margin macOS icons keep, in the 1024 px icon. Windows icons fill their square (#122).
+const ICON_MARGIN: u32 = 95;
 
 /// Switches the main window to the mini player and back.
 type ToggleMini = Rc<dyn Fn(&mut App)>;
@@ -197,7 +199,10 @@ fn build() -> Result<Tray, String> {
 fn icon() -> Result<Icon, String> {
     let png = include_bytes!("../../../../resources/playhead-icon.png");
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
-        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    let side = image.width() - ICON_MARGIN * 2;
+    let image = image
+        .crop_imm(ICON_MARGIN, ICON_MARGIN, side, side)
         .resize(ICON_SIZE, ICON_SIZE, FilterType::Lanczos3)
         .into_rgba8();
     let (width, height) = image.dimensions();
