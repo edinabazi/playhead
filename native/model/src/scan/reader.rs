@@ -636,6 +636,13 @@ mod tests {
             },
         )
         .unwrap();
+        // Both writes can land in one clock tick and keep the size, so date the edit clearly later.
+        std::fs::File::options()
+            .write(true)
+            .open(&song)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(2))
+            .unwrap();
 
         let existing: HashMap<String, LibraryTrack> = first
             .tracks
