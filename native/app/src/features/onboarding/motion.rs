@@ -13,7 +13,16 @@ pub struct Clock {
     pub reduced: bool,
 }
 
+/// By when every step's entrance has finished, the counting numbers of the upgrade's welcome last.
+const ENTRANCE: f32 = 3.0;
+
 impl Clock {
+    /// Whether the step is still coming in and needs every frame. Onboarding used to ask for
+    /// them for as long as it was open. What moves after that asks for itself (`mark::busy`).
+    pub fn entering(&self) -> bool {
+        !self.reduced && self.t < ENTRANCE
+    }
+
     /// How far along (0 to 1) something is that starts `delay` into the step and takes `length`.
     pub fn at(&self, delay: f32, length: f32) -> f32 {
         if self.reduced {
@@ -35,7 +44,6 @@ impl Clock {
 pub fn ease_out(p: f32) -> f32 {
     1.0 - (1.0 - p).powi(3)
 }
-
 
 /// Fades in while rising 16px, starting `delay` into the step.
 pub fn rise(clock: Clock, delay: f32, child: impl IntoElement) -> Div {

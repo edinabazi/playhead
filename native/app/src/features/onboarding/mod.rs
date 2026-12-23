@@ -246,7 +246,7 @@ impl Render for Onboarding {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let skippable = self.flow == Flow::Upgrade;
         let clock = self.clock(cx);
-        if !clock.reduced {
+        if clock.entering() {
             window.request_animation_frame();
         }
         div()
