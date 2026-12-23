@@ -30,7 +30,7 @@ use playhead_model::paths::DataPaths;
 use playhead_model::runtime::RuntimeState;
 use playhead_model::window_state::WindowState;
 
-use crate::features::library::{detail_header, LibraryBrowser};
+use crate::features::library::{DetailHeader, LibraryBrowser};
 use crate::features::lyrics::LyricsPanel;
 use crate::features::player::{Player, SoundDock};
 use crate::features::pocket::{Layout as PocketLayout, PocketPlayer};
@@ -78,6 +78,7 @@ struct Views {
     sidebar: Entity<Sidebar>,
     tracks: Entity<TrackList>,
     browser: Entity<LibraryBrowser>,
+    detail_header: Entity<DetailHeader>,
     playback: Entity<PlaybackStore>,
     player: Entity<Player>,
     /// The mini player's contents.
@@ -163,6 +164,7 @@ impl PlayheadApp {
                     cx.new(|cx| AnalysisQueue::new(library.clone(), track_store.clone(), cx));
                 let tracks = cx.new(|cx| TrackList::new(track_store, cx));
                 let browser = cx.new(|cx| LibraryBrowser::new(library.clone(), cx));
+                let detail_header = cx.new(|cx| DetailHeader::new(library.clone(), cx));
                 let health = cx.new(|cx| HealthStore::new(library.clone(), analysis.clone(), cx));
                 let playback =
                     cx.new(|cx| PlaybackStore::new(library.clone(), integrations.clone(), cx));
@@ -331,6 +333,7 @@ impl PlayheadApp {
                     sidebar,
                     tracks,
                     browser,
+                    detail_header,
                     playback,
                     player,
                     pocket,
@@ -575,7 +578,7 @@ impl PlayheadApp {
                             .flex_col()
                             .flex_1()
                             .min_h_0()
-                            .children(detail_header(&views.library, cx))
+                            .child(views.detail_header.clone())
                             .child(
                                 div()
                                     .relative()
