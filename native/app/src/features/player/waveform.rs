@@ -357,19 +357,36 @@ fn paint_cached_bars(params: CachedBarsPaint<'_>, window: &mut Window) -> Option
     Some(split_x)
 }
 
-fn paint_cursor(bounds: Bounds<Pixels>, progress: f32, window: &mut Window) {
+fn paint_cursor(bounds: Bounds<Pixels>, progress: f32, color: Hsla, window: &mut Window) {
     let width = f32::from(bounds.size.width);
     let cursor = (progress * width).min(width - CURSOR_WIDTH).max(0.0);
-    window.paint_quad(
-        fill(
+    let left = f32::from(bounds.origin.x) + cursor;
+    for (x, width, coverage) in soft_columns(left, CURSOR_WIDTH, window.scale_factor()) {
+        window.paint_quad(fill(
             Bounds::new(
-                point(px(f32::from(bounds.origin.x) + cursor), bounds.origin.y),
-                size(px(CURSOR_WIDTH), bounds.size.height),
+                point(px(x), bounds.origin.y),
+                size(px(width), bounds.size.height),
             ),
-            theme::brand(),
-        )
-        .corner_radii(px(BAR_RADIUS)),
-    );
+            color.opacity(coverage),
+        ));
+    }
+}
+
+/// A `width` wide line at `left` as whole device pixels: its solid middle, and the pixels it only
+/// partly covers on either side, each as `(x, width, coverage)`. GPUI rounds a box to whole
+/// pixels, so the playhead used to stand still and then jump one, a few times a second (#120).
+/// Handing its edges over a little at a time makes it glide instead.
+fn soft_columns(left: f32, width: f32, scale: f32) -> impl Iterator<Item = (f32, f32, f32)> {
+    let (start, end) = (left * scale, (left + width) * scale);
+    let (solid_start, solid_end) = (start.ceil(), end.floor());
+    [
+        (solid_start - 1.0, 1.0, solid_start - start),
+        (solid_start, solid_end - solid_start, 1.0),
+        (solid_end, 1.0, end - solid_end),
+    ]
+    .into_iter()
+    .filter(|(_, width, coverage)| *width > 0.0 && *coverage > 1e-3)
+    .map(move |(x, width, coverage)| (x / scale, width / scale, coverage))
 }
 
 /// `front` is where a new waveform's sweep has reached (`sweep::front`): columns it has passed
@@ -432,16 +449,7 @@ fn paint_bars(
     if shown <= 0.0 {
         return;
     }
-    window.paint_quad(
-        fill(
-            Bounds::new(
-                point(px(f32::from(bounds.origin.x) + cursor), bounds.origin.y),
-                size(px(CURSOR_WIDTH), bounds.size.height),
-            ),
-            theme::brand().opacity(shown),
-        )
-        .corner_radii(px(BAR_RADIUS)),
-    );
+    paint_cursor(bounds, progress, theme::brand().opacity(shown), window);
 }
 
 /// Updates the shared fallback-ticker requirement from the actual painted result and returns
@@ -608,7 +616,7 @@ impl RenderOnce for WaveformStrip {
                                 window,
                             );
                         } else if !painted_native {
-                            paint_cursor(bounds, progress, window);
+                            paint_cursor(bounds, progress, theme::brand(), window);
                         }
                         let move_drag = move_drag.clone();
                         let move_scrub = move_scrub.clone();
@@ -729,5 +737,28 @@ impl RenderOnce for WaveformStrip {
                 }
             })
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::soft_columns;
+
+    #[test]
+    fn the_playhead_glides_between_pixels() {
+        // On a pixel it is the crisp two-pixel line it always was.
+        let still: Vec<_> = soft_columns(10.0, 2.0, 1.0).collect();
+        assert_eq!(still, [(10.0, 2.0, 1.0)]);
+        // A quarter of the way to the next, a quarter of its light has moved over.
+        let moved: Vec<_> = soft_columns(10.25, 2.0, 1.0).collect();
+        assert_eq!(moved, [(10.0, 1.0, 0.75), (11.0, 1.0, 1.0), (12.0, 1.0, 0.25)]);
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for step in 0..40 {
+                let light: f32 = soft_columns(10.0 + step as f32 * 0.07, 2.0, scale)
+                    .map(|(_, width, coverage)| width * coverage)
+                    .sum();
+                assert!((light - 2.0).abs() < 1e-3);
+            }
+        }
     }
 }
