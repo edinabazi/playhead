@@ -334,7 +334,6 @@ impl Render for MetadataDialog {
             .items_center()
             .justify_center()
             .px(px(theme::SPACE_8))
-            .bg(theme::scrim())
             .occlude()
             .when(!exiting, |backdrop| {
                 backdrop.on_mouse_down(
@@ -344,6 +343,6 @@ impl Render for MetadataDialog {
             })
             .child(dialog_motion::panel_motion(panel, dialog, exiting, cx))
             .children(confirm);
-        deferred(dialog_motion::overlay_motion(backdrop, dialog, exiting, cx)).with_priority(2)
+        deferred(dialog_motion::overlay_motion(backdrop, dialog, exiting, false, cx)).with_priority(2)
     }
 }

@@ -24,6 +24,13 @@ pub fn bars_time(_window: &Window, cx: &App) -> Option<f64> {
     (!super::motion::reduced(cx)).then(super::motion::now)
 }
 
+/// The time for bars that the window's native layers normally draw. Where those exist, GPUI only
+/// steps in for bars that an overlay covers, and nothing redraws them on a beat: moving them on
+/// whatever frame comes by made them stutter (#118), so they rest.
+pub fn stand_in_time(window: &Window, cx: &App) -> Option<f64> {
+    bars_time(window, cx).filter(|_| !crate::window::native_layers::SUPPORTED)
+}
+
 fn paint_bars_with(
     bounds: Bounds<Pixels>,
     heights: [f32; 4],

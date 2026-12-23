@@ -524,7 +524,7 @@ impl PlayheadApp {
                                     });
                                 if !used_native {
                                     let time =
-                                        crate::widgets::now_playing::bars_time(window, cx);
+                                        crate::widgets::now_playing::stand_in_time(window, cx);
                                     window.with_content_mask(
                                         Some(ContentMask { bounds: mask }),
                                         |window| {
@@ -612,7 +612,7 @@ impl PlayheadApp {
                                                     });
                                                 if !used_native {
                                                     let time =
-                                                        crate::widgets::now_playing::bars_time(
+                                                        crate::widgets::now_playing::stand_in_time(
                                                             window, cx,
                                                         );
                                                     window.with_content_mask(
@@ -737,12 +737,7 @@ impl Render for PlayheadApp {
                         && !views.sound_dock.read(_cx).is_floating_open()
                 })
             {
-                let scrims = if self.transparency_preview.is_some() {
-                    0
-                } else {
-                    self.dialogs.len()
-                };
-                host.allow_masked_waveform((1.0 - theme::scrim().a).powi(scrims as i32));
+                host.allow_masked_playback();
             }
             host.set_mounted_scopes(mounted_scopes);
             // Settings owns its own hoverable rows, pill and fade above the occluding backdrop.

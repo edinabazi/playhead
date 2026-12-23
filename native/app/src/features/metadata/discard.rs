@@ -44,7 +44,6 @@ impl MetadataDialog {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(theme::scrim())
                 .occlude()
                 .on_mouse_down(
                     MouseButton::Left,
@@ -56,6 +55,7 @@ impl MetadataDialog {
                 )
                 .child(dialog_motion::panel_motion(card, dialog, false, cx)),
             dialog,
+            false,
             false,
             cx,
         ))

@@ -478,7 +478,6 @@ impl Render for SettingsDialog {
             .items_center()
             .justify_center()
             .px(px(theme::SPACE_7))
-            .when(!previewing, |backdrop| backdrop.bg(theme::scrim()))
             .occlude()
             .when(!exiting, |backdrop| {
                 backdrop.on_mouse_down(
@@ -487,6 +486,9 @@ impl Render for SettingsDialog {
                 )
             })
             .child(dialog_motion::panel_motion(panel, dialog, exiting, cx));
-        deferred(dialog_motion::overlay_motion(backdrop, dialog, exiting, cx)).with_priority(2)
+        deferred(dialog_motion::overlay_motion(
+            backdrop, dialog, exiting, previewing, cx,
+        ))
+        .with_priority(2)
     }
 }

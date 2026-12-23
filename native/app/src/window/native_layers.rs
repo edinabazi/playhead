@@ -160,7 +160,7 @@ impl BarsSlot {
 
 #[cfg(target_os = "macos")]
 pub use mac::{
-    begin_hover_scope, control_hover, control_hover_line, overlay_occluder, row_hover,
+    begin_hover_scope, control_hover, control_hover_line, overlay_occluder, row_hover, scrim,
     waveform_cutout, NativeLayerHost, SUPPORTED,
 };
 
@@ -363,6 +363,20 @@ mod mac {
         bar_radius_bits: u32,
     }
 
+    impl WaveformImageKey {
+        /// Whether only the colours differ.
+        fn same_shape(&self, other: &Self) -> bool {
+            let (ink, unplayed, brand) = (other.ink, other.unplayed, other.brand);
+            let recoloured = Self {
+                ink,
+                unplayed,
+                brand,
+                ..self.clone()
+            };
+            recoloured == *other
+        }
+    }
+
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     struct LocalCutout {
         x0: i32,
@@ -429,6 +443,8 @@ mod mac {
         bars: [Retained<CALayer>; 4],
         heights: [f32; 4],
         brand_bgra: Option<[u8; 4]>,
+        mask: Option<Retained<CALayer>>,
+        mask_key: Option<WaveformMaskKey>,
         visible: bool,
         animating: bool,
     }
@@ -506,6 +522,18 @@ mod mac {
         )
         .absolute()
         .inset_0()
+        .into_any_element()
+    }
+
+    /// Placed in a dialog's scrim: dims the playback layers, which draw above GPUI's window, as
+    /// much as the scrim dims the window. `alpha` is the scrim's strength in this frame.
+    pub fn scrim(alpha: f32) -> AnyElement {
+        canvas(
+            move |_, window, cx| host(window, cx).update(cx, |h, _| h.add_scrim(alpha)),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
         .into_any_element()
     }
 
@@ -846,7 +874,10 @@ mod mac {
         settings_fade: Option<SettingsFadeLayer>,
         frame_gen: u64,
         allow_native: bool,
-        waveform_opacity: Option<f32>,
+        /// Overlays are up, but the playback layers may run on with the overlays masked out.
+        masked: bool,
+        /// How much light the scrims over the playback layers let through.
+        light: f32,
         occluders: Vec<Bounds<Pixels>>,
         waveform_cutouts: Vec<WaveformCutout>,
         waveform: Option<WaveformLayers>,
@@ -873,7 +904,8 @@ mod mac {
                 settings_fade: None,
                 frame_gen: 0,
                 allow_native: true,
-                waveform_opacity: None,
+                masked: false,
+                light: 1.0,
                 occluders: Vec::new(),
                 waveform_cutouts: Vec::new(),
                 waveform: None,
@@ -1332,7 +1364,8 @@ mod mac {
             self.waveform_cutouts.clear();
             self.backing_layer = None;
             self.allow_native = allow_native;
-            self.waveform_opacity = None;
+            self.masked = false;
+            self.light = 1.0;
             self.allow_hover = allow_native;
             self.allow_settings = false;
             if !self.allowed() {
@@ -1340,13 +1373,31 @@ mod mac {
             }
         }
 
-        /// Only the main waveform has a complete Metal backing under the masked areas.
-        pub fn allow_masked_waveform(&mut self, opacity: f32) {
-            self.waveform_opacity = Some(opacity);
+        /// Keeps the waveform and the now-playing bars running while overlays are up, with the
+        /// overlays masked out of them (#118).
+        pub fn allow_masked_playback(&mut self) {
+            self.masked = true;
+        }
+
+        fn add_scrim(&mut self, alpha: f32) {
+            self.light *= 1.0 - alpha.clamp(0.0, 1.0);
+        }
+
+        /// `color` as it looks through the scrims. Fading the layers instead would let the
+        /// window's own drawing show through them, like the unplayed bars under the played ones.
+        fn through_scrims(&self, color: Hsla) -> Hsla {
+            if self.light >= 1.0 {
+                return color;
+            }
+            let scrim = Hsla {
+                a: color.a,
+                ..theme::scrim()
+            };
+            crate::widgets::motion::mix(scrim, color, self.light)
         }
 
         pub fn waveform_allowed(&self) -> bool {
-            self.allowed() || self.waveform_opacity.is_some()
+            self.allowed() || self.masked
         }
 
         pub fn allowed(&self) -> bool {
@@ -1380,24 +1431,16 @@ mod mac {
         }
 
         fn hide_non_waveform_layers(&mut self) {
-            // The waveform may still claim this frame with an overlay mask. Defer its
-            // visibility decision to end_frame so we don't restart a running sweep.
-            let hide_bars = self.bars.iter().any(|b| b.as_ref().is_some_and(|b| b.visible));
+            // The waveform and the bars may still claim this frame with an overlay mask. Defer
+            // their visibility to end_frame so we don't restart a running animation.
             let hide_levels = self.levels.as_ref().is_some_and(|l| l.visible);
             let hide_sidebar_pill = self.pills[PillSlot::Sidebar as usize]
                 .as_ref()
                 .is_some_and(|p| p.visible);
-            if !hide_bars && !hide_levels && !hide_sidebar_pill {
+            if !hide_levels && !hide_sidebar_pill {
                 return;
             }
             with_no_actions(|| {
-                if hide_bars {
-                    for bars in self.bars.iter_mut().flatten() {
-                        if bars.visible {
-                            bars.hide();
-                        }
-                    }
-                }
                 if hide_levels {
                     if let Some(levels) = self.levels.as_mut() {
                         levels.hide();
@@ -1413,20 +1456,21 @@ mod mac {
 
         pub fn end_frame(&mut self) {
             let allowed = self.allowed();
+            let playback = self.waveform_allowed();
             let hide_wf = self
                 .waveform
                 .as_ref()
                 .is_some_and(|w| {
                     w.visible
-                        && (!self.waveform_allowed() || self.waveform_claimed_gen != self.frame_gen)
+                        && (!playback || self.waveform_claimed_gen != self.frame_gen)
                 });
             let hide_bars = [
                 self.bars[0]
                     .as_ref()
-                    .is_some_and(|b| b.visible && (!allowed || self.bars_claimed_gen[0] != self.frame_gen)),
+                    .is_some_and(|b| b.visible && (!playback || self.bars_claimed_gen[0] != self.frame_gen)),
                 self.bars[1]
                     .as_ref()
-                    .is_some_and(|b| b.visible && (!allowed || self.bars_claimed_gen[1] != self.frame_gen)),
+                    .is_some_and(|b| b.visible && (!playback || self.bars_claimed_gen[1] != self.frame_gen)),
             ];
             let hide_levels = self
                 .levels
@@ -1520,13 +1564,15 @@ mod mac {
             let Some(parent_layer) = gpui_backing_layer(window) else {
                 return false;
             };
+            let [ink, unplayed, brand] =
+                [spec.ink, spec.unplayed, spec.brand].map(|color| self.through_scrims(color));
             let wf = self
                 .waveform
                 .get_or_insert_with(|| WaveformLayers::attach(&parent_layer));
 
-            let ink_bgra = hsla_to_bgra(spec.ink);
-            let unplayed_bgra = hsla_to_bgra(spec.unplayed);
-            let brand_bgra = hsla_to_bgra(spec.brand);
+            let ink_bgra = hsla_to_bgra(ink);
+            let unplayed_bgra = hsla_to_bgra(unplayed);
+            let brand_bgra = hsla_to_bgra(brand);
             let image_key = WaveformImageKey {
                 track_id: spec.track_id.map(str::to_string),
                 waveform_ptr: Arc::as_ptr(spec.waveform) as usize,
@@ -1546,6 +1592,8 @@ mod mac {
             };
 
             let needs_images = wf.image_key.as_ref() != Some(&image_key);
+            // Dimming under a scrim recolours the same bars, and must not restart the sweep.
+            let new_shape = !wf.image_key.as_ref().is_some_and(|old| old.same_shape(&image_key));
             let new_images = if needs_images {
                 let Some(imgs) = rasterize_waveform_cgimages(
                     spec.waveform,
@@ -1563,22 +1611,8 @@ mod mac {
                 None
             };
 
-            let w_px = (width * spec.scale).round().max(1.0) as u32;
-            let h_px = (height * spec.scale).round().max(1.0) as u32;
-            let parent_flipped = parent_layer.isGeometryFlipped();
-            let local_cutouts = collect_local_cutouts(
-                &self.waveform_cutouts,
-                spec.bounds,
-                spec.scale,
-                w_px,
-                h_px,
-            );
-            let next_mask_key = (!local_cutouts.is_empty()).then_some(WaveformMaskKey {
-                w_px,
-                h_px,
-                flip_y: parent_flipped,
-                cutouts: local_cutouts,
-            });
+            let next_mask_key =
+                mask_key(&self.waveform_cutouts, spec.bounds, spec.scale, &parent_layer);
             let new_mask = if wf.mask_key != next_mask_key {
                 match next_mask_key.as_ref() {
                     Some(key) => {
@@ -1602,12 +1636,11 @@ mod mac {
 
             with_no_actions(|| {
                 wf.root.setFrame(root_rect);
-                wf.root.setOpacity(self.waveform_opacity.unwrap_or(1.0));
                 wf.root.setCornerRadius(CGFloat::from(spec.corner_radius));
                 wf.root.setHidden(false);
                 wf.visible = true;
 
-                if size_changed || new_images.is_some() {
+                if size_changed || new_shape {
                     wf.width = width_f64;
                     wf.height = height_f64;
                     wf.cursor_width = cursor_w;
@@ -1662,7 +1695,7 @@ mod mac {
                     }
                 }
                 if wf.brand_bgra != Some(brand_bgra) {
-                    let color = hsla_to_cgcolor(spec.brand);
+                    let color = hsla_to_cgcolor(brand);
                     wf.cursor.setBackgroundColor(Some(&color));
                     wf.cursor.setCornerRadius(CGFloat::from(spec.bar_radius));
                     wf.brand_bgra = Some(brand_bgra);
@@ -1740,7 +1773,10 @@ mod mac {
         ) -> bool {
             let idx = which as usize;
             let visible_rect = slot.intersect(&clip);
-            if !self.allows_layer(visible_rect) {
+            let covered = self.waveform_cutouts.iter().any(|cutout| {
+                cutout.bounds.intersect(&visible_rect) == visible_rect
+            });
+            if !self.waveform_allowed() || covered || self.is_occluded(visible_rect) {
                 if self.bars[idx].as_ref().is_some_and(|b| b.visible) {
                     with_no_actions(|| {
                         if let Some(bars) = self.bars[idx].as_mut() {
@@ -1756,6 +1792,9 @@ mod mac {
             let Some(parent_layer) = gpui_backing_layer(window) else {
                 return false;
             };
+            let brand = self.through_scrims(brand);
+            let scale = window.scale_factor();
+            let mask_key = mask_key(&self.waveform_cutouts, slot, scale, &parent_layer);
             let bars = self.bars[idx]
                 .get_or_insert_with(|| BarsLayers::attach(&parent_layer, which.heights()));
 
@@ -1777,6 +1816,7 @@ mod mac {
                 bars.slot.setFrame(rel_slot);
                 bars.clip.setHidden(false);
                 bars.visible = true;
+                bars.set_mask(mask_key);
 
                 if bars.brand_bgra != Some(brand_bgra) {
                     let color = hsla_to_cgcolor(brand);
@@ -2062,9 +2102,36 @@ mod mac {
                 bars,
                 heights,
                 brand_bgra: None,
+                mask: None,
+                mask_key: None,
                 visible: false,
                 animating: false,
             }
+        }
+
+        /// Cuts the overlays in `key` out of the bars.
+        fn set_mask(&mut self, key: Option<WaveformMaskKey>) {
+            if self.mask_key == key {
+                return;
+            }
+            match key.as_ref().and_then(rasterize_mask_cgimage) {
+                Some(image) => {
+                    let mask = self.mask.get_or_insert_with(CALayer::new);
+                    let bounds = self.slot.bounds();
+                    mask.setFrame(CGRect::new(CGPoint::new(0.0, 0.0), bounds.size));
+                    unsafe {
+                        let image: &AnyObject =
+                            &*(CFRetained::as_ptr(&image).as_ptr().cast::<AnyObject>());
+                        mask.setContents(Some(image));
+                        self.slot.setMask(Some(mask));
+                    }
+                }
+                None => {
+                    unsafe { self.slot.setMask(None) };
+                    self.mask = None;
+                }
+            }
+            self.mask_key = key;
         }
 
         fn hide(&mut self) {
@@ -2447,6 +2514,24 @@ mod mac {
         ]
     }
 
+    /// The mask that cuts the overlays out of a layer over `bounds`, or none if nothing is there.
+    fn mask_key(
+        cutouts: &[WaveformCutout],
+        bounds: Bounds<Pixels>,
+        scale: f32,
+        parent: &CALayer,
+    ) -> Option<WaveformMaskKey> {
+        let w_px = (f32::from(bounds.size.width) * scale).round().max(1.0) as u32;
+        let h_px = (f32::from(bounds.size.height) * scale).round().max(1.0) as u32;
+        let cutouts = collect_local_cutouts(cutouts, bounds, scale, w_px, h_px);
+        (!cutouts.is_empty()).then(|| WaveformMaskKey {
+            w_px,
+            h_px,
+            flip_y: parent.isGeometryFlipped(),
+            cutouts,
+        })
+    }
+
     fn collect_local_cutouts(
         cutouts: &[WaveformCutout],
         strip: Bounds<Pixels>,
@@ -2682,7 +2767,7 @@ mod mac {
             host.waveform = Some(waveform);
 
             host.begin_frame(false);
-            host.allow_masked_waveform(0.5);
+            host.allow_masked_playback();
             assert!(!host.allowed());
             assert!(host.waveform_allowed());
             host.waveform_claimed_gen = host.frame_gen;
@@ -2693,6 +2778,44 @@ mod mac {
             assert!(!host.waveform_allowed());
             host.end_frame();
             assert!(host.waveform.as_ref().unwrap().root.isHidden());
+        }
+
+        #[test]
+        fn bars_run_on_under_a_dialog_and_stop_when_nothing_claims_them() {
+            let mut host = NativeLayerHost::new();
+            let parent = CALayer::new();
+            let slot = BarsSlot::TrackList as usize;
+            let mut bars = BarsLayers::attach(&parent, BarsSlot::TrackList.heights());
+            (bars.visible, bars.animating) = (true, true);
+            host.bars[slot] = Some(bars);
+
+            host.begin_frame(false);
+            host.allow_masked_playback();
+            host.bars_claimed_gen[slot] = host.frame_gen;
+            host.end_frame();
+            assert!(host.bars[slot].as_ref().unwrap().animating);
+
+            host.begin_frame(false);
+            host.end_frame();
+            assert!(!host.bars[slot].as_ref().unwrap().visible);
+        }
+
+        #[test]
+        fn scrims_darken_the_layers_without_making_them_see_through() {
+            let mut host = NativeLayerHost::new();
+            let ink = gpui_kit::white();
+            assert_eq!(host.through_scrims(ink), ink);
+            host.begin_frame(false);
+            host.add_scrim(0.5);
+            let dimmed = host.through_scrims(ink).to_rgb();
+            let scrim = theme::scrim().to_rgb();
+            assert_eq!(dimmed.a, 1.0);
+            assert!((dimmed.r - (1.0 + scrim.r) / 2.0).abs() < 1e-3);
+            // A second dialog over the first darkens them again.
+            host.add_scrim(0.5);
+            assert!(host.through_scrims(ink).to_rgb().r < dimmed.r);
+            host.begin_frame(true);
+            assert_eq!(host.through_scrims(ink), ink);
         }
 
         #[test]

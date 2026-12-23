@@ -68,13 +68,12 @@ pub fn modal(
             Some(top) => backdrop.items_start().pt(px(top)).px(px(theme::SPACE_8)),
             None => backdrop.items_center().px(px(theme::SPACE_8)),
         })
-        .bg(theme::scrim())
         .occlude()
         .when(!exiting, |backdrop| {
             backdrop.on_mouse_down(MouseButton::Left, move |_, window, cx| on_close(window, cx))
         })
         .child(dialog_motion::panel_motion(card, dialog, exiting, cx));
-    deferred(dialog_motion::overlay_motion(backdrop, dialog, exiting, cx))
+    deferred(dialog_motion::overlay_motion(backdrop, dialog, exiting, false, cx))
         .with_priority(2)
         .into_any_element()
 }
