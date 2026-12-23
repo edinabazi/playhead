@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.0.5
+
+### Performance
+
+- Hovering over player buttons and showing tooltips uses far less CPU. ([#119](https://github.com/edinabazi/playhead/issues/119), thanks @wex288)
+- The **Play** button now grows smoothly when you hover over it. ([#124](https://github.com/edinabazi/playhead/issues/124), thanks @wex288)
+- Leaving the setup screens open no longer keeps the CPU busy.
+- Artist and album pages do less work while you browse them.
+
+### Playback
+
+- The animated bars beside the playing track keep moving when a menu or dialog is open, and the waveform and playhead dim evenly behind dialogs. ([#118](https://github.com/edinabazi/playhead/issues/118), thanks @wex288)
+- The playhead glides between pixels on Windows and Linux instead of jumping from one to the next. ([#120](https://github.com/edinabazi/playhead/issues/120), thanks @wex288)
+
+### Windows
+
+- **Mini Player**, **Play** and the skip buttons now work from the tray icon. ([#121](https://github.com/edinabazi/playhead/issues/121), thanks @wex288)
+- The taskbar and tray icons now match the size of other Windows icons. ([#122](https://github.com/edinabazi/playhead/issues/122), thanks @wex288)
+
+### Linux
+
+- AppImages now include update information and come with a `.zsync` file, so AppImage managers can find and download new versions. ([#123](https://github.com/edinabazi/playhead/issues/123), thanks @xmha97)
+
 ## 1.0.4
 
 ### Mini player
