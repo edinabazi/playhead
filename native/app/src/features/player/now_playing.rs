@@ -5,7 +5,6 @@ use gpui_kit::{
     div, prelude::*, px, App, ClickEvent, Entity, IntoElement, MouseButton, MouseDownEvent,
     ParentElement, RenderOnce, Styled, Window,
 };
-use playhead_model::motion::buttons::IconMotion;
 use playhead_model::records::LibraryTrack;
 use playhead_model::settings::PlayerTools;
 
@@ -101,8 +100,6 @@ impl RenderOnce for NowPlaying {
                         track_info::cover(&frame),
                         in_library,
                         reveal,
-                        window,
-                        cx,
                     ))
                     .child(track_info::title(&frame)),
             )
@@ -177,8 +174,6 @@ fn cover_button(
     cover: impl IntoElement,
     has_track: bool,
     reveal: Handler,
-    window: &mut Window,
-    cx: &mut App,
 ) -> impl IntoElement {
     let button = div().id("player-cover").flex_none().child(cover);
     if !has_track {
@@ -193,8 +188,6 @@ fn cover_button(
         "Jump to currently playing song",
         (Side::Bottom, 8.0),
         false,
-        window,
-        cx,
     )
 }
 
@@ -206,7 +199,7 @@ pub fn player_button(
     tooltip: &'static str,
 ) -> IconButton {
     IconButton::new(id, icon)
-        .halo(IconMotion::Default)
+        .halo()
         .size(TOOL_BUTTON)
         .icon_size(TOOL_ICON)
         .active(active)

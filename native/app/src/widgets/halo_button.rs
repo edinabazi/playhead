@@ -1,13 +1,13 @@
-//! The player's round buttons. On hover the icon turns ink and a round tint fades in behind it;
-//! a button that is on turns brand yellow with a soft yellow halo. Nothing moves or scales: GPUI
-//! cannot scale an element, and redrawing the icon at a new fractional size every frame looked
-//! jagged.
+//! The player's round buttons. On hover the icon turns ink over a round tint, at once, as the
+//! sidebar's buttons do; a button that is switched on fades to brand yellow with a soft yellow
+//! halo. Nothing moves or scales: GPUI cannot scale an element, and every animated frame redraws
+//! the window, so hovering must cost one redraw (#119).
 
 use gpui_kit::{
     canvas, div, prelude::*, px, AnyElement, App, Entity, IntoElement, MouseButton, ParentElement,
     Styled, Window,
 };
-use playhead_model::motion::buttons::{self, icon_button as value, IconMotion};
+use playhead_model::motion::buttons::{self, icon_button as value};
 use playhead_model::motion::{Gesture, Pressable};
 
 use super::icon::icon;
@@ -22,7 +22,6 @@ const ACTIVE_HALO_ALPHA: f32 = 0.10;
 
 pub fn render(
     button: IconButton,
-    kind: IconMotion,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -30,39 +29,30 @@ pub fn render(
     let disabled = button.disabled;
     let state = window.use_keyed_state(button.id.clone(), cx, |_, _| buttons::icon_button(active));
     let now = motion::now();
-    let reduced = motion::reduced(cx);
-    state.update(cx, |press, _| {
+    let gesture = state.update(cx, |press, _| {
         if disabled {
             press.hovered = false;
             press.pressed = false;
         }
-        let gesture = if disabled {
-            Gesture::of(active, false, false)
-        } else {
-            Gesture::of(active, press.hovered, press.pressed)
-        };
-        let pose = buttons::icon_button_pose(gesture, active, kind);
-        press.pose(&pose, now, |index| reduced && value::moves(index));
+        press.pose(&buttons::icon_button_pose(active), now, |_| false);
+        Gesture::of(false, press.hovered, press.pressed)
     });
-    let press = state.read(cx).clone();
+    let press = state.read(cx);
     if press.is_animating(now) {
         window.request_animation_frame();
     }
-    let at = |index| press.value(index, now) as f32;
+    let on = press.value(value::ON, now) as f32;
+    let lit = buttons::icon_button_tint(gesture);
     let size = button.size;
     let muted = button.color.unwrap_or_else(theme::muted);
-    let on = at(value::ON).clamp(0.0, 1.0);
-    let color = motion::mix(
-        motion::mix(muted, theme::ink(), at(value::LIT)),
-        theme::brand(),
-        on,
-    );
+    let resting = if lit > 0.0 { theme::ink() } else { muted };
+    let color = motion::mix(resting, theme::brand(), on);
     let halo_bg = motion::mix(
         theme::hover_tint(),
         theme::alpha(theme::brand(), ACTIVE_HALO_ALPHA),
         on,
     );
-    let tint = at(value::HALO_OPACITY).clamp(0.0, 1.0).max(on);
+    let tint = lit.max(on);
     let sync = state.clone();
     let mut element = no_drag(div().id(button.id))
         .relative()
@@ -113,7 +103,7 @@ pub fn render(
         element = gestures(element, &state);
     }
     if let Some(tooltip) = button.tooltip {
-        element = tooltip::tooltip(element, tooltip, (Side::Bottom, 8.0), false, window, cx);
+        element = tooltip::tooltip(element, tooltip, (Side::Bottom, 8.0), false);
     }
     if let Some(handler) = button.on_click.filter(|_| !disabled) {
         element = element.on_click(move |event, window, cx| {

@@ -125,6 +125,7 @@ impl Render for Panel {
         let end_host = native_host;
         let anchor = self.anchor;
         let fitted = self.fitted.clone();
+        let tooltips = crate::widgets::tooltip_host::layer(window, cx);
         div()
             .size_full()
             .flex()
@@ -197,6 +198,7 @@ impl Render for Panel {
                         .size_full(),
                     ),
             )
+            .child(tooltips)
             .child(
                 canvas(
                     |_, _, _| {},

@@ -6,8 +6,6 @@ use gpui_kit::{
     SharedString, Styled, Window,
 };
 
-use playhead_model::motion::buttons::IconMotion;
-
 use super::icon::{icon, Icon};
 use super::tooltip::{self, Side};
 use crate::theme;
@@ -32,7 +30,7 @@ pub struct IconButton {
     tooltip_hides_on_click: bool,
     title: Option<SharedString>,
     plain: bool,
-    halo: Option<IconMotion>,
+    halo: bool,
     pub(super) disabled: bool,
     pub(super) on_click: Option<ClickHandler>,
 }
@@ -51,7 +49,7 @@ impl IconButton {
             tooltip_hides_on_click: false,
             title: None,
             plain: false,
-            halo: None,
+            halo: false,
             disabled: false,
             on_click: None,
         }
@@ -84,9 +82,9 @@ impl IconButton {
         self
     }
 
-    /// The player's springy button with a halo (`player/IconButton.tsx`).
-    pub fn halo(mut self, motion: IconMotion) -> Self {
-        self.halo = Some(motion);
+    /// The player's button with a round halo (`player/IconButton.tsx`).
+    pub fn halo(mut self) -> Self {
+        self.halo = true;
         self
     }
 
@@ -124,8 +122,8 @@ impl IconButton {
 
 impl RenderOnce for IconButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if let Some(motion) = self.halo {
-            return super::halo_button::render(self, motion, window, cx);
+        if self.halo {
+            return super::halo_button::render(self, window, cx);
         }
         let clear = theme::alpha(theme::ink(), 0.0);
         let (color, background, hover_background) = if self.active {
@@ -173,8 +171,6 @@ impl RenderOnce for IconButton {
                 tooltip,
                 (Side::Top, TOOLTIP_GAP),
                 self.tooltip_hides_on_click,
-                window,
-                cx,
             );
         } else if let Some(title) = self.title {
             button = tooltip::component_tooltip(button, title);

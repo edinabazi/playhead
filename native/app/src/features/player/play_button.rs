@@ -1,10 +1,14 @@
 //! The 48 px ink play button (`Player.tsx`): it grows, lifts and casts a glow on hover, sinks
 //! when pressed, and its triangle folds into the pause bars. GPUI cannot scale an element, so
 //! the circle is redrawn at the scaled size around its centre, and the icon is two polygons.
+//!
+//! GPUI rounds every box to whole pixels. At 100% display scale that turned the 4 px of growth
+//! into a few visible jumps, however many frames were drawn (#124), so the circle is a path,
+//! which keeps its fractions, while it moves, and a box again once it stops on whole pixels.
 
 use gpui_kit::{
-    canvas, div, point, prelude::*, px, App, BoxShadow, ElementId, Entity, IntoElement,
-    MouseButton, ParentElement, PathBuilder, Styled, Window,
+    canvas, div, point, prelude::*, px, App, Bounds, BoxShadow, ElementId, Entity, Hsla,
+    IntoElement, MouseButton, ParentElement, PathBuilder, Pixels, Styled, Window,
 };
 use playhead_model::motion::buttons::{self, play_button as value};
 use playhead_model::motion::{Animated, Gesture, Pressable};
@@ -19,6 +23,8 @@ const GLOW_Y: f32 = 14.0;
 const GLOW_BLUR: f32 = 34.0;
 const GLOW_ALPHA: f32 = 0.14;
 const RING_ALPHA: f32 = 0.46;
+/// The ring's width.
+const RING: f32 = 1.0;
 /// Paused, the triangle sits 1 px right of centre (`translate-x-px`).
 const NUDGE: f32 = 1.0;
 const DISABLED_OPACITY: f32 = 0.5;
@@ -65,7 +71,8 @@ pub fn play_button(
         state.morph.animate_to(f64::from(u8::from(playing)), now);
     });
     let read = state.read(cx);
-    if read.press.is_animating(now) || !read.morph.is_done(now) {
+    let moving = read.press.is_animating(now);
+    if moving || !read.morph.is_done(now) {
         window.request_animation_frame();
     }
     let at = |index| read.press.value(index, now) as f32;
@@ -76,7 +83,6 @@ pub fn play_button(
     );
     let icon_scale = at(value::ICON_SCALE);
     let morph = read.morph.value(now);
-    let diameter = SIZE * scale;
     let label = if playing { "Pause" } else { "Play" };
     let sync = state.clone();
     let mut button = div()
@@ -105,16 +111,7 @@ pub fn play_button(
             .absolute()
             .inset_0(),
         )
-        .child(
-            div()
-                .absolute()
-                .left(px((SIZE - diameter) / 2.0))
-                .top(px((SIZE - diameter) / 2.0 + y))
-                .size(px(diameter))
-                .rounded_full()
-                .bg(theme::ink())
-                .shadow(glow(shadow, scale)),
-        )
+        .child(disc(scale, y, shadow, moving))
         .child(icon(&state, morph, icon_scale, y, !playing, enabled))
         .map(|button| crate::widgets::tooltip::component_tooltip(button, label));
     if enabled {
@@ -188,18 +185,76 @@ pub fn play_button(
     button
 }
 
-/// A soft ink glow under the button and a 1 px ink ring, faded in by `amount` and scaled with
-/// the button.
-fn glow(amount: f32, scale: f32) -> Vec<BoxShadow> {
-    if amount <= 0.0 {
-        return Vec::new();
+/// The ink circle with its hover glow and ring, `scale` times 48 px and lifted by `y`.
+fn disc(scale: f32, y: f32, shadow: f32, moving: bool) -> impl IntoElement {
+    let diameter = SIZE * scale;
+    let inset = (SIZE - diameter) / 2.0;
+    let mut shadows = Vec::new();
+    if shadow > 0.0 {
+        shadows.push(
+            BoxShadow::new(px(0.0), px(GLOW_Y * scale * shadow), ring(GLOW_ALPHA * shadow))
+                .blur_radius(px(GLOW_BLUR * scale * shadow)),
+        );
+        if !moving {
+            shadows.push(
+                BoxShadow::new(px(0.0), px(0.0), ring(RING_ALPHA * shadow))
+                    .spread_radius(px(RING * scale * shadow)),
+            );
+        }
     }
-    let ink = |alpha: f32| theme::alpha(theme::ink(), alpha * amount);
-    vec![
-        BoxShadow::new(px(0.0), px(GLOW_Y * scale * amount), ink(GLOW_ALPHA))
-            .blur_radius(px(GLOW_BLUR * scale * amount)),
-        BoxShadow::new(px(0.0), px(0.0), ink(RING_ALPHA)).spread_radius(px(scale * amount)),
-    ]
+    div()
+        .absolute()
+        .size(px(SIZE))
+        .child(
+            div()
+                .absolute()
+                .left(px(inset))
+                .top(px(inset + y))
+                .size(px(diameter))
+                .rounded_full()
+                .when(!moving, |disc| disc.bg(theme::ink()))
+                .shadow(shadows),
+        )
+        .when(moving, |face| {
+            face.child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let radius = diameter / 2.0;
+                        let ink = theme::ink();
+                        if shadow > 0.0 {
+                            let edge = radius + RING * scale * shadow;
+                            paint_circle(bounds, y, edge, ring(RING_ALPHA * shadow), window);
+                        }
+                        paint_circle(bounds, y, radius, ink, window);
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+        })
+}
+
+fn ring(alpha: f32) -> Hsla {
+    theme::alpha(theme::ink(), alpha)
+}
+
+/// A circle on the centre of `bounds`, `y` lower, at its exact fractional place and size.
+fn paint_circle(bounds: Bounds<Pixels>, y: f32, radius: f32, color: Hsla, window: &mut Window) {
+    let centre = bounds.center();
+    let (left, right) = (
+        point(centre.x - px(radius), centre.y + px(y)),
+        point(centre.x + px(radius), centre.y + px(y)),
+    );
+    let radii = point(px(radius), px(radius));
+    let mut path = PathBuilder::fill();
+    path.move_to(left);
+    path.arc_to(radii, px(0.0), false, true, right);
+    path.arc_to(radii, px(0.0), false, true, left);
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
 }
 
 /// The 24 px icon, which grows on its own hover.

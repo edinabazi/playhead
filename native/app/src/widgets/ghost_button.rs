@@ -46,7 +46,7 @@ pub fn ghost_icon_button(
         })
         .child(glyph);
     match tooltip {
-        Some(text) => tooltip::tooltip_fixed(button, text, Side::Top, TOOLTIP_GAP),
+        Some(text) => tooltip::tooltip(button, text, (Side::Top, TOOLTIP_GAP), false),
         None => button,
     }
 }

@@ -19,7 +19,7 @@ use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::ghost_button::{self, ghost_icon_button};
 use crate::widgets::icon::{icon, Icon};
 use crate::widgets::menu::{self, MenuItem, MenuMotion, MenuSpec, Placement};
-use crate::widgets::tooltip::{tooltip_fixed, Side};
+use crate::widgets::tooltip::{self, Side};
 
 #[derive(Clone, Debug)]
 pub enum HeaderAction {
@@ -244,7 +244,7 @@ impl RenderOnce for TrackListHeader {
                     .items_center()
                     .child(icon(Icon::Hash, 12.0, theme::muted()))
                     .on_click(run(&self.list, HeaderAction::ClearSort))
-                    .map(|button| tooltip_fixed(button, "Restore source order", Side::Top, 8.0)),
+                    .map(|button| tooltip::tooltip(button, "Restore source order", (Side::Top, 8.0), false)),
             )
             // Lay out the captions at row width, but clip overflow before the pinned tools
             // if the selected columns cannot fit even at their minimum widths.
@@ -309,7 +309,7 @@ fn columns_button(open: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
                 theme::ICON_STROKE,
             ));
         return match tooltip {
-            Some(text) => tooltip_fixed(button, text, Side::Top, 8.0),
+            Some(text) => tooltip::tooltip(button, text, (Side::Top, 8.0), false),
             None => button,
         };
     }
@@ -391,5 +391,5 @@ fn harmonic_match_button(
             }
         })
         .child(icon(glyph, 14.0, icon_color));
-    tooltip_fixed(button, tooltip, Side::Top, 8.0)
+    tooltip::tooltip(button, tooltip, (Side::Top, 8.0), false)
 }

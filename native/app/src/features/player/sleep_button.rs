@@ -9,7 +9,6 @@ use gpui_kit::{
     div, prelude::*, px, App, Bounds, Entity, FontWeight, IntoElement, ParentElement, Pixels,
     RenderOnce, Styled, Window,
 };
-use playhead_model::motion::buttons::IconMotion;
 use playhead_model::sleep::{self, SleepTimer};
 
 use crate::stores::PlaybackStore;
@@ -33,7 +32,7 @@ pub struct SleepButton {
 }
 
 impl RenderOnce for SleepButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let now = Instant::now();
         let remaining = self.sleep.and_then(|timer| timer.remaining_minutes(now));
         let open = menu::is_open(SLEEP_MENU, cx);
@@ -85,14 +84,12 @@ impl RenderOnce for SleepButton {
                     sleep::label(self.sleep, now),
                     (Side::Bottom, 8.0),
                     false,
-                    window,
-                    cx,
                 );
             }
             pill.into_any_element()
         } else {
             let button = IconButton::new("sleep-timer", Icon::Moon)
-                .halo(IconMotion::Default)
+                .halo()
                 .size(super::now_playing::TOOL_BUTTON)
                 .icon_size(ICON)
                 .active(self.sleep.is_some())

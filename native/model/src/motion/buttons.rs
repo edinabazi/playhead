@@ -1,150 +1,38 @@
-//! The player's buttons: `player/IconButton.tsx` (body, halo and icon variants) and the play
-//! button in `Player.tsx`, as poses for `Pressable`.
+//! The player's buttons: `player/IconButton.tsx` and the play button in `Player.tsx`.
+//!
+//! Every value here is drawn. A value that animates without being drawn still keeps the whole
+//! window redrawing at the display's rate until it settles (#119).
 
 use super::press::{Gesture, Pressable, Target};
 use super::{CubicBezier, Transition};
-
-/// `buttonTransition`: the body and the halo.
-fn button() -> Transition {
-    Transition::physics(520.0, 30.0, 0.62)
-}
-
-/// `iconTransition`, also the play button's icon.
-fn icon() -> Transition {
-    Transition::physics(680.0, 24.0, 0.5)
-}
 
 /// Tailwind's `transition-colors duration-150`.
 fn colors() -> Transition {
     Transition::tween(0.15, CubicBezier(0.4, 0.0, 0.2, 1.0))
 }
 
-/// `motionType`: how the icon moves.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum IconMotion {
-    #[default]
-    Default,
-    Previous,
-    Next,
-    /// Shuffle and repeat: they shrink further when pressed.
-    Shrink,
-}
-
-/// The icon button's values, in `Pressable` order.
+/// The icon button's one animated value. Hover and press are not among them: they switch at once,
+/// like every other button in the app, so sweeping the pointer over a row of buttons costs one
+/// redraw each instead of a burst.
 pub mod icon_button {
-    pub const BODY_Y: usize = 0;
-    pub const HALO_OPACITY: usize = 1;
-    pub const HALO_SCALE: usize = 2;
-    /// The halo gradient's centre alpha.
-    pub const HALO_ALPHA: usize = 3;
-    /// 0 white, 1 the active yellow.
-    pub const HALO_TINT: usize = 4;
-    pub const ICON_SCALE: usize = 5;
-    pub const ICON_X: usize = 6;
-    /// 0 muted, 1 foreground (`hover:text-foreground`).
-    pub const LIT: usize = 7;
-    /// 0 muted, 1 primary (`text-primary`).
-    pub const ON: usize = 8;
-    /// The values that are positions or sizes, which Reduce motion makes instant.
-    pub fn moves(index: usize) -> bool {
-        matches!(index, BODY_Y | HALO_SCALE | ICON_SCALE | ICON_X)
-    }
+    /// 0 off, 1 the active yellow (`text-primary`).
+    pub const ON: usize = 0;
 }
 
 pub fn icon_button(active: bool) -> Pressable {
-    let gesture = if active {
-        Gesture::Active
-    } else {
-        Gesture::Rest
-    };
-    let mut press = Pressable::new([
-        (0.0, button()),
-        (0.0, button()),
-        (0.95, button()),
-        (0.12, button()),
-        (0.0, button()),
-        (1.0, icon()),
-        (0.0, icon()),
-        (0.0, colors()),
-        (0.0, colors()),
-    ]);
-    press.pose(
-        &icon_button_pose(gesture, active, IconMotion::Default),
-        0.0,
-        |_| true,
-    );
-    press
+    Pressable::new([(f64::from(active), colors())])
 }
 
-/// `buttonVariants`, `haloVariants` and `getIconVariants` for `gesture`, plus the CSS colour.
-pub fn icon_button_pose(gesture: Gesture, active: bool, motion: IconMotion) -> [Target; 9] {
-    use Target::{From, Keep, To};
-    let side = match motion {
-        IconMotion::Previous => -1.0,
-        IconMotion::Next => 1.0,
-        IconMotion::Default | IconMotion::Shrink => 0.0,
-    };
-    let pressed_scale = match motion {
-        IconMotion::Default => 0.95,
-        IconMotion::Previous | IconMotion::Next => 0.86,
-        IconMotion::Shrink => 0.84,
-    };
-    let lit = To(if active {
-        0.0
-    } else {
-        f64::from(gesture != Gesture::Rest && gesture != Gesture::Active)
-    });
-    let on = To(f64::from(active));
+pub fn icon_button_pose(active: bool) -> [Target; 1] {
+    [Target::To(f64::from(active))]
+}
+
+/// How strongly an icon button's round tint shows for `gesture`.
+pub fn icon_button_tint(gesture: Gesture) -> f32 {
     match gesture {
-        Gesture::Rest => [
-            To(0.0),
-            To(0.0),
-            To(0.95),
-            To(0.12),
-            To(0.0),
-            To(1.0),
-            To(0.0),
-            lit,
-            on,
-        ],
-        Gesture::Active => [
-            To(0.0),
-            To(1.0),
-            To(1.0),
-            To(0.18),
-            To(1.0),
-            To(1.0),
-            To(0.0),
-            lit,
-            on,
-        ],
-        Gesture::Hover => [
-            To(-0.5),
-            To(1.0),
-            To(1.0),
-            To(0.16),
-            To(0.0),
-            To(1.05),
-            if side == 0.0 {
-                To(0.0)
-            } else {
-                From(side, 2.0 * side)
-            },
-            lit,
-            on,
-        ],
-        // `tap` sets no background, so the hover gradient stays while pressing.
-        Gesture::Tap => [
-            To(0.0),
-            To(0.8),
-            To(0.95),
-            Keep,
-            Keep,
-            To(pressed_scale),
-            To(3.0 * side),
-            lit,
-            on,
-        ],
+        Gesture::Rest | Gesture::Active => 0.0,
+        Gesture::Hover => 1.0,
+        Gesture::Tap => 0.8,
     }
 }
 
@@ -160,12 +48,17 @@ pub mod play_button {
     }
 }
 
+/// Short, and ending on time: every frame of it redraws the window.
 fn play() -> Transition {
-    Transition::physics(620.0, 28.0, 0.58)
+    Transition::moderate()
 }
 
+/// The button's drawn sizes at 48 px: whole pixels, so its edge is crisp once it stops.
+const HOVER_SCALE: f64 = 52.0 / 48.0;
+const TAP_SCALE: f64 = 44.0 / 48.0;
+
 pub fn play_button(playing: bool) -> Pressable {
-    let mut press = Pressable::new([(1.0, play()), (0.0, play()), (0.0, play()), (1.0, icon())]);
+    let mut press = Pressable::new([(1.0, play()), (0.0, play()), (0.0, play()), (1.0, play())]);
     press.pose(
         &play_button_pose(Gesture::Rest, false, playing),
         0.0,
@@ -187,9 +80,9 @@ pub fn play_button_pose(gesture: Gesture, icon_hovered: bool, playing: bool) -> 
     });
     match gesture {
         Gesture::Rest | Gesture::Active => [To(1.0), To(0.0), To(0.0), icon],
-        Gesture::Hover => [To(1.07), To(-2.0), To(1.0), icon],
+        Gesture::Hover => [To(HOVER_SCALE), To(-2.0), To(1.0), icon],
         // `whileTap` sets no shadow, so hover's stays.
-        Gesture::Tap => [To(0.9), To(0.0), Keep, icon],
+        Gesture::Tap => [To(TAP_SCALE), To(0.0), Keep, icon],
     }
 }
 
@@ -225,20 +118,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn previous_nudges_left_and_settles() {
+    fn sweeping_over_an_icon_button_never_animates() {
         let mut press = icon_button(false);
-        let pose = icon_button_pose(Gesture::Hover, false, IconMotion::Previous);
-        press.pose(&pose, 1.0, |_| false);
-        assert_eq!(press.value(icon_button::ICON_X, 1.0), -1.0);
-        assert!((press.value(icon_button::ICON_X, 3.0) + 2.0).abs() < 1e-6);
-        assert!((press.value(icon_button::LIT, 3.0) - 1.0).abs() < 1e-6);
+        for gesture in [Gesture::Hover, Gesture::Tap, Gesture::Hover, Gesture::Rest] {
+            press.hovered = gesture != Gesture::Rest;
+            press.pressed = gesture == Gesture::Tap;
+            press.pose(&icon_button_pose(false), 1.0, |_| false);
+            assert!(!press.is_animating(1.0));
+        }
+        press.pose(&icon_button_pose(true), 2.0, |_| false);
+        assert!(press.is_animating(2.1));
+        assert!(!press.is_animating(2.16));
+        assert_eq!(press.value(icon_button::ON, 2.16), 1.0);
     }
 
     #[test]
-    fn active_buttons_stay_primary_on_hover() {
-        let pose = icon_button_pose(Gesture::Hover, true, IconMotion::Default);
-        assert_eq!(pose[icon_button::LIT], Target::To(0.0));
-        assert_eq!(pose[icon_button::ON], Target::To(1.0));
+    fn play_button_hover_is_short_and_lands_on_whole_pixels() {
+        let mut press = play_button(false);
+        press.pose(&play_button_pose(Gesture::Hover, true, false), 1.0, |_| false);
+        assert!(press.is_animating(1.1));
+        assert!(!press.is_animating(1.17));
+        assert_eq!(press.value(play_button::SCALE, 1.17) * 48.0, 52.0);
     }
 
     #[test]

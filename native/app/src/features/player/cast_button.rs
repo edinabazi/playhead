@@ -7,7 +7,6 @@ use std::rc::Rc;
 use gpui_kit::{
     div, App, Bounds, Entity, IntoElement, ParentElement, Pixels, RenderOnce, Styled, Window,
 };
-use playhead_model::motion::buttons::IconMotion;
 
 use crate::platform::airplay;
 use crate::stores::PlaybackStore;
@@ -31,7 +30,7 @@ impl RenderOnce for CastButton {
         let playback = self.playback.clone();
 
         let button = IconButton::new("cast-output", Icon::RadioTower)
-            .halo(IconMotion::Default)
+            .halo()
             .size(super::now_playing::TOOL_BUTTON)
             .icon_size(super::now_playing::TOOL_ICON)
             .active(active_label.is_some())

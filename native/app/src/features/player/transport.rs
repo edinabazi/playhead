@@ -9,7 +9,6 @@ use gpui_kit::{
     Pixels, RenderOnce, Styled, Window,
 };
 use playhead_model::format::InfoPart;
-use playhead_model::motion::buttons::IconMotion;
 use playhead_model::settings::RepeatMode;
 
 use super::info_line;
@@ -97,7 +96,7 @@ impl Transport {
                     },
                 )
                 .icon_size(MODE_ICON)
-                .halo(IconMotion::Shrink)
+                .halo()
                 .on_click(act(&self.playback, |playback, cx| {
                     playback.toggle_shuffle(cx)
                 })),
@@ -110,7 +109,7 @@ impl Transport {
                     .child(
                         player_button("previous", Icon::SkipBackFilled, false, "Previous")
                             .icon_size(SKIP_ICON)
-                            .halo(IconMotion::Previous)
+                            .halo()
                             .disabled(!enabled)
                             .on_click(act(&self.playback, |playback, cx| playback.step(-1, cx))),
                     )
@@ -118,7 +117,7 @@ impl Transport {
                     .child(
                         player_button("next", Icon::SkipForwardFilled, false, "Next")
                             .icon_size(SKIP_ICON)
-                            .halo(IconMotion::Next)
+                            .halo()
                             .disabled(!enabled)
                             .on_click(act(&self.playback, |playback, cx| playback.step(1, cx))),
                     ),
@@ -134,7 +133,7 @@ impl Transport {
                             repeat_title,
                         )
                         .icon_size(MODE_ICON)
-                        .halo(IconMotion::Shrink)
+                        .halo()
                         .on_click(act(&self.playback, |playback, cx| {
                             playback.cycle_repeat(cx)
                         })),

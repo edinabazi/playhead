@@ -746,6 +746,7 @@ impl Render for PlayheadApp {
             }
         });
         let end_host = native_host.clone();
+        let tooltips = crate::widgets::tooltip_host::layer(window, cx);
         let transparency = self.app_transparency(cx);
         let sidebar_width = self.sidebar_width;
         let dragging_sidebar = self.sidebar_drag.is_some();
@@ -907,6 +908,7 @@ impl Render for PlayheadApp {
                 this.toggle_mini_player(window, cx)
             }))
             .children(self.overlays())
+            .child(tooltips)
             .child(
                 deferred(
                     canvas(

@@ -6,7 +6,7 @@ use gpui_kit::{
     canvas, div, prelude::*, px, App, BoxShadow, ClickEvent, ElementId, IntoElement, ParentElement,
     RenderOnce, Styled, Window,
 };
-use playhead_model::motion::buttons::{self, icon_button as halo_value, IconMotion};
+use playhead_model::motion::buttons;
 use playhead_model::motion::heart::heart;
 use playhead_model::motion::Gesture;
 
@@ -71,8 +71,8 @@ impl FavoriteHeart {
         self
     }
 
-    /// Uses the player's springy hover halo (`halo_button`) so the heart matches sibling player
-    /// controls in size, hover tint and fade curve.
+    /// Uses the player's hover halo (`halo_button`) so the heart matches sibling player controls
+    /// in size and hover tint.
     pub fn halo(mut self) -> Self {
         self.halo = true;
         self
@@ -128,39 +128,25 @@ impl RenderOnce for FavoriteHeart {
             let halo = window.use_keyed_state((self.id.clone(), "halo"), cx, |_, _| {
                 buttons::icon_button(false)
             });
-            halo.update(cx, |press, _| {
-                if self.disabled {
+            if self.disabled {
+                halo.update(cx, |press, _| {
                     press.hovered = false;
                     press.pressed = false;
-                }
-                let gesture = if self.disabled {
-                    Gesture::of(false, false, false)
-                } else {
-                    Gesture::of(false, press.hovered, press.pressed)
-                };
-                let pose = buttons::icon_button_pose(gesture, false, IconMotion::Default);
-                press.pose(&pose, now, |index| reduced && halo_value::moves(index));
-            });
+                });
+            }
             halo
         });
-        let (halo_tint, halo_lit, halo_animating) = match &halo_state {
-            Some(halo) => {
-                let press = halo.read(cx);
-                (
-                    press.value(halo_value::HALO_OPACITY, now).clamp(0.0, 1.0) as f32,
-                    press.value(halo_value::LIT, now).clamp(0.0, 1.0) as f32,
-                    press.is_animating(now),
-                )
-            }
-            None => (0.0, 0.0, false),
-        };
-        if frame.animating || halo_animating {
+        let halo_tint = halo_state.as_ref().map_or(0.0, |halo| {
+            let press = halo.read(cx);
+            buttons::icon_button_tint(Gesture::of(false, press.hovered, press.pressed))
+        });
+        if frame.animating {
             window.request_animation_frame();
         }
         let color = if loved {
             theme::brand()
-        } else if use_halo {
-            motion::mix(theme::muted(), theme::ink(), halo_lit)
+        } else if halo_tint > 0.0 {
+            theme::ink()
         } else {
             theme::muted()
         };
@@ -292,18 +278,9 @@ impl RenderOnce for FavoriteHeart {
                 (self.tooltip_side, TOOLTIP_GAP),
                 false,
                 std::time::Duration::from_millis(550),
-                window,
-                cx,
             )
         } else {
-            tooltip::tooltip(
-                button,
-                label,
-                (self.tooltip_side, TOOLTIP_GAP),
-                false,
-                window,
-                cx,
-            )
+            tooltip::tooltip(button, label, (self.tooltip_side, TOOLTIP_GAP), false)
         };
         if let Some(handler) = self.on_click.filter(|_| !self.disabled) {
             button = button.on_click(move |event, window, cx| {

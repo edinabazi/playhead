@@ -12,7 +12,7 @@ use crate::theme::{self, TextStyle, TypeStyled};
 use crate::widgets::disclosure::Disclosure;
 use crate::widgets::drag_pill::DragPill;
 use crate::widgets::icon::{icon, Icon};
-use crate::widgets::tooltip::{tooltip_fixed, Side};
+use crate::widgets::tooltip::{tooltip, Side};
 
 /// A section being dragged dims to this.
 const DRAGGING_OPACITY: f32 = 0.55;
@@ -151,7 +151,7 @@ impl RenderOnce for SidebarGroup {
                 cx.stop_propagation();
                 handler(event, window, cx);
             });
-            tooltip_fixed(action, label, Side::Top, 7.0)
+            tooltip(action, label, (Side::Top, 7.0), false)
         });
         let title = self.title;
         let title_group = SharedString::from(format!("sidebar-title-{}", self.id));
