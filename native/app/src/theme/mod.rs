@@ -3,6 +3,7 @@
 pub mod colors;
 mod component;
 pub mod curves;
+pub mod desktop;
 pub mod fonts;
 mod look;
 pub mod metrics;

@@ -139,11 +139,11 @@ mod tests {
     #[test]
     fn both_appearances_parse() {
         for appearance in [Appearance::Light, Appearance::Dark] {
-            palette::set_appearance(appearance);
+            palette::show(appearance, None);
             if let Err(error) = config() {
                 panic!("{error}");
             }
         }
-        palette::set_appearance(Appearance::Dark);
+        palette::show(Appearance::Dark, None);
     }
 }

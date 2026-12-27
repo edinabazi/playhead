@@ -43,8 +43,8 @@ use crate::platform::menu::{CheckForUpdates, ShowChangelog, ToggleMiniPlayer};
 use crate::platform::menubar::MenuBarController;
 use crate::platform::now_playing::NowPlaying;
 use crate::stores::{
-    AnalysisQueue, FolderWatcher, HealthStore, IntegrationsStore, LibraryStore, LyricsStore,
-    PlaybackStore, ScanStore, ToastStore, TrackListStore, UpdaterStore,
+    AnalysisQueue, DesktopColorsStore, FolderWatcher, HealthStore, IntegrationsStore, LibraryStore,
+    LyricsStore, PlaybackStore, ScanStore, ToastStore, TrackListStore, UpdaterStore,
 };
 use crate::theme::{self, TypeStyled};
 use crate::window as frame;
@@ -91,6 +91,7 @@ struct Views {
     health: Entity<HealthStore>,
     lyrics: Entity<LyricsStore>,
     lyrics_panel: Entity<LyricsPanel>,
+    _desktop_colors: Entity<DesktopColorsStore>,
     _watcher: Entity<FolderWatcher>,
     _now_playing: Option<Entity<NowPlaying>>,
     /// The menu bar icon, while Settings › General shows it.
@@ -244,7 +245,15 @@ impl PlayheadApp {
                     crate::widgets::motion::set_reduced(reduced, cx);
                     theme::follow_theme(preference, cx);
                 };
+                // Read before the first look, so the window never opens in other colours.
+                let desktop_colors = cx.new(|cx| DesktopColorsStore::new(library.clone(), cx));
                 look(&library, cx);
+                let library_for_desktop = library.clone();
+                subscriptions.push(cx.observe(&desktop_colors, move |_, _, cx| {
+                    look(&library_for_desktop, cx);
+                    // Settings and setup name the desktop, whichever theme is on.
+                    cx.refresh_windows();
+                }));
                 subscriptions.push(cx.observe(&library, move |this, library, cx| {
                     look(&library, cx);
                     if let Ok(views) = &this.views {
@@ -346,6 +355,7 @@ impl PlayheadApp {
                     lyrics,
                     lyrics_panel,
                     _watcher: watcher,
+                    _desktop_colors: desktop_colors,
                     _now_playing: now_playing,
                     menubar: menubar.flatten(),
                     toggle_mini: on_toggle_mini,

@@ -3,7 +3,7 @@
 
 use crate::theme;
 use crate::widgets::tooltip::component_tooltip;
-use gpui_kit::{div, prelude::*, px, Context, ParentElement, Styled, Window};
+use gpui_kit::{div, prelude::*, px, Context, ParentElement, SharedString, Styled, Window};
 use playhead_model::records::MarkerColor;
 use playhead_model::settings::{AppSettings, PlayerTools, ThemePreference, TooltipDelay};
 
@@ -13,6 +13,8 @@ use crate::features::settings::rows::{row, section, segmented, switch, text, Ite
 use crate::features::settings::transparency;
 
 const OPTION_WIDTH: f32 = 60.0;
+/// Room for a desktop's name.
+const NAMED_OPTION_WIDTH: f32 = 72.0;
 
 pub fn sections(
     this: &mut SettingsDialog,
@@ -21,7 +23,19 @@ pub fn sections(
 ) -> Vec<Section> {
     let appearance = this.saved(cx).appearance.clone();
     let previewing = this.previewing();
-    let themes = ThemePreference::ALL.to_vec();
+    let desktop = theme::desktop::name();
+    // Still there while it is the chosen one, even when the desktop stopped offering colours.
+    let themes = ThemePreference::offered(
+        desktop.is_some() || appearance.theme == ThemePreference::Desktop,
+    );
+    let theme_labels = themes.iter().map(|theme| match (theme, &desktop) {
+        (ThemePreference::Desktop, Some(name)) => name.clone(),
+        _ => theme.label().into(),
+    });
+    let theme_description = match &desktop {
+        Some(name) => format!("Auto follows your computer. {name} uses your desktop's colors"),
+        None => "Auto follows your computer".to_string(),
+    };
     let transparency_title = "Transparency";
     let transparency_description = "How much of the desktop shows through";
     let transparency = Item::new(
@@ -38,13 +52,17 @@ pub fn sections(
     let mut window_items = vec![segmented(
         "theme",
         "Theme",
-        "Auto follows your computer",
-        ThemePreference::ALL.map(ThemePreference::label),
+        &theme_description,
+        theme_labels.collect::<Vec<SharedString>>(),
         position(&themes, &appearance.theme),
-        OPTION_WIDTH,
+        if themes.len() > ThemePreference::OWN.len() {
+            NAMED_OPTION_WIDTH
+        } else {
+            OPTION_WIDTH
+        },
         choose(cx, themes.clone(), |s, theme| s.appearance.theme = theme),
     )
-    .also("dark light mode")];
+    .also("dark light mode desktop colors colours")];
     if cfg!(target_os = "macos") {
         window_items.push(transparency);
     }

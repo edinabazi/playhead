@@ -53,6 +53,7 @@ pub fn track_launch(
                 ThemePreference::Auto => "auto",
                 ThemePreference::Light => "light",
                 ThemePreference::Dark => "dark",
+                ThemePreference::Desktop => "desktop",
             };
             let launch_props = props([
                 ("library_mode", Value::from(library_mode)),

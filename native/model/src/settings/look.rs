@@ -45,17 +45,29 @@ pub enum ThemePreference {
     /// Dark is the design system's first theme and the default.
     #[default]
     Dark,
+    /// The colours the desktop offers (`playhead_core::desktop_colors`). Without any it is Auto.
+    Desktop,
 }
 
 impl ThemePreference {
-    /// In the order Settings offers them.
-    pub const ALL: [Self; 3] = [Self::Auto, Self::Light, Self::Dark];
+    /// Playhead's own themes, in the order Settings offers them.
+    pub const OWN: [Self; 3] = [Self::Auto, Self::Light, Self::Dark];
+
+    /// The themes to choose from, with the desktop's last when there is one to choose.
+    pub fn offered(desktop: bool) -> Vec<Self> {
+        let mut themes = Self::OWN.to_vec();
+        if desktop {
+            themes.push(Self::Desktop);
+        }
+        themes
+    }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Auto => "Auto",
             Self::Light => "Light",
             Self::Dark => "Dark",
+            Self::Desktop => "Desktop",
         }
     }
 }
@@ -72,8 +84,8 @@ impl ThemePreference {
         match self {
             Self::Dark => Appearance::Dark,
             Self::Light => Appearance::Light,
-            Self::Auto if system_is_dark => Appearance::Dark,
-            Self::Auto => Appearance::Light,
+            Self::Auto | Self::Desktop if system_is_dark => Appearance::Dark,
+            Self::Auto | Self::Desktop => Appearance::Light,
         }
     }
 }
@@ -148,6 +160,21 @@ mod tests {
         assert_eq!(ThemePreference::Auto.resolve(false), Appearance::Light);
         assert_eq!(ThemePreference::Light.resolve(true), Appearance::Light);
         assert_eq!(ThemePreference::Dark.resolve(false), Appearance::Dark);
+    }
+
+    #[test]
+    fn the_desktop_is_offered_last_and_falls_back_to_auto() {
+        assert_eq!(ThemePreference::offered(false), ThemePreference::OWN);
+        assert_eq!(ThemePreference::offered(true)[..3], ThemePreference::OWN);
+        assert_eq!(ThemePreference::offered(true)[3], ThemePreference::Desktop);
+        for dark in [true, false] {
+            assert_eq!(
+                ThemePreference::Desktop.resolve(dark),
+                ThemePreference::Auto.resolve(dark)
+            );
+        }
+        let probe: Probe = serde_json::from_str(r#"{"theme":"desktop"}"#).unwrap();
+        assert_eq!(probe.theme, ThemePreference::Desktop);
     }
 
     #[derive(Deserialize)]
