@@ -39,6 +39,8 @@ const REOPEN_GUARD: Duration = Duration::from_millis(300);
 struct PlayerSnapshot {
     track_id: Option<String>,
     track_changed_at_bits: Option<u64>,
+    bpm: Option<f64>,
+    bit_rate: Option<f64>,
     playing: bool,
     loading: bool,
     limiter: bool,
@@ -61,6 +63,8 @@ impl PlayerSnapshot {
         Self {
             track_id: pb.track().map(|t| t.id.clone()),
             track_changed_at_bits: pb.track_changed_at().map(f64::to_bits),
+            bpm: pb.track().and_then(|t| t.bpm),
+            bit_rate: pb.track().and_then(|t| t.bit_rate),
             playing: pb.is_playing(),
             loading: status.loading,
             limiter: pb.limiter_active(),
@@ -332,13 +336,14 @@ impl Player {
             info: playback
                 .track()
                 .map(|track| {
-                    let mut info = format::track_info(track, shell.settings.dj.bpm_range);
+                    let mut info = format::track_info(track, &shell.settings.dj);
                     if playback.is_preview() {
                         preview_info(&mut info);
                     }
                     info
                 })
                 .unwrap_or_default(),
+            keep_bitrate_and_bpm: shell.settings.dj.keep_bitrate_and_bpm,
             has_track: playback.track().is_some(),
             playing: playback.is_playing(),
             loading: status.loading,

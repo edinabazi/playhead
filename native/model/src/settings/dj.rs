@@ -101,6 +101,8 @@ pub struct DjSettings {
     pub tools: bool,
     pub key_notation: KeyNotation,
     pub bpm_range: BpmRange,
+    #[serde(skip_serializing_if = "super::look::is_default")]
+    pub keep_bitrate_and_bpm: bool,
     /// The length `O` loops, in bars.
     #[serde(serialize_with = "crate::records::js_number::num")]
     pub loop_bars: f64,
@@ -120,6 +122,7 @@ impl Default for DjSettings {
             tools: true,
             key_notation: KeyNotation::Both,
             bpm_range: BpmRange::AsDetected,
+            keep_bitrate_and_bpm: false,
             loop_bars: 4.0,
             jump_bars: 8.0,
             export_folder: None,

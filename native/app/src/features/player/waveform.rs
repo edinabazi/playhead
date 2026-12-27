@@ -26,7 +26,7 @@ use crate::theme;
 use crate::window::native_layers::{NativeLayerHost, WaveformLayerSpec};
 
 /// The playhead's width.
-const CURSOR_WIDTH: f32 = 2.0;
+pub(crate) const CURSOR_WIDTH: f32 = 2.0;
 const BAR_WIDTH: f32 = 2.0;
 const BAR_GAP: f32 = 1.0;
 const BAR_STRIDE: f32 = BAR_WIDTH + BAR_GAP;
@@ -124,6 +124,7 @@ pub type WaveformSpriteCache = Rc<RefCell<Option<CachedWaveform>>>;
 
 #[derive(IntoElement)]
 pub struct WaveformStrip {
+    pub ink: Hsla,
     pub waveform: Option<Arc<Waveform>>,
     /// Motion-clock timestamp when `waveform` became available, so restoring a minimized window
     /// does not replay a stale appear sweep for a track that started earlier.
@@ -250,6 +251,7 @@ fn rasterize_waveform(
 }
 
 struct CachedBarsPaint<'a> {
+    ink: Hsla,
     bounds: Bounds<Pixels>,
     waveform: &'a Arc<Waveform>,
     track_id: Option<&'a str>,
@@ -264,6 +266,7 @@ struct CachedBarsPaint<'a> {
 /// Return the boundary between the two sprites so the native sweep only paints changes.
 fn paint_cached_bars(params: CachedBarsPaint<'_>, window: &mut Window) -> Option<f32> {
     let CachedBarsPaint {
+        ink,
         bounds,
         waveform,
         track_id,
@@ -278,7 +281,7 @@ fn paint_cached_bars(params: CachedBarsPaint<'_>, window: &mut Window) -> Option
         return None;
     }
     let scale = window.scale_factor();
-    let ink = hsla_to_bgra(theme::ink());
+    let ink = hsla_to_bgra(ink);
     let unplayed_color = hsla_to_bgra(theme::line_strong());
     let key = SpriteKey {
         track_id: track_id.map(str::to_string),
@@ -357,7 +360,7 @@ fn paint_cached_bars(params: CachedBarsPaint<'_>, window: &mut Window) -> Option
     Some(split_x)
 }
 
-fn paint_cursor(bounds: Bounds<Pixels>, progress: f32, color: Hsla, window: &mut Window) {
+pub(crate) fn paint_cursor(bounds: Bounds<Pixels>, progress: f32, color: Hsla, window: &mut Window) {
     let width = f32::from(bounds.size.width);
     let cursor = (progress * width).min(width - CURSOR_WIDTH).max(0.0);
     let left = f32::from(bounds.origin.x) + cursor;
@@ -391,11 +394,13 @@ fn soft_columns(left: f32, width: f32, scale: f32) -> impl Iterator<Item = (f32,
 
 /// `front` is where a new waveform's sweep has reached (`sweep::front`): columns it has passed
 /// grow in and fade up under its soft edge, and nothing past it is drawn yet.
+#[allow(clippy::too_many_arguments)]
 fn paint_bars(
     bounds: Bounds<Pixels>,
     waveform: &Waveform,
     progress: f32,
     front: f32,
+    ink: Hsla,
     duration: f64,
     marker_range: Option<MarkerRange>,
     window: &mut Window,
@@ -426,7 +431,7 @@ fn paint_bars(
         let half = (peak * share * (height / 2.0 - 1.0)).max(1.0);
         let x = f32::from(bounds.origin.x) + offset;
         let color = if center_x < played_until {
-            theme::ink()
+            ink
         } else {
             theme::line_strong()
         };
@@ -454,7 +459,7 @@ fn paint_bars(
 
 /// Updates the shared fallback-ticker requirement from the actual painted result and returns
 /// `true` only when the requirement changed so `WaveformView::ensure_ticker` reconciles once.
-pub(super) fn reconcile_fallback_ticker(
+pub(crate) fn reconcile_fallback_ticker(
     slot: &Cell<bool>,
     painted_native: bool,
     suppressed: bool,
@@ -502,6 +507,7 @@ impl RenderOnce for WaveformStrip {
         let Some(waveform) = waveform else {
             return strip.children(placeholders).into_any_element();
         };
+        let ink = self.ink;
         let front = motion.front;
         let duration = self.duration;
         let section = self.section.filter(|_| duration > 0.0);
@@ -549,6 +555,7 @@ impl RenderOnce for WaveformStrip {
                         let backing_split = if settled {
                             paint_cached_bars(
                                 CachedBarsPaint {
+                                    ink,
                                     bounds,
                                     waveform: &waveform,
                                     track_id: paint_track_id.as_deref(),
@@ -579,7 +586,7 @@ impl RenderOnce for WaveformStrip {
                                         scrubbing,
                                         marker_range,
                                         loop_section: section,
-                                        ink: theme::ink(),
+                                        ink,
                                         unplayed: theme::line_strong(),
                                         brand: theme::brand(),
                                         bar_width: BAR_WIDTH,
@@ -611,6 +618,7 @@ impl RenderOnce for WaveformStrip {
                                 &waveform,
                                 progress,
                                 front,
+                                ink,
                                 duration,
                                 marker_range,
                                 window,

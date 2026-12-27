@@ -36,6 +36,7 @@ pub type InfoClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'sta
 #[derive(IntoElement)]
 pub struct Transport {
     pub info: Vec<InfoPart>,
+    pub keep_bitrate_and_bpm: bool,
     pub has_track: bool,
     pub playing: bool,
     pub loading: bool,
@@ -217,7 +218,7 @@ impl RenderOnce for Transport {
             let on_click = self.on_info_click.clone();
             let slot_width = self.info_slot_width.get();
             let measure_slot = self.info_slot_width.clone();
-            let fitted_text = info_line::fit(&self.info, slot_width, window);
+            let fitted_text = info_line::fit(&self.info, slot_width, self.keep_bitrate_and_bpm, window);
             div()
                 .flex()
                 .items_center()

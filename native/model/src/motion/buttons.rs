@@ -36,54 +36,28 @@ pub fn icon_button_tint(gesture: Gesture) -> f32 {
     }
 }
 
-/// The play button's values.
-pub mod play_button {
-    pub const SCALE: usize = 0;
-    pub const Y: usize = 1;
-    /// 0 none, 1 the hover shadow and ring.
-    pub const SHADOW: usize = 2;
-    pub const ICON_SCALE: usize = 3;
-    pub fn moves(index: usize) -> bool {
-        matches!(index, SCALE | Y | ICON_SCALE)
-    }
+/// How the play button is drawn, in pixels. Whole ones, so its edge is crisp.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayPose {
+    pub diameter: f32,
+    pub ring: bool,
 }
 
-/// Short, and ending on time: every frame of it redraws the window.
-fn play() -> Transition {
-    Transition::moderate()
+/// `whileHover` / `whileTap` on the button. It switches between these at once: easing between
+/// them took a burst of whole-window redraws for each hover. Without the easing a big change looks
+/// like a jump, so its edge moves 1 px at most and it stays in place.
+pub fn play_button_pose(gesture: Gesture) -> PlayPose {
+    let (diameter, ring) = match gesture {
+        Gesture::Rest | Gesture::Active => (48.0, false),
+        Gesture::Hover => (50.0, true),
+        Gesture::Tap => (48.0, true),
+    };
+    PlayPose { diameter, ring }
 }
 
-/// The button's drawn sizes at 48 px: whole pixels, so its edge is crisp once it stops.
-const HOVER_SCALE: f64 = 52.0 / 48.0;
-const TAP_SCALE: f64 = 44.0 / 48.0;
-
-pub fn play_button(playing: bool) -> Pressable {
-    let mut press = Pressable::new([(1.0, play()), (0.0, play()), (0.0, play()), (1.0, play())]);
-    press.pose(
-        &play_button_pose(Gesture::Rest, false, playing),
-        0.0,
-        |_| true,
-    );
-    press
-}
-
-/// `whileHover` / `whileTap` on the button, and the icon's own `animate` and `whileHover`
-/// (which follows the pointer over the 24 px icon, not the whole button).
-pub fn play_button_pose(gesture: Gesture, icon_hovered: bool, playing: bool) -> [Target; 4] {
-    use Target::{Keep, To};
-    let icon = To(if icon_hovered {
-        1.09
-    } else if playing {
-        0.96
-    } else {
-        1.0
-    });
-    match gesture {
-        Gesture::Rest | Gesture::Active => [To(1.0), To(0.0), To(0.0), icon],
-        Gesture::Hover => [To(HOVER_SCALE), To(-2.0), To(1.0), icon],
-        // `whileTap` sets no shadow, so hover's stays.
-        Gesture::Tap => [To(TAP_SCALE), To(0.0), Keep, icon],
-    }
+/// The icon's size, from the triangle (0) to the slightly smaller pause bars (1).
+pub fn play_icon_scale(morph: f64) -> f64 {
+    1.0 - 0.04 * morph
 }
 
 /// `PlayPauseMorphIcon`'s `d` transition.
@@ -133,12 +107,12 @@ mod tests {
     }
 
     #[test]
-    fn play_button_hover_is_short_and_lands_on_whole_pixels() {
-        let mut press = play_button(false);
-        press.pose(&play_button_pose(Gesture::Hover, true, false), 1.0, |_| false);
-        assert!(press.is_animating(1.1));
-        assert!(!press.is_animating(1.17));
-        assert_eq!(press.value(play_button::SCALE, 1.17) * 48.0, 52.0);
+    fn the_play_buttons_edge_moves_one_whole_pixel_at_most() {
+        for gesture in [Gesture::Rest, Gesture::Hover, Gesture::Tap] {
+            let inset = (48.0 - play_button_pose(gesture).diameter) / 2.0;
+            assert_eq!(inset.fract(), 0.0, "{gesture:?}");
+            assert!(inset.abs() <= 1.0, "{gesture:?}");
+        }
     }
 
     #[test]
@@ -149,7 +123,7 @@ mod tests {
 
     #[test]
     fn playing_shrinks_the_icon() {
-        let press = play_button(true);
-        assert_eq!(press.value(play_button::ICON_SCALE, 0.0), 0.96);
+        assert_eq!(play_icon_scale(0.0), 1.0);
+        assert_eq!(play_icon_scale(1.0), 0.96);
     }
 }

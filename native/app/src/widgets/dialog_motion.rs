@@ -95,7 +95,10 @@ where
             motion::animation(overlay()),
             move |el, p| {
                 let opacity = from + (to - from) * p;
-                dim_layers(el.opacity(opacity), scrim * stepped(opacity))
+                // Fade only the backdrop. Applying opacity to its children would
+                // fade the panel twice but its native cutout only once (#129).
+                let el = el.when(!clear, |el| el.bg(theme::alpha(theme::scrim(), opacity)));
+                dim_layers(el, scrim * stepped(opacity))
             },
         )
         .into_any_element()
@@ -119,15 +122,21 @@ fn dim_layers<E: ParentElement>(backdrop: E, alpha: f32) -> E {
     backdrop
 }
 
+/// The panel and its cutout must fade together or the cursor ends abruptly at the
+/// edge of the disappearing panel while the backing waveform is already visible.
+fn fade_panel<E: Styled + ParentElement>(panel: E, opacity: f32) -> E {
+    #[cfg(target_os = "macos")]
+    let panel = panel.child(crate::window::native_layers::dialog_cutout(opacity));
+    panel.opacity(opacity)
+}
+
 /// The panel: rises 18 px into place and fades in; when exiting, sinks 10 px and fades out.
 pub fn panel_motion<E>(panel: E, dialog: EntityId, exiting: bool, cx: &App) -> AnyElement
 where
     E: IntoElement + ParentElement + Styled + 'static,
 {
-    #[cfg(target_os = "macos")]
-    let panel = panel.child(crate::window::native_layers::waveform_cutout([0.0; 4]));
     if motion::reduced(cx) {
-        return panel.into_any_element();
+        return fade_panel(panel, 1.0).into_any_element();
     }
     let tracks = vec![Track::movement(rise()), Track::fade(fade())];
     if exiting {
@@ -138,7 +147,7 @@ where
             cx,
             |el, index, p| match index {
                 0 => el.top(px(EXIT_DROP * p)),
-                _ => el.opacity(1.0 - p.clamp(0.0, 1.0)),
+                _ => fade_panel(el, 1.0 - p.clamp(0.0, 1.0)),
             },
         )
         .into_any_element()
@@ -150,7 +159,7 @@ where
             cx,
             |el, index, p| match index {
                 0 => el.top(px(ENTER_RISE * (1.0 - p))),
-                _ => el.opacity(p.clamp(0.0, 1.0)),
+                _ => fade_panel(el, p.clamp(0.0, 1.0)),
             },
         )
         .into_any_element()

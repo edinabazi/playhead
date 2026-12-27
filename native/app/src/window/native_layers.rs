@@ -47,6 +47,8 @@ pub struct WaveformCutout {
     pub bounds: Bounds<Pixels>,
     /// Corner radii in logical pixels: `[top_left, top_right, bottom_right, bottom_left]`.
     pub corner_radii: [f32; 4],
+    /// Fraction of the native image covered by this overlay, from clear to opaque.
+    pub opacity: f32,
 }
 
 /// Parameters describing a waveform strip (main player or pocket/mini-player scrubber) to be
@@ -160,7 +162,7 @@ impl BarsSlot {
 
 #[cfg(target_os = "macos")]
 pub use mac::{
-    begin_hover_scope, control_hover, control_hover_line, overlay_occluder, row_hover, scrim,
+    dialog_cutout, begin_hover_scope, control_hover, control_hover_line, overlay_occluder, row_hover, scrim,
     waveform_cutout, NativeLayerHost, SUPPORTED,
 };
 
@@ -384,6 +386,7 @@ mod mac {
         x1: i32,
         y1: i32,
         radii: [u16; 4],
+        opacity: u8,
     }
 
     #[derive(Clone, PartialEq, Eq)]
@@ -397,7 +400,6 @@ mod mac {
     #[derive(Clone, Copy)]
     struct PlayheadAnim {
         width: f64,
-        height: f64,
         duration: f64,
         rate: f64,
         start_media: f64,
@@ -428,6 +430,20 @@ mod mac {
         cursor_width: f64,
         visible: bool,
         anim: Option<PlayheadAnim>,
+        /// Where the last frame put the layers. `None` once anything else has moved them.
+        placed: Option<WaveformPlacement>,
+    }
+
+    /// What a frame sets on layers whose bars, mask and colours are unchanged. A frame that would
+    /// set the same again skips its transaction: Core Animation may wait on the window server even
+    /// for an empty one, which held up every frame of the play button's icon.
+    #[derive(Clone, Copy, PartialEq)]
+    struct WaveformPlacement {
+        frame: CGRect,
+        corner_radius: f32,
+        split: Option<f64>,
+        /// The playhead's x while it stands still; `None` while it sweeps.
+        still_x: Option<f64>,
     }
 
     impl Drop for WaveformLayers {
@@ -505,6 +521,14 @@ mod mac {
     /// in the native macOS waveform layer so markers, bubbles, loop controls, and SoundCloud
     /// avatars stay rendered cleanly above the 120 Hz Core Animation playhead (#104).
     pub fn waveform_cutout(corner_radii: [f32; 4]) -> AnyElement {
+        cutout(corner_radii, 1.0)
+    }
+
+    pub fn dialog_cutout(opacity: f32) -> AnyElement {
+        cutout([0.0; 4], opacity)
+    }
+
+    fn cutout(corner_radii: [f32; 4], opacity: f32) -> AnyElement {
         canvas(
             move |bounds, window, cx| {
                 let clipped = bounds.intersect(&window.content_mask().bounds);
@@ -515,6 +539,7 @@ mod mac {
                     h.add_waveform_cutout(WaveformCutout {
                         bounds: clipped,
                         corner_radii,
+                        opacity,
                     });
                 });
             },
@@ -1417,6 +1442,7 @@ mod mac {
                 self.occluders.push(bounds);
                 self.add_waveform_cutout(WaveformCutout {
                     bounds,
+                    opacity: 1.0,
                     corner_radii: [0.0; 4],
                 });
             }
@@ -1633,6 +1659,40 @@ mod mac {
             let cursor_w = f64::from(spec.cursor_width);
             let size_changed =
                 (wf.width - width_f64).abs() > 1e-3 || (wf.height - height_f64).abs() > 1e-3;
+            let split = spec.backing_split.map(|x| f64::from(x).clamp(0.0, width_f64));
+            let progress = if spec.duration > 0.0 {
+                (spec.position / spec.duration).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let live_x = progress * width_f64;
+            let sweeps =
+                spec.playing && !spec.scrubbing && spec.duration > 0.0 && spec.advancing > 0.0;
+            let now_media = CACurrentMediaTime();
+            let keeps_sweep = sweeps
+                && !size_changed
+                && !new_shape
+                && wf.anim.is_some_and(|a| {
+                    (a.duration - spec.duration).abs() < 1e-3
+                        && (a.rate - spec.advancing).abs() < 1e-4
+                        && (a.predicted_x(now_media) - live_x).abs() < DRIFT_TOLERANCE_PX
+                });
+            let placement = WaveformPlacement {
+                frame: root_rect,
+                corner_radius: spec.corner_radius,
+                split,
+                still_x: (!sweeps).then_some(live_x),
+            };
+            if wf.placed == Some(placement)
+                && (keeps_sweep || !sweeps)
+                && !size_changed
+                && new_images.is_none()
+                && new_mask.is_none()
+                && wf.brand_bgra == Some(brand_bgra)
+            {
+                self.waveform_claimed_gen = self.frame_gen;
+                return true;
+            }
 
             with_no_actions(|| {
                 wf.root.setFrame(root_rect);
@@ -1646,7 +1706,6 @@ mod mac {
                     wf.cursor_width = cursor_w;
                     wf.anim = None;
                 }
-                let split = spec.backing_split.map(|x| f64::from(x).clamp(0.0, width_f64));
                 if size_changed || wf.backing_split != split {
                     wf.set_backing_split(split);
                 }
@@ -1701,28 +1760,14 @@ mod mac {
                     wf.brand_bgra = Some(brand_bgra);
                 }
 
-                let progress = if spec.duration > 0.0 {
-                    (spec.position / spec.duration).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let live_x = progress * width_f64;
                 let max_cursor = (width_f64 - cursor_w).max(0.0);
 
                 if split.is_some() && !wf.unplayed.isHidden() {
                     // Metal caught up with the previous backwards scrub.
                     wf.unplayed.setHidden(true);
                 }
-                if spec.playing && !spec.scrubbing && spec.duration > 0.0 && spec.advancing > 0.0 {
-                    let now_media = CACurrentMediaTime();
-                    let keep_existing = wf.anim.is_some_and(|a| {
-                        (a.width - width_f64).abs() < 1e-3
-                            && (a.height - height_f64).abs() < 1e-3
-                            && (a.duration - spec.duration).abs() < 1e-3
-                            && (a.rate - spec.advancing).abs() < 1e-4
-                            && (a.predicted_x(now_media) - live_x).abs() < DRIFT_TOLERANCE_PX
-                    });
-                    if !keep_existing {
+                if sweeps {
+                    if !keeps_sweep {
                         wf.start_linear_sweep(
                             live_x,
                             width_f64,
@@ -1737,6 +1782,7 @@ mod mac {
                 } else {
                     wf.set_static_x(live_x, height_f64, cursor_w, max_cursor);
                 }
+                wf.placed = Some(placement);
             });
 
             self.waveform_claimed_gen = self.frame_gen;
@@ -1774,7 +1820,7 @@ mod mac {
             let idx = which as usize;
             let visible_rect = slot.intersect(&clip);
             let covered = self.waveform_cutouts.iter().any(|cutout| {
-                cutout.bounds.intersect(&visible_rect) == visible_rect
+                cutout.opacity >= 1.0 && cutout.bounds.intersect(&visible_rect) == visible_rect
             });
             if !self.waveform_allowed() || covered || self.is_occluded(visible_rect) {
                 if self.bars[idx].as_ref().is_some_and(|b| b.visible) {
@@ -1925,6 +1971,7 @@ mod mac {
                 cursor_width: 2.0,
                 visible: false,
                 anim: None,
+                placed: None,
             }
         }
 
@@ -1973,6 +2020,7 @@ mod mac {
             self.cursor.removeAnimationForKey(&key);
             self.visible = false;
             self.anim = None;
+            self.placed = None;
         }
 
         fn set_static_x(&mut self, x: f64, height: f64, cursor_w: f64, max_cursor: f64) {
@@ -1980,6 +2028,7 @@ mod mac {
             self.played_clip.removeAnimationForKey(&key);
             self.cursor.removeAnimationForKey(&key);
             self.anim = None;
+            self.placed = None;
 
             let split_x = x.clamp(0.0, self.width);
             let cursor_x = x.clamp(0.0, max_cursor);
@@ -2069,7 +2118,6 @@ mod mac {
 
             self.anim = Some(PlayheadAnim {
                 width,
-                height,
                 duration,
                 rate,
                 start_media: now_media,
@@ -2545,6 +2593,9 @@ mod mac {
         let max_y = h_px as i32;
         let mut out = Vec::with_capacity(cutouts.len());
         for cutout in cutouts {
+            if cutout.opacity <= 0.0 {
+                continue;
+            }
             let clipped = cutout.bounds.intersect(&strip);
             if clipped.is_empty() {
                 continue;
@@ -2574,6 +2625,7 @@ mod mac {
                 x1,
                 y1,
                 radii,
+                opacity: (cutout.opacity.clamp(0.0, 1.0) * 255.0).round() as u8,
             });
         }
         out
@@ -2626,7 +2678,7 @@ mod mac {
                     if inside <= 0.0 {
                         continue;
                     }
-                    let keep = ((1.0 - inside) * 255.0).round() as u8;
+                    let keep = (255.0 - inside * f32::from(cutout.opacity)).round() as u8;
                     let i = row_offset + px as usize * 4;
                     let prev = buf[i + 3];
                     let next = ((u16::from(prev) * u16::from(keep)) / 255) as u8;
@@ -2853,6 +2905,25 @@ mod mac {
         }
 
         #[test]
+        fn moving_the_waveform_between_frames_makes_the_next_frame_place_it_again() {
+            let parent = CALayer::new();
+            let mut wave = WaveformLayers::attach(&parent);
+            (wave.width, wave.height) = (400.0, 60.0);
+            let placed = Some(WaveformPlacement {
+                frame: parent.frame(),
+                corner_radius: 0.0,
+                split: Some(100.0),
+                still_x: Some(100.0),
+            });
+            wave.placed = placed;
+            wave.set_static_x(130.0, 60.0, 2.0, 398.0);
+            assert!(wave.placed.is_none());
+            wave.placed = placed;
+            wave.hide();
+            assert!(wave.placed.is_none());
+        }
+
+        #[test]
         fn cached_sidebar_restores_the_selection_made_under_a_toast() {
             let mut host = NativeLayerHost::new();
             let parent = CALayer::new();
@@ -3053,18 +3124,39 @@ mod mac {
         }
 
         #[test]
+        fn a_fading_dialog_reveals_the_cursor_along_with_the_underlying_bars() {
+            let strip = Bounds::new(point(px(0.), px(0.)), size(px(16.), px(8.)));
+            for (opacity, expected) in [(1.0, 0), (0.5, 127), (0.0, 255)] {
+                let panel = WaveformCutout {
+                    bounds: Bounds::new(point(px(0.), px(4.)), size(px(16.), px(8.))),
+                    opacity,
+                    corner_radii: [0.0; 4],
+                };
+                let cutouts = collect_local_cutouts(&[panel], strip, 1.0, 16, 8);
+                assert_eq!(cutouts.is_empty(), opacity == 0.0);
+                let key = WaveformMaskKey { w_px: 16, h_px: 8, flip_y: false, cutouts };
+                let mask = rasterize_mask_bytes(&key).unwrap();
+                assert_eq!(mask[3], 255);
+                assert_eq!(mask[7 * 16 * 4 + 3], expected);
+            }
+        }
+
+        #[test]
         fn waveform_cutout_mask_punches_flags_and_lines_and_keeps_bars_visible() {
             let strip = Bounds::new(point(px(100.), px(50.)), size(px(200.), px(60.)));
             let flag = WaveformCutout {
                 bounds: Bounds::new(point(px(120.), px(50.)), size(px(13.), px(14.))),
+                opacity: 1.0,
                 corner_radii: [0.0, 0.0, 3.0, 3.0],
             };
             let line = WaveformCutout {
                 bounds: Bounds::new(point(px(126.), px(50.)), size(px(1.), px(60.))),
+                opacity: 1.0,
                 corner_radii: [0.0; 4],
             };
             let outside = WaveformCutout {
                 bounds: Bounds::new(point(px(0.), px(0.)), size(px(20.), px(20.))),
+                opacity: 1.0,
                 corner_radii: [0.0; 4],
             };
             let cutouts = collect_local_cutouts(&[flag, line, outside], strip, 2.0, 400, 120);

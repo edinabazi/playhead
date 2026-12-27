@@ -76,12 +76,14 @@ pub(crate) fn band(section: PlaybackLoop, duration: f64) -> gpui_kit::Div {
                             if !left.is_empty() {
                                 host.add_waveform_cutout(WaveformCutout {
                                     bounds: left,
+                                    opacity: 1.0,
                                     corner_radii: [0.0; 4],
                                 });
                             }
                             if !right.is_empty() {
                                 host.add_waveform_cutout(WaveformCutout {
                                     bounds: right,
+                                    opacity: 1.0,
                                     corner_radii: [0.0; 4],
                                 });
                             }

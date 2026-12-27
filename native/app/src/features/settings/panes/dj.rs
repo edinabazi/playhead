@@ -78,6 +78,14 @@ pub fn sections(this: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<
             choose(cx, ranges.clone(), |s, range| s.dj.bpm_range = range),
         )
         .also("tempo double half"),
+        switch(
+            "keep-bitrate-and-bpm",
+            "Keep bitrate and BPM visible",
+            "Show both when available, even on lossless tracks",
+            dj.keep_bitrate_and_bpm,
+            toggle(cx, |s, on| s.dj.keep_bitrate_and_bpm = on),
+        )
+        .also("kbps tempo bit rate player"),
     ];
     vec![
         section("Keys", keys),

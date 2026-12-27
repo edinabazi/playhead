@@ -71,6 +71,9 @@ pub struct PlaybackStore {
     track: Option<LibraryTrack>,
     /// Motion-clock timestamp when `track` last switched to a different track id.
     track_changed_at: Option<f64>,
+    /// Another skip interrupted the last entrance. Show this track without
+    /// restarting the cover transition and 0.8 s waveform sweep (#119).
+    rapid_skip: bool,
     play_id: u64,
     waveform: Option<Arc<Waveform>>,
     /// Motion-clock timestamp when `waveform` became available for the current track.
@@ -237,6 +240,7 @@ impl PlaybackStore {
             player,
             track: None,
             track_changed_at: None,
+            rapid_skip: false,
             play_id: 0,
             waveform: None,
             waveform_arrived_at: None,
@@ -432,7 +436,7 @@ impl PlaybackStore {
     }
 
     pub fn track_changed_at(&self) -> Option<f64> {
-        self.track_changed_at
+        self.track_changed_at.filter(|_| !self.rapid_skip)
     }
 
     pub fn waveform(&self) -> Option<&Arc<Waveform>> {
@@ -440,7 +444,7 @@ impl PlaybackStore {
     }
 
     pub fn waveform_arrived_at(&self) -> Option<f64> {
-        self.waveform_arrived_at
+        self.waveform_arrived_at.filter(|_| !self.rapid_skip)
     }
 
     /// Distinguishes consecutive plays of the same song, including gapless repeats.
@@ -455,7 +459,11 @@ impl PlaybackStore {
         self.play_id = self.play_id.wrapping_add(1);
         self.track = track;
         if changed {
-            self.track_changed_at = Some(crate::widgets::motion::now());
+            let now = crate::widgets::motion::now();
+            self.rapid_skip = self.track.is_some() && self.track_changed_at.is_some_and(|last| {
+                now - last < playhead_model::motion::sweep::LENGTH
+            });
+            self.track_changed_at = self.track.as_ref().map(|_| now);
         }
     }
 

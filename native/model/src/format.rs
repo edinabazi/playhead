@@ -117,11 +117,11 @@ pub struct InfoPart {
 
 /// The player's info line (`Player.tsx`): format, bit depth / sample rate (when lossless/hi-res),
 /// bit rate and BPM, e.g. `MP3 · 320 kbps · 128 BPM`. Lossless files leave the bit rate out:
-/// it follows from the bit depth and sample rate, and only takes room.
+/// enable the DJ display to include the measured rate for these too.
 /// Tempos read in `bpm_range` (Settings › DJ).
 pub fn track_info(
     track: &crate::records::LibraryTrack,
-    bpm_range: crate::settings::BpmRange,
+    dj: &crate::settings::DjSettings,
 ) -> Vec<InfoPart> {
     let mut parts = Vec::new();
     let mut push = |kind, text: String| parts.push(InfoPart { kind, text });
@@ -158,11 +158,11 @@ pub fn track_info(
     }
     // Lossy formats carry no bit depth; lossless ones do, or are known by their extension.
     let lossless = bit_depth.is_some() || LOSSLESS.contains(&extension.to_ascii_lowercase().as_str());
-    if let Some(rate) = track.bit_rate.filter(|rate| *rate > 0.0 && !lossless) {
+    if let Some(rate) = track.bit_rate.filter(|rate| *rate > 0.0 && (!lossless || dj.keep_bitrate_and_bpm)) {
         push(InfoKind::BitRate, format!("{} kbps", (rate / 1000.0).round()));
     }
     if let Some(bpm) = track.bpm.filter(|bpm| *bpm > 0.0) {
-        push(InfoKind::Bpm, format!("{} BPM", bpm_range.fold(bpm).round()));
+        push(InfoKind::Bpm, format!("{} BPM", dj.bpm_range.fold(bpm).round()));
     }
     parts
 }
@@ -177,6 +177,24 @@ mod info_tests {
     use crate::records::LibraryTrack;
 
     #[test]
+    fn pinned_bitrate_follows_the_current_track() {
+        let dj = crate::settings::DjSettings {
+            keep_bitrate_and_bpm: true,
+            ..Default::default()
+        };
+        let mut track = LibraryTrack {
+            file_name: "Тест.flac".into(),
+            bit_rate: Some(902_000.0),
+            bpm: Some(128.0),
+            ..Default::default()
+        };
+        let line = |track: &LibraryTrack| super::join_info(&super::track_info(track, &dj));
+        assert_eq!(line(&track), "FLAC · 902 kbps · 128 BPM");
+        track.bit_rate = None;
+        assert_eq!(line(&track), "FLAC · 128 BPM");
+    }
+
+    #[test]
     fn info_line_reads_like_electron_without_lossless_bit_rates() {
         let track = LibraryTrack {
             file_name: "Turbo.wav".into(),
@@ -184,7 +202,7 @@ mod info_tests {
             bpm: Some(140.2),
             ..Default::default()
         };
-        assert_eq!(super::join_info(&super::track_info(&track, crate::settings::BpmRange::AsDetected)), "WAV · 140 BPM");
+        assert_eq!(super::join_info(&super::track_info(&track, &Default::default())), "WAV · 140 BPM");
 
         let mp3 = LibraryTrack {
             file_name: "Song.mp3".into(),
@@ -193,7 +211,7 @@ mod info_tests {
             bpm: Some(128.0),
             ..Default::default()
         };
-        assert_eq!(super::join_info(&super::track_info(&mp3, crate::settings::BpmRange::AsDetected)), "MP3 · 320 kbps · 128 BPM");
+        assert_eq!(super::join_info(&super::track_info(&mp3, &Default::default())), "MP3 · 320 kbps · 128 BPM");
 
         let hires = LibraryTrack {
             file_name: "Track.flac".into(),
@@ -202,7 +220,7 @@ mod info_tests {
             bit_rate: Some(2_840_000.0),
             ..Default::default()
         };
-        assert_eq!(super::join_info(&super::track_info(&hires, crate::settings::BpmRange::AsDetected)), "FLAC · 24-bit / 96 kHz");
+        assert_eq!(super::join_info(&super::track_info(&hires, &Default::default())), "FLAC · 24-bit / 96 kHz");
 
         let dsd = LibraryTrack {
             file_name: "Album.dsf".into(),
@@ -211,6 +229,6 @@ mod info_tests {
             sample_rate: Some(2_822_400.0),
             ..Default::default()
         };
-        assert_eq!(super::join_info(&super::track_info(&dsd, crate::settings::BpmRange::AsDetected)), "DSD64 · 2.8 MHz");
+        assert_eq!(super::join_info(&super::track_info(&dsd, &Default::default())), "DSD64 · 2.8 MHz");
     }
 }

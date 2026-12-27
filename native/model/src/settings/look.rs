@@ -100,6 +100,26 @@ mod tests {
     use crate::settings::AppearanceSettings;
 
     #[test]
+    fn player_display_overrides_round_trip_without_changing_old_defaults() {
+        use crate::records::MarkerColor;
+        use crate::settings::AppSettings;
+        let mut settings = AppSettings::default();
+        let original = serde_json::to_value(&settings).unwrap();
+        assert!(original["appearance"].get("waveformColor").is_none());
+        assert!(original["dj"].get("keepBitrateAndBpm").is_none());
+        settings.appearance.waveform_color = Some(MarkerColor::Cyan);
+        settings.dj.keep_bitrate_and_bpm = true;
+        let mut saved = serde_json::to_value(&settings).unwrap();
+        let loaded: AppSettings = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(loaded.appearance.waveform_color, Some(MarkerColor::Cyan));
+        assert!(loaded.dj.keep_bitrate_and_bpm);
+        saved["appearance"]["waveformColor"] = "unknown".into();
+        let loaded: AppSettings = serde_json::from_value(saved).unwrap();
+        assert_eq!(loaded.appearance.waveform_color, None);
+        assert!(loaded.dj.keep_bitrate_and_bpm);
+    }
+
+    #[test]
     fn tooltip_delay_preserves_defaults_and_round_trips_overrides() {
         let mut settings: AppearanceSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(settings.tooltip_delay.duration(), None);

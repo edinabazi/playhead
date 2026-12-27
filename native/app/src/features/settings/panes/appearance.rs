@@ -1,7 +1,10 @@
 //! Appearance: the window (theme, transparency, motion) and the player's buttons. While the
 //! transparency slider is held only it shows, so the window behind is seen.
 
-use gpui_kit::{prelude::*, Context, Window};
+use crate::theme;
+use crate::widgets::tooltip::component_tooltip;
+use gpui_kit::{div, prelude::*, px, Context, ParentElement, Styled, Window};
+use playhead_model::records::MarkerColor;
 use playhead_model::settings::{AppSettings, PlayerTools, ThemePreference, TooltipDelay};
 
 use super::{choose, position, toggle};
@@ -71,6 +74,7 @@ pub fn sections(
     );
     let tools = appearance.tools;
     let player = vec![
+        waveform_colors(appearance.waveform_color, cx),
         tool(
             "tool-lyrics",
             "Lyrics",
@@ -100,6 +104,45 @@ pub fn sections(
     ];
     // The OS sets the corner radius. Preserve the stored value for 0.4 libraries.
     vec![section("Window", window_items), section("Player", player)]
+}
+
+fn waveform_colors(current: Option<MarkerColor>, cx: &mut Context<SettingsDialog>) -> Item {
+    let colors = std::iter::once(None).chain(MarkerColor::ALL.map(Some));
+    let swatches = div()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_1))
+        .children(colors.enumerate().map(|(index, color)| {
+            let label = color.map_or_else(|| "Default".to_string(), |c| format!("{c:?}"));
+            let entity = cx.entity();
+            let swatch = div()
+                .id(("waveform-color", index))
+                .size(px(24.0))
+                .rounded_full()
+                .border_2()
+                .border_color(if current == color {
+                    theme::ink()
+                } else {
+                    theme::card()
+                })
+                .p(px(2.0))
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::wash()))
+                .child(
+                    div()
+                        .size_full()
+                        .rounded_full()
+                        .bg(theme::palette::waveform_ink(color)),
+                )
+                .on_click(move |_, _, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.set(cx, |s| s.appearance.waveform_color = color)
+                    });
+                });
+            component_tooltip(swatch, label)
+        }));
+    crate::features::settings::rows::control("Waveform color", "Color of the played bars", swatches)
+        .also("colour mini player")
 }
 
 /// A switch for one of the player's tools.

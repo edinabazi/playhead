@@ -14,7 +14,9 @@ use playhead_model::marker_range::MarkerRange;
 use playhead_model::playback_loop::PlaybackLoop;
 use playhead_model::waveform::Waveform;
 
-use crate::features::player::waveform::{ScrubPreview, ScrubThrottle};
+use crate::features::player::waveform::{
+    paint_cursor, reconcile_fallback_ticker, ScrubPreview, ScrubThrottle, CURSOR_WIDTH,
+};
 use crate::features::player::{loop_region, markers::MarkerLayer};
 use crate::stores::PlaybackStore;
 use crate::theme;
@@ -22,13 +24,14 @@ use crate::window::native_layers::{NativeLayerHost, WaveformLayerSpec};
 
 const BAR: f32 = 2.0;
 const GAP: f32 = 1.5;
-const CURSOR: f32 = 2.0;
 /// The hairline and its dot, without a waveform.
 const LINE: f32 = 3.0;
 const DOT: f32 = 9.0;
 
 #[derive(IntoElement)]
 pub struct Scrubber {
+    pub fallback: Rc<Cell<bool>>,
+    pub ink: gpui_kit::Hsla,
     pub waveform: Option<Arc<Waveform>>,
     pub markers: Option<Entity<MarkerLayer>>,
     pub marker_range: Option<MarkerRange>,
@@ -51,6 +54,7 @@ pub struct Scrubber {
 fn paint_bars(
     bounds: Bounds<Pixels>,
     waveform: &Waveform,
+    ink: gpui_kit::Hsla,
     progress: f32,
     duration: f64,
     marker_range: Option<MarkerRange>,
@@ -66,7 +70,7 @@ fn paint_bars(
         let offset = index as f32 * (BAR + GAP);
         let half = (peak * (height / 2.0 - 1.0)).max(1.0);
         let mut color = if offset + BAR / 2.0 < played {
-            theme::ink()
+            ink
         } else {
             theme::line_strong()
         };
@@ -85,17 +89,7 @@ fn paint_bars(
             .corner_radii(px(BAR / 2.0)),
         );
     }
-    let cursor = played.clamp(0.0, width - CURSOR);
-    window.paint_quad(
-        fill(
-            Bounds::new(
-                point(px(left + cursor), px(top)),
-                size(px(CURSOR), px(height)),
-            ),
-            theme::brand(),
-        )
-        .corner_radii(px(CURSOR / 2.0)),
-    );
+    paint_cursor(bounds, progress, theme::brand(), window);
 }
 
 fn paint_line(bounds: Bounds<Pixels>, progress: f32, enabled: bool, window: &mut Window) {
@@ -141,6 +135,8 @@ impl RenderOnce for Scrubber {
         let bounds = Rc::new(Cell::new(Bounds::default()));
         let (paint_at, down_at) = (bounds.clone(), bounds);
         let (progress, enabled) = (self.progress, self.enabled);
+        let ink = self.ink;
+        let fallback = self.fallback;
         let marker_range = self.marker_range;
         let section = self.section;
         let waveform = self.waveform.filter(|waveform| !waveform.is_empty());
@@ -191,13 +187,13 @@ impl RenderOnce for Scrubber {
                                         scrubbing,
                                         marker_range,
                                         loop_section: section,
-                                        ink: theme::ink(),
+                                        ink,
                                         unplayed: theme::line_strong(),
                                         brand: theme::brand(),
                                         bar_width: BAR,
                                         bar_gap: GAP,
                                         bar_radius: BAR / 2.0,
-                                        cursor_width: CURSOR,
+                                        cursor_width: CURSOR_WIDTH,
                                         corner_radius: 0.0,
                                     },
                                     window,
@@ -205,11 +201,21 @@ impl RenderOnce for Scrubber {
                             }),
                             _ => false,
                         };
+                        let occluded = crate::window::native_layers::SUPPORTED
+                            && paint_native.read(cx).overlay_blocked(bounds);
+                        if reconcile_fallback_ticker(
+                            &fallback,
+                            painted_native,
+                            occluded || waveform.is_none() || !enabled,
+                        ) {
+                            window.request_animation_frame();
+                        }
                         if !painted_native {
                             match (&waveform, enabled) {
                                 (Some(waveform), true) => paint_bars(
                                     bounds,
                                     waveform,
+                                    ink,
                                     progress,
                                     duration,
                                     marker_range,

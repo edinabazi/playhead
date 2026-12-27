@@ -73,7 +73,7 @@ mod mac {
     use std::time::{Duration, Instant};
 
     use futures::StreamExt;
-    use gpui_kit::{App, AppContext, Context, Entity, Subscription, WindowHandle};
+    use gpui_kit::{App, AppContext, Context, Entity, Subscription, Task, WindowHandle};
 
     use super::panel::{self, Panel};
     use super::status_item::{Action, StatusItem};
@@ -85,11 +85,18 @@ mod mac {
     /// closed it: it leaves the panel closed instead of opening it again.
     const REOPEN_GUARD: Duration = Duration::from_millis(250);
 
+    /// How long a change waits before the icon shows it. One of the first changes after launch
+    /// holds up the main thread for about 100 ms while macOS redraws the icon, so it must not land
+    /// on the play button's icon, which is still moving (0.18 s).
+    const SETTLE: Duration = Duration::from_millis(350);
+
     pub struct MenuBarController {
         library: Entity<LibraryStore>,
         playback: Entity<PlaybackStore>,
         item: StatusItem,
         last: MenuBarState,
+        /// A change the icon does not show yet, and the timer that will show it.
+        pending: Option<(MenuBarState, Task<()>)>,
         panel: Option<WindowHandle<Panel>>,
         closed_at: Rc<Cell<Option<Instant>>>,
         on_toggle_mini: Rc<dyn Fn(&mut App)>,
@@ -114,12 +121,13 @@ mod mac {
                     playback: playback.clone(),
                     item,
                     last: MenuBarState::default(),
+                    pending: None,
                     panel: None,
                     closed_at: Rc::default(),
                     on_toggle_mini,
                     _subscriptions: subscriptions,
                 };
-                this.sync(cx);
+                this.show(MenuBarState::of(playback.read(cx)));
                 this
             });
             let controller = entity.downgrade();
@@ -202,9 +210,28 @@ mod mac {
 
         fn sync(&mut self, cx: &mut Context<Self>) {
             let next = MenuBarState::of(self.playback.read(cx));
-            if next != self.last {
-                self.item.update(&next);
-                self.last = next;
+            if next == self.last {
+                self.pending = None;
+                return;
+            }
+            if self.pending.as_ref().is_some_and(|(state, _)| *state == next) {
+                return;
+            }
+            let timer = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SETTLE).await;
+                let _ = this.update(cx, |this, _| {
+                    if let Some((state, _)) = this.pending.take() {
+                        this.show(state);
+                    }
+                });
+            });
+            self.pending = Some((next, timer));
+        }
+
+        fn show(&mut self, state: MenuBarState) {
+            if state != self.last {
+                self.item.update(&state);
+                self.last = state;
             }
         }
     }

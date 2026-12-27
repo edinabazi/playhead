@@ -6,11 +6,13 @@ mod scrubber;
 mod up_next;
 mod volume;
 
-use std::time::Instant;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{
     div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, IntoElement, ParentElement,
-    Render, Styled, Subscription, Window,
+    Render, Styled, Subscription, Task, Window,
 };
 use playhead_model::actions::toggle_favorite;
 use playhead_model::playback_loop::PlaybackLoop;
@@ -50,19 +52,22 @@ pub enum PocketEvent {
 }
 
 /// Visual fields of `PlaybackStore` that actually change what `PocketPlayer` draws.
-/// Quantizing progress to the scrubber's ~260 px width and whole seconds avoids redrawing the
-/// menu bar popover 30 times a second when the cursor hasn't moved a pixel (#80).
+/// The native sweep and GPUI fallback each read the live clock independently.
+/// Store changes matter for the labels, play state, and seeks while stopped.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct PocketSnapshot {
     track_id: Option<String>,
     playing: bool,
     loading: bool,
+    buffering: bool,
+    failed: bool,
     has_waveform: bool,
+    duration: f64,
     section: Option<PlaybackLoop>,
     volume_pct: i32,
     muted: bool,
     shown_second: i64,
-    scrubber_px: i32,
+    stopped_position: Option<f64>,
 }
 
 impl PocketSnapshot {
@@ -75,28 +80,42 @@ impl PocketSnapshot {
             track.map_or(0.0, |t| t.duration)
         };
         let position = status.position.clamp(0.0, duration.max(0.0));
-        let progress = if duration > 0.0 {
-            (position / duration).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let scrubber_px = if frame::native_layers::SUPPORTED && pb.waveform().is_some() {
-            0
-        } else {
-            (progress * 260.0).round() as i32
-        };
         Self {
             track_id: track.map(|t| t.id.clone()),
             playing: pb.is_playing(),
             section: pb.section(),
             loading: status.loading,
-            has_waveform: pb.waveform().is_some(),
+            buffering: status.buffering,
+            failed: pb.error().is_some(),
+            has_waveform: pb.waveform().is_some_and(|waveform| !waveform.is_empty()),
+            duration,
             volume_pct: (pb.volume() * 100.0).round() as i32,
             muted: pb.is_muted(),
             shown_second: position.floor() as i64,
-            scrubber_px,
+            stopped_position: (!pb.is_playing()).then_some(position),
         }
     }
+}
+
+/// A render can precede the first audio callback. Retry without repainting
+/// until the heard clock moves, then let the next paint arm a new task.
+/// A native sweep only needs this while waiting for its initial rate.
+fn cursor_delays(fallback: bool, duration: f64, rate: f64) -> Option<[u64; 5]> {
+    if !fallback && rate > 0.0 {
+        return None;
+    }
+    let first = if rate <= 0.0 {
+        16
+    } else if duration < 60.0 * rate {
+        33
+    } else {
+        66
+    };
+    Some([first, 32, 64, 128, 256])
+}
+
+fn cursor_changed((position, rate): (f64, f64), (next, advancing): (f64, f64)) -> bool {
+    next != position || (rate <= 0.0 && advancing > 0.0)
 }
 
 pub struct PocketPlayer {
@@ -113,6 +132,9 @@ pub struct PocketPlayer {
     markers: Option<Entity<MarkerLayer>>,
     scrub: Entity<Option<ScrubPreview>>,
     scrub_throttle: ScrubThrottle,
+    fallback: Rc<Cell<bool>>,
+    tick: Option<Task<()>>,
+    visibility: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -162,6 +184,9 @@ impl PocketPlayer {
             up_next_for: Vec::new(),
             scrub,
             scrub_throttle: ScrubThrottle::new(Instant::now()),
+            fallback: Rc::new(Cell::new(!frame::native_layers::SUPPORTED)),
+            tick: None,
+            visibility: None,
             _subscriptions: subscriptions,
         }
     }
@@ -169,10 +194,78 @@ impl PocketPlayer {
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.visible != visible {
             self.visible = visible;
+            if !visible {
+                self.tick = None;
+            }
             if visible {
                 cx.notify();
             }
         }
+    }
+
+    /// The store only publishes elapsed seconds. On GPUI, sample the audio clock
+    /// between them. Arm at most one tick per paint so a hidden view cannot spin.
+    fn schedule_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.visibility.is_none() {
+            let weak = cx.weak_entity();
+            self.visibility = Some(window.observe_window_visibility(move |_, window, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    if !window.is_visible() {
+                        this.tick = None;
+                    } else if this.visible {
+                        cx.notify();
+                    }
+                });
+            }));
+        }
+        if !self.wants_tick(cx) || !window.is_visible() {
+            self.tick = None;
+            return;
+        }
+        if self.tick.is_some() {
+            return;
+        }
+        let pb = self.playback.read(cx);
+        let clock = pb.waveform_playback();
+        let Some(delays) = cursor_delays(self.fallback.get(), pb.status().duration, clock.1) else {
+            return;
+        };
+        self.tick = Some(cx.spawn(async move |this, cx| {
+            for (index, delay) in delays.into_iter().enumerate() {
+                cx.background_executor()
+                    .timer(Duration::from_millis(delay))
+                    .await;
+                let retry = this.update(cx, |this, cx| {
+                    if this.wants_tick(cx) {
+                        if cursor_changed(clock, this.playback.read(cx).waveform_playback()) {
+                            cx.notify();
+                        } else if index + 1 < delays.len() {
+                            return true;
+                        }
+                    }
+                    this.tick = None;
+                    false
+                });
+                if !matches!(retry, Ok(true)) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn wants_tick(&self, cx: &Context<Self>) -> bool {
+        if !self.visible {
+            return false;
+        }
+        let pb = self.playback.read(cx);
+        pb.is_playing()
+            && !pb.status().loading
+            && !pb.status().buffering
+            && pb.error().is_none()
+            && !self.scrub.read(cx).as_ref().is_some_and(|preview| {
+                preview.track_id.as_deref() == pb.track().map(|track| track.id.as_str())
+            })
+            && pb.waveform().is_some_and(|waveform| !waveform.is_empty())
     }
 
     fn refresh_up_next(&mut self, cx: &mut Context<Self>) {
@@ -338,7 +431,10 @@ impl PocketPlayer {
         let playback = self.playback.read(cx);
         let status = playback.status();
         let (live_position, advancing) = playback.waveform_playback();
-        let playing = playback.is_playing() && !status.loading && !status.buffering;
+        let playing = playback.is_playing()
+            && !status.loading
+            && !status.buffering
+            && playback.error().is_none();
         let duration = if status.duration > 0.0 {
             status.duration
         } else {
@@ -380,6 +476,15 @@ impl PocketPlayer {
             .flex_col()
             .gap(px(theme::SPACE_2))
             .child(Scrubber {
+                fallback: self.fallback.clone(),
+                ink: theme::palette::waveform_ink(
+                    self.library
+                        .read(cx)
+                        .shell()
+                        .settings
+                        .appearance
+                        .waveform_color,
+                ),
                 waveform: playback.waveform().cloned(),
                 markers: self.markers.clone(),
                 section: playback
@@ -578,6 +683,7 @@ fn footer_button(
 impl Render for PocketPlayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.visible = true;
+        self.schedule_cursor(window, cx);
         self.scrub_throttle.clear_pending();
         let track = self.playback.read(cx).track().cloned();
         let core = div()
@@ -614,5 +720,37 @@ impl Render for PocketPlayer {
                     .child(self.footer(cx)),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cursor_changed, cursor_delays};
+
+    #[test]
+    fn a_late_audio_callback_wakes_the_cursor_without_waiting_a_whole_second() {
+        let initial = (0.0, 0.0);
+        for fallback in [false, true] {
+            let delays = cursor_delays(fallback, 180.0, initial.1).unwrap();
+            let samples = [initial, initial, (0.0, 1.0), (0.033, 1.0)];
+            let first_redraw = delays
+                .into_iter()
+                .zip(samples)
+                .scan(0, |elapsed, (delay, sample)| {
+                    *elapsed += delay;
+                    Some((*elapsed, sample))
+                })
+                .find(|(_, sample)| cursor_changed(initial, *sample));
+            assert_eq!(first_redraw, Some((112, (0.0, 1.0))));
+            assert!(delays.iter().sum::<u64>() < 1000);
+        }
+    }
+
+    #[test]
+    fn only_the_fallback_polls_during_steady_playback() {
+        assert!(cursor_delays(false, 180.0, 1.0).is_none());
+        assert!(cursor_delays(true, 180.0, 1.0).is_some());
+        assert!(!cursor_changed((1.0, 1.0), (1.0, 1.0)));
+        assert!(cursor_changed((1.0, 1.0), (1.001, 1.0)));
     }
 }

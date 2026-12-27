@@ -37,17 +37,11 @@ pub struct Frame {
 }
 
 impl SwapState {
-    fn advance(
-        &mut self,
-        shown: Shown,
-        changed_at: Option<f64>,
-        now: f64,
-        reduced: bool,
-    ) -> Frame {
+    fn advance(&mut self, shown: Shown, changed_at: Option<f64>, now: f64, reduced: bool) -> Frame {
         if self.current.key() != shown.key() {
-            let start = changed_at.unwrap_or(now).min(now);
-            let swap = (!reduced)
-                .then(|| TrackSwap::start(start, false))
+            let swap = changed_at
+                .filter(|_| !reduced)
+                .map(|start| TrackSwap::start(start.min(now), false))
                 .filter(|swap| !swap.is_done(now));
             if let Some(swap) = swap {
                 let old = std::mem::replace(&mut self.current, shown);
@@ -119,6 +113,23 @@ mod tests {
         assert!(frame.swap.is_some());
         assert_eq!(frame.previous.as_ref().and_then(|s| s.key()), Some("a"));
         assert_eq!(frame.current.key(), Some("b"));
+    }
+
+    #[test]
+    fn rapid_skips_clear_the_previous_cover_and_show_the_latest_track() {
+        let mut state = SwapState {
+            current: shown("a"),
+            previous: None,
+            swap: None,
+        };
+        state.advance(shown("b"), Some(1.0), 1.01, false);
+        let frame = state.advance(shown("c"), None, 1.1, false);
+        assert_eq!(frame.current.key(), Some("c"));
+        assert!(frame.swap.is_none() && frame.previous.is_none());
+        assert!(state
+            .advance(shown("d"), Some(3.0), 3.01, false)
+            .swap
+            .is_some());
     }
 
     #[test]

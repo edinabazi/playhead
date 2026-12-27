@@ -90,6 +90,7 @@ impl WaveformSnapshot {
 }
 
 pub struct WaveformView {
+    library: Entity<LibraryStore>,
     playback: Entity<PlaybackStore>,
     markers: Entity<MarkerLayer>,
     comments: Entity<CommentLayer>,
@@ -129,12 +130,15 @@ impl WaveformView {
         let mut last_snapshot = WaveformSnapshot::of(playback.read(cx), cx);
         let mut last_pos = playback.read(cx).live_position();
         let mut last_marker_range = last_snapshot.marker_range;
+        let mut last_color = library.read(cx).shell().settings.appearance.waveform_color;
         let subscriptions = vec![
             cx.observe(&scrub, |_, _, cx| cx.notify()),
-            cx.observe(&library, move |this, _, cx| {
+            cx.observe(&library, move |this, library, cx| {
+                let color = library.read(cx).shell().settings.appearance.waveform_color;
                 let range = this.playback.read(cx).active_marker_range(cx);
                 let next = range.is_active().then_some(range);
-                if next != last_marker_range {
+                if next != last_marker_range || color != last_color {
+                    last_color = color;
                     last_marker_range = next;
                     cx.notify();
                 }
@@ -156,6 +160,7 @@ impl WaveformView {
             }),
         ];
         Self {
+            library,
             playback,
             markers,
             comments,
@@ -278,6 +283,7 @@ impl Render for WaveformView {
             0.0
         };
         let strip = WaveformStrip {
+            ink: theme::palette::waveform_ink(self.library.read(cx).shell().settings.appearance.waveform_color),
             waveform: if error.is_some() {
                 None
             } else {

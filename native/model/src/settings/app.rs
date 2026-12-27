@@ -359,6 +359,11 @@ pub struct AppearanceSettings {
         skip_serializing_if = "super::look::is_default"
     )]
     pub tooltip_delay: super::TooltipDelay,
+    #[serde(
+        deserialize_with = "super::look::or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub waveform_color: Option<crate::records::MarkerColor>,
     /// Electron's window corner radius. The native app uses the OS's own corners and offers no
     /// setting; the value is kept so the file round-trips for Electron.
     #[serde(serialize_with = "crate::records::js_number::num")]
@@ -399,6 +404,7 @@ impl Default for AppearanceSettings {
             app_transparency: 95.0,
             reduce_motion: false,
             tooltip_delay: super::TooltipDelay::default(),
+            waveform_color: None,
             window_corner_radius: 49.0,
             theme: super::ThemePreference::default(),
             tools: super::PlayerTools::default(),

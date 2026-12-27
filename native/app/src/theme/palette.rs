@@ -173,6 +173,10 @@ pub fn ground() -> Hsla {
 pub fn ink() -> Hsla {
     palette().ink
 }
+pub fn waveform_ink(color: Option<MarkerColor>) -> Hsla {
+    color.map_or_else(ink, |c| marker_color(Some(c)))
+}
+
 pub fn on_ink() -> Hsla {
     palette().on_ink
 }
