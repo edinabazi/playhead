@@ -37,8 +37,10 @@ pub fn parse_smb_url(raw: &str) -> Option<SmbTarget> {
 
 /// Returns true if `path` starts with `smb://` (case-insensitive).
 pub fn is_smb_url(path: &str) -> bool {
-    let trimmed = path.trim_start();
-    trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("smb://")
+    const PREFIX: &str = "smb://";
+    path.trim_start()
+        .get(..PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(PREFIX))
 }
 
 /// Maps an `smb://` URL to a local filesystem path if the share is already mounted (macOS
@@ -148,6 +150,31 @@ mod tests {
     fn detects_smb_scheme_case_insensitively() {
         assert!(is_smb_url("SMB://server/share"));
         assert!(is_smb_url("smb://192.168.1.5/music"));
+        assert!(is_smb_url("  SmB://server/Музыка"));
         assert!(!is_smb_url("https://example.com/song.mp3"));
+    }
+
+    #[test]
+    fn rejects_local_paths_even_when_the_prefix_splits_a_utf8_character() {
+        assert!(!is_smb_url(r"D:\Музыка\track.flac"));
+        assert!(!is_smb_url(r"C:\Music\track.flac"));
+        assert!(!is_smb_url("/tmp/音楽/曲.flac"));
+        assert!(!is_smb_url("  /tmp/🎧/track.flac"));
+        assert!(!is_smb_url(""));
+    }
+
+    #[test]
+    fn handles_unicode_on_either_side_of_the_scheme_boundary() {
+        for folder in ["Музыка", "音楽", "🎧", "e\u{301}"] {
+            for padding in 0..=6 {
+                let local = format!(r"D:\{}{folder}\песня.flac", "a".repeat(padding));
+                assert!(!is_smb_url(&local));
+            }
+            assert!(!is_smb_url(&format!(r"\\nas\{folder}\песня.flac")));
+            let url = format!("smb://nas/{folder}/песня.flac");
+            assert!(is_smb_url(&url));
+            let target = parse_smb_url(&url).unwrap();
+            assert_eq!(unc_path(&target), format!(r"\\nas\{folder}\песня.flac"));
+        }
     }
 }
