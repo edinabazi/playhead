@@ -77,7 +77,7 @@ pub fn file_changed_ms(metadata: &fs::Metadata) -> Option<f64> {
         use std::os::unix::fs::MetadataExt;
         let secs = metadata.ctime();
         let nanos = metadata.ctime_nsec();
-        (secs >= 0).then(|| secs as f64 * 1000.0 + nanos as f64 / 1e6)
+        (secs >= 0).then_some(secs as f64 * 1000.0 + nanos as f64 / 1e6)
     }
     #[cfg(not(unix))]
     {

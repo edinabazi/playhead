@@ -108,29 +108,6 @@ pub fn lenient_selected_source<'de, D: serde::Deserializer<'de>>(
     Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
-#[cfg(test)]
-mod lenient_tests {
-    use super::*;
-
-    #[derive(Deserialize)]
-    struct Holder {
-        #[serde(default, deserialize_with = "lenient_selected_source")]
-        selected: Option<SelectedSource>,
-    }
-
-    #[test]
-    fn an_unknown_kind_of_page_reads_as_no_selection() {
-        let unknown: Holder =
-            serde_json::from_str(r#"{"selected":{"type":"library-health"}}"#).unwrap();
-        assert!(unknown.selected.is_none());
-        let known: Holder =
-            serde_json::from_str(r#"{"selected":{"type":"playlist","id":"p"}}"#).unwrap();
-        assert!(known.selected.unwrap().is(SourceType::Playlist, "p"));
-        let none: Holder = serde_json::from_str(r#"{"selected":null}"#).unwrap();
-        assert!(none.selected.is_none());
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MarkerColor {
@@ -173,4 +150,27 @@ pub struct TrackMarker {
     pub slot: Option<u8>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+#[cfg(test)]
+mod lenient_tests {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Holder {
+        #[serde(default, deserialize_with = "lenient_selected_source")]
+        selected: Option<SelectedSource>,
+    }
+
+    #[test]
+    fn an_unknown_kind_of_page_reads_as_no_selection() {
+        let unknown: Holder =
+            serde_json::from_str(r#"{"selected":{"type":"library-health"}}"#).unwrap();
+        assert!(unknown.selected.is_none());
+        let known: Holder =
+            serde_json::from_str(r#"{"selected":{"type":"playlist","id":"p"}}"#).unwrap();
+        assert!(known.selected.unwrap().is(SourceType::Playlist, "p"));
+        let none: Holder = serde_json::from_str(r#"{"selected":null}"#).unwrap();
+        assert!(none.selected.is_none());
+    }
 }
