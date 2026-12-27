@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.0.6
+
+### Playback
+
+- Fixed a crash when playing or queuing tracks from folders with Cyrillic or other Unicode characters in their names. ([#127](https://github.com/edinabazi/playhead/issues/127), thanks @taqyon)
+- The Mini Player now draws the playhead between pixels on Windows and Linux, just like the full player. ([#128](https://github.com/edinabazi/playhead/issues/128), thanks @wex288)
+- On macOS, the playhead and waveform now reappear together as Search or Settings fades away. ([#129](https://github.com/edinabazi/playhead/issues/129), thanks @wex288)
+
+### Player settings
+
+- Turn on **Keep bitrate and BPM visible** in **Settings → DJ** to see both values whenever available, including on lossless tracks. ([#125](https://github.com/edinabazi/playhead/issues/125), thanks @taylor325)
+- Choose a **Waveform color** in **Settings → Appearance** for the played part of the waveform in the full player, Mini Player and macOS menu bar player. ([#126](https://github.com/edinabazi/playhead/issues/126), thanks @taylor325)
+
+### Controls
+
+- On Windows, the ring around **Play** now fades in as soon as you hover over the button. ([#124](https://github.com/edinabazi/playhead/issues/124), thanks @wex288)
+- On macOS, **Play** responds to hover without an animation. Skipping quickly through tracks also skips repeated cover and waveform animations. ([#119](https://github.com/edinabazi/playhead/issues/119), thanks @wex288)
+
 ## 1.0.5
 
 ### Performance
