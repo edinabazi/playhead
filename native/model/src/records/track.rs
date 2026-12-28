@@ -24,6 +24,8 @@ pub struct LibraryTrack {
         serialize_with = "super::js_number::opt"
     )]
     pub file_modified_at: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_created_at: Option<i64>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

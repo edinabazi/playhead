@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use playhead_core::scan::{file_changed_ms, FolderWalker, FoundFile, WalkError};
+use playhead_core::scan::{file_changed_ms, file_created_ms, FolderWalker, FoundFile, WalkError};
 use playhead_core::tags::{read_track_tags, TagReadError, TrackTags};
 use thiserror::Error;
 
@@ -112,6 +112,7 @@ fn track_from_tags(
         file_name: file_name(&file.path),
         file_size: Some(file.size as f64),
         file_modified_at: Some(file.modified_ms),
+        file_created_at: file.created_ms,
         file_changed_at: file.changed_ms,
         metadata_version: Some(METADATA_VERSION),
         folder_id: folder_id.to_string(),
@@ -124,6 +125,7 @@ fn track_from_tags(
             if let Some(existing) = existing {
                 return Ok(LibraryTrack {
                     folder_id: folder_id.to_string(),
+                    file_created_at: file.created_ms,
                     ..existing.clone()
                 });
             }
@@ -298,6 +300,7 @@ pub fn read_track(
             .map_or(0.0, |time| {
                 time.as_secs() as f64 * 1000.0 + f64::from(time.subsec_nanos()) / 1e6
             }),
+        created_ms: file_created_ms(&metadata),
         changed_ms: file_changed_ms(&metadata),
     };
     let tags = read_batch(&[&file], &[true], artwork_dir, true)
@@ -412,6 +415,7 @@ pub fn scan_folder_with_reread(
             Some(track) if !forced && is_unchanged(track, file) => {
                 tracks[index] = Some(LibraryTrack {
                     folder_id: folder_id.clone(),
+                    file_created_at: file.created_ms,
                     ..track.clone()
                 });
                 progress.processed += 1;
@@ -514,6 +518,7 @@ fn expand_cue_sheets(
                 file_size: backing.file_size,
                 file_modified_at: backing.file_modified_at,
                 file_changed_at: backing.file_changed_at,
+                file_created_at: backing.file_created_at,
                 title: cue.title,
                 artist: cue
                     .artist
@@ -579,6 +584,72 @@ mod tests {
             bytes.extend_from_slice(&frame);
         }
         bytes
+    }
+
+    #[test]
+    fn file_created_updates_even_when_tags_cannot_be_read() {
+        let file = FoundFile {
+            path: "track.mp3".into(),
+            size: 0,
+            modified_ms: 0.0,
+            created_ms: Some(1234),
+            changed_ms: None,
+        };
+        let cached = LibraryTrack {
+            title: "Cached".into(),
+            ..Default::default()
+        };
+        let tags = Err(TagReadError::Format("bad tags".into()));
+        let track = track_from_tags(&file, tags, "folder", None, Some(&cached)).unwrap();
+        assert_eq!(track.file_created_at, file.created_ms);
+        assert_eq!(track.title, cached.title);
+    }
+
+    #[test]
+    fn file_created_rescan() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("track.mp3");
+        std::fs::write(&song, minimal_mp3()).unwrap();
+        let scan = |existing: &HashMap<String, LibraryTrack>| {
+            scan_folder(
+                dir.path().to_str().unwrap(),
+                &ScanOptions::formats(&[".mp3".into()]),
+                existing,
+                &dir.path().join("artwork"),
+                &AtomicBool::new(false),
+                |_| {},
+            )
+            .unwrap()
+            .tracks
+            .remove(0)
+        };
+        let expected = song.metadata().unwrap().created().ok().map(|time| {
+            time.duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as i64
+        });
+        let mut track = scan(&HashMap::new());
+        assert_eq!(track.file_created_at, expected);
+        track.file_created_at = None;
+        track.title = "Cached".into();
+        let existing = HashMap::from([(track.id.clone(), track)]);
+        let rescanned = scan(&existing);
+        assert_eq!(rescanned.file_created_at, expected);
+        assert_eq!(rescanned.title, "Cached");
+
+        std::fs::write(
+            dir.path().join("track.cue"),
+            r#"FILE "track.mp3" MP3
+  TRACK 01 AUDIO
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    INDEX 01 00:00:04
+"#,
+        )
+        .unwrap();
+        let cue = scan(&existing);
+        assert_eq!(cue.cue_start, Some(0.0));
+        assert_eq!(cue.file_created_at, expected);
     }
 
     #[test]

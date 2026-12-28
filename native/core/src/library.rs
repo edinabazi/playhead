@@ -155,6 +155,7 @@ struct IndexedTrackFields {
     #[serde(default)]
     duration: f64,
     file_modified_at: Option<f64>,
+    file_created_at: Option<i64>,
     artwork: Option<IndexedArtwork>,
 }
 
@@ -240,6 +241,7 @@ struct TrackColumns {
     bpm: Option<f64>,
     duration: f64,
     file_modified_at: Option<i64>,
+    file_created_at: Option<i64>,
     artwork_src: String,
     search_text: String,
 }
@@ -334,6 +336,7 @@ fn extract_track_columns(json: &str) -> TrackColumns {
         bpm: opt_f64(fields.bpm),
         duration,
         file_modified_at: opt_i64(fields.file_modified_at),
+        file_created_at: fields.file_created_at,
         artwork_src,
         search_text,
     }
@@ -361,6 +364,7 @@ const TRACK_COLUMNS_DDL: &[(&str, &str)] = &[
     ("bpm", "REAL"),
     ("duration", "REAL NOT NULL DEFAULT 0"),
     ("file_modified_at", "INTEGER"),
+    ("file_created_at", "INTEGER"),
     ("artwork_src", "TEXT NOT NULL DEFAULT ''"),
     ("search_text", "TEXT NOT NULL DEFAULT ''"),
 ];
@@ -412,6 +416,7 @@ impl LibraryDb {
                  bpm REAL,
                  duration REAL NOT NULL DEFAULT 0,
                  file_modified_at INTEGER,
+                 file_created_at INTEGER,
                  artwork_src TEXT NOT NULL DEFAULT '',
                  search_text TEXT NOT NULL DEFAULT ''
              );
@@ -569,12 +574,12 @@ impl LibraryDb {
                     id, json, folder_id, path, file_name, title, artist, album, album_artist,
                     artist_id, artist_display, album_id, album_display, genre, composer, disc,
                     audio_format, year, track_number, disk_number, bpm, duration,
-                    file_modified_at, artwork_src, search_text
+                    file_modified_at, file_created_at, artwork_src, search_text
                  ) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
                     ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                     ?17, ?18, ?19, ?20, ?21, ?22,
-                    ?23, ?24, ?25
+                    ?23, ?24, ?25, ?26
                  )
                  ON CONFLICT(id) DO UPDATE SET
                     json = excluded.json,
@@ -599,6 +604,7 @@ impl LibraryDb {
                     bpm = excluded.bpm,
                     duration = excluded.duration,
                     file_modified_at = excluded.file_modified_at,
+                    file_created_at = excluded.file_created_at,
                     artwork_src = excluded.artwork_src,
                     search_text = excluded.search_text",
             )?;
@@ -628,6 +634,7 @@ impl LibraryDb {
                     c.bpm,
                     c.duration,
                     c.file_modified_at,
+                    c.file_created_at,
                     c.artwork_src,
                     c.search_text,
                 ])?;
@@ -1130,7 +1137,11 @@ impl LibraryDb {
         if let Some(name) = Path::new(new_path).file_name().and_then(|n| n.to_str()) {
             obj.insert("fileName".into(), serde_json::Value::String(name.to_string()));
         }
+        obj.remove("fileCreatedAt");
         if let Ok(meta) = std::fs::metadata(new_path) {
+            if let Some(created) = crate::scan::file_created_ms(&meta) {
+                obj.insert("fileCreatedAt".into(), created.into());
+            }
             obj.insert("fileSize".into(), serde_json::json!(meta.len()));
             if let Ok(modified) = meta.modified() {
                 if let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH) {
@@ -1148,7 +1159,8 @@ impl LibraryDb {
                  path = ?3,
                  file_name = ?4,
                  file_modified_at = ?5,
-                 search_text = ?6
+                 search_text = ?6,
+                 file_created_at = ?7
              WHERE id = ?1",
             params![
                 track_id,
@@ -1157,6 +1169,7 @@ impl LibraryDb {
                 cols.file_name,
                 cols.file_modified_at,
                 cols.search_text,
+                cols.file_created_at,
             ],
         )?;
         tx.commit()?;
@@ -1680,6 +1693,9 @@ fn sort_column_sql(column: &str, dir: &str) -> Option<String> {
             "(tk.key_label IS NULL OR tk.key_label = '') ASC, tk.key_label COLLATE NOCASE {dir}"
         )),
         "year" => Some(format!("(t.year IS NULL) ASC, t.year {dir}")),
+        "fileCreatedAt" => Some(format!(
+            "(t.file_created_at IS NULL) ASC, t.file_created_at {dir}"
+        )),
         "bpm" => Some(format!("(t.bpm IS NULL) ASC, t.bpm {dir}")),
         "duration" => Some(format!("t.duration {dir}")),
         _ => None,
@@ -1974,7 +1990,7 @@ fn migrate_if_needed(connection: &mut Connection) -> Result<()> {
                 album_id = ?11, album_display = ?12, genre = ?13, composer = ?14,
                 disc = ?15, audio_format = ?16, year = ?17, track_number = ?18,
                 disk_number = ?19, bpm = ?20, duration = ?21, file_modified_at = ?22,
-                artwork_src = ?23, search_text = ?24
+                file_created_at = ?23, artwork_src = ?24, search_text = ?25
              WHERE id = ?1",
         )?;
         for (id, json) in pairs {
@@ -2002,6 +2018,7 @@ fn migrate_if_needed(connection: &mut Connection) -> Result<()> {
                 c.bpm,
                 c.duration,
                 c.file_modified_at,
+                c.file_created_at,
                 c.artwork_src,
                 c.search_text,
             ])?;
@@ -2234,6 +2251,61 @@ mod tests {
     }
 
     #[test]
+    fn file_created_sort() {
+        let (mut db, dir) = temp_db();
+        db.apply(&LibraryPatch {
+            upserts: vec![
+                ("unknown".into(), r#"{"id":"unknown"}"#.into()),
+                ("early".into(), r#"{"id":"early"}"#.into()),
+                (
+                    "late".into(),
+                    r#"{"id":"late","fileCreatedAt":1002}"#.into(),
+                ),
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+        db.apply(&LibraryPatch {
+            upserts: vec![(
+                "early".into(),
+                r#"{"id":"early","fileCreatedAt":1001}"#.into(),
+            )],
+            ..Default::default()
+        })
+        .unwrap();
+        drop(db);
+        let db = LibraryDb::open(&dir.join("library.sqlite")).unwrap();
+        let sorted = |direction: &str| {
+            db.query_track_ids(&TrackQuery {
+                source_type: "library-tracks".into(),
+                sort_column: Some("fileCreatedAt".into()),
+                sort_direction: Some(direction.into()),
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        assert_eq!(sorted("asc"), ["early", "late", "unknown"]);
+        assert_eq!(sorted("desc"), ["late", "early", "unknown"]);
+
+        let path = dir.join("replacement.mp3");
+        std::fs::write(&path, []).unwrap();
+        assert!(db
+            .relink_track_path("late", path.to_str().unwrap())
+            .unwrap());
+        let rows = db.get_tracks_by_ids(&["late".into()]).unwrap();
+        let row: serde_json::Value = serde_json::from_str(&rows[0]).unwrap();
+        let created = path
+            .metadata()
+            .unwrap()
+            .created()
+            .ok()
+            .map(|time| time.duration_since(UNIX_EPOCH).unwrap().as_millis() as i64);
+        assert_eq!(row["fileCreatedAt"].as_i64(), created);
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn round_trips_patches_in_insertion_order() {
         let (mut db, dir) = temp_db();
         assert!(!db.is_initialized().unwrap());
@@ -2381,6 +2453,16 @@ mod tests {
             })
             .unwrap();
         assert_eq!(sp, vec!["t1"]);
+
+        let missing: i64 = db
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM tracks WHERE file_created_at IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(missing, 2);
 
         // Missing BPM stays at end in BOTH asc and desc directions!
         let bpm_desc = db

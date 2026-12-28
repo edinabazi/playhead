@@ -1,5 +1,10 @@
 //! Text formatting shared by views.
 
+pub fn file_created(ms: i64) -> Option<String> {
+    let date = chrono::DateTime::from_timestamp_millis(ms)?.with_timezone(&chrono::Local);
+    Some(date.format("%-d %b %Y").to_string())
+}
+
 /// `3:07`; minutes keep counting past an hour (`63:03`), like the renderer's `formatTime`.
 pub fn duration(seconds: f64) -> String {
     if !seconds.is_finite() || seconds <= 0.0 {
