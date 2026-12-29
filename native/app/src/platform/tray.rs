@@ -134,10 +134,19 @@ fn handle(action: TrayAction, cx: &mut App) {
             }
         }
         TrayAction::MiniPlayer => {
-            // The window may be hidden in the tray; the mini player is that same window.
-            reveal(cx);
-            if let Some(toggle_mini) = toggle_mini {
-                toggle_mini(cx);
+            // The mini player is the main window at another size. Hidden in the tray, it changes
+            // before it shows, so the full window never appears first (#137). GPUI queues the
+            // resize, so the reveal queues behind it.
+            if hidden_in_tray(cx) {
+                if let Some(toggle_mini) = toggle_mini {
+                    toggle_mini(cx);
+                }
+                cx.spawn(async move |cx| cx.update(reveal)).detach();
+            } else {
+                reveal(cx);
+                if let Some(toggle_mini) = toggle_mini {
+                    toggle_mini(cx);
+                }
             }
         }
         TrayAction::Quit => cx.quit(),
@@ -207,6 +216,15 @@ fn icon() -> Result<Icon, String> {
         .into_rgba8();
     let (width, height) = image.dimensions();
     Icon::from_rgba(image.into_raw(), width, height).map_err(|error| error.to_string())
+}
+
+/// Whether closing the window hid it here.
+fn hidden_in_tray(cx: &mut App) -> bool {
+    cx.windows().first().is_some_and(|window| {
+        window
+            .update(cx, |_, window, _| win32::is_hidden(window))
+            .unwrap_or(false)
+    })
 }
 
 /// Brings the main window back from the tray.

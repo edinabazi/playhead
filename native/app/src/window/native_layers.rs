@@ -18,7 +18,8 @@
 //! - **Overlay yield**: whenever any global GPUI overlay could sit above the waveform or bars
 //!   (dialogs, menus, toasts, floating Sound dock, active drag, onboarding),
 //!   `allow_native` is `false` and GPUI paints them into Metal behind the overlay.
-//!   The main waveform can keep moving through a mask when overlay bounds are known.
+//!   The main waveform can keep moving through a mask when overlay bounds are known, and the
+//!   sidebar's selection stays put the same way.
 //!   Localized overlays (tooltips and the signal-path popover) yield only the layers and hover
 //!   pills they overlap, based on this window’s prepaint bounds.
 //! - **Atomic live resize**: GPUI sets `presents_with_transaction = true` during live resize, so
@@ -811,6 +812,8 @@ mod mac {
         last_clip: Option<CGRect>,
         color_bgra: Option<[u8; 4]>,
         cached_cgcolor: Option<CFRetained<CGColor>>,
+        mask: Option<Retained<CALayer>>,
+        mask_key: Option<WaveformMaskKey>,
         row_bounds: Option<Bounds<Pixels>>,
         row_clip: Bounds<Pixels>,
         visible: bool,
@@ -833,9 +836,29 @@ mod mac {
                 last_clip: None,
                 color_bgra: None,
                 cached_cgcolor: None,
+                mask: None,
+                mask_key: None,
                 row_bounds: None,
                 row_clip: Bounds::default(),
                 visible: false,
+            }
+        }
+
+        fn set_color(&mut self, color: Hsla) {
+            let bgra = hsla_to_bgra(color);
+            if self.color_bgra != Some(bgra) {
+                let cg = hsla_to_cgcolor(color);
+                self.pill.setBackgroundColor(Some(&cg));
+                self.cached_cgcolor = Some(cg);
+                self.color_bgra = Some(bgra);
+            }
+        }
+
+        /// Cuts the overlays in `key` out of the pill.
+        fn set_mask(&mut self, key: Option<WaveformMaskKey>) {
+            if self.mask_key != key {
+                mask_layer(&self.pill, &mut self.mask, key.as_ref());
+                self.mask_key = key;
             }
         }
 
@@ -901,6 +924,8 @@ mod mac {
         allow_native: bool,
         /// Overlays are up, but the playback layers may run on with the overlays masked out.
         masked: bool,
+        /// Likewise for the sidebar's selection, which has no playback to follow.
+        masked_selection: bool,
         /// How much light the scrims over the playback layers let through.
         light: f32,
         occluders: Vec<Bounds<Pixels>>,
@@ -930,6 +955,7 @@ mod mac {
                 frame_gen: 0,
                 allow_native: true,
                 masked: false,
+                masked_selection: false,
                 light: 1.0,
                 occluders: Vec::new(),
                 waveform_cutouts: Vec::new(),
@@ -987,7 +1013,7 @@ mod mac {
 
         pub fn allows_pill(&self, slot: PillSlot) -> bool {
             match slot {
-                PillSlot::Sidebar => self.allow_native,
+                PillSlot::Sidebar => self.allow_native || self.masked_selection,
                 PillSlot::Settings => self.allow_settings,
             }
         }
@@ -1227,19 +1253,17 @@ mod mac {
                 ),
                 pill_in_parent.size,
             );
-            let hsla = theme::wash_tint();
-            let bgra = hsla_to_bgra(hsla);
+            // Settings draws its pill above its own scrim.
+            let color = match slot {
+                PillSlot::Sidebar => self.through_scrims(theme::wash_tint()),
+                PillSlot::Settings => theme::wash_tint(),
+            };
             with_no_actions(|| {
                 let p = self.pills[slot as usize].get_or_insert_with(|| PillLayer::attach(parent));
                 if !allowed {
                     p.hide();
                 }
-                if p.color_bgra != Some(bgra) {
-                    let cg = hsla_to_cgcolor(hsla);
-                    p.pill.setBackgroundColor(Some(&cg));
-                    p.cached_cgcolor = Some(cg);
-                    p.color_bgra = Some(bgra);
-                }
+                p.set_color(color);
                 if p.last_clip != Some(clip_rect) {
                     p.clip.setFrame(clip_rect);
                     p.last_clip = Some(clip_rect);
@@ -1305,13 +1329,37 @@ mod mac {
         fn sidebar_fallback(&self) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
             let pill = self.pills[PillSlot::Sidebar as usize].as_ref()?;
             let row = pill.row_bounds?;
-            (!self.allows_layer(row)).then_some((row, pill.row_clip))
+            (!self.allows_sidebar_pill(row)).then_some((row, pill.row_clip))
         }
 
-        /// The cached sidebar may not paint its row again when a menu opens. Replay its
-        /// selection in Metal under the overlay, clipped to the original scroll viewport.
-        pub fn paint_sidebar_selection(&self, window: &mut Window) {
-            let Some((row, clip)) = self.sidebar_fallback() else { return };
+        fn allows_sidebar_pill(&self, row: Bounds<Pixels>) -> bool {
+            self.allows_pill(PillSlot::Sidebar) && !self.is_occluded(row)
+        }
+
+        /// Dims the selection under this frame's scrims and cuts this frame's overlays out of
+        /// it. The cached sidebar may not paint its row again when an overlay opens or closes.
+        fn cover_sidebar_pill(&mut self, scale: f32) {
+            let color = self.through_scrims(theme::wash_tint());
+            let Some(pill) = self.pills[PillSlot::Sidebar as usize].as_mut() else { return };
+            let Some(row) = pill.row_bounds else { return };
+            let Some(parent) = pill.clip.superlayer() else { return };
+            let mask = mask_key(&self.waveform_cutouts, row, scale, &parent);
+            if pill.color_bgra != Some(hsla_to_bgra(color)) || pill.mask_key != mask {
+                with_no_actions(|| {
+                    pill.set_color(color);
+                    pill.set_mask(mask);
+                });
+            }
+        }
+
+        /// Settles the selection for this frame, once the overlays have registered. Where the
+        /// layer has to yield, the selection is replayed in Metal under the overlay, clipped to
+        /// the original scroll viewport.
+        pub fn paint_sidebar_selection(&mut self, window: &mut Window) {
+            let Some((row, clip)) = self.sidebar_fallback() else {
+                self.cover_sidebar_pill(window.scale_factor());
+                return;
+            };
             let bounds = clip.intersect(&window.content_mask().bounds);
             window.with_content_mask(Some(gpui_kit::ContentMask { bounds }), |window| {
                 window.paint_quad(
@@ -1390,6 +1438,7 @@ mod mac {
             self.backing_layer = None;
             self.allow_native = allow_native;
             self.masked = false;
+            self.masked_selection = false;
             self.light = 1.0;
             self.allow_hover = allow_native;
             self.allow_settings = false;
@@ -1402,6 +1451,13 @@ mod mac {
         /// overlays masked out of them (#118).
         pub fn allow_masked_playback(&mut self) {
             self.masked = true;
+        }
+
+        /// Keeps the sidebar's selection in its layer while overlays are up, masked and dimmed
+        /// like the playback layers. Handing it to Metal and back would show it twice for the
+        /// frame or two Metal lags behind, a flash as the overlay closes (#134).
+        pub fn allow_masked_selection(&mut self) {
+            self.masked_selection = true;
         }
 
         fn add_scrim(&mut self, alpha: f32) {
@@ -1457,27 +1513,11 @@ mod mac {
         }
 
         fn hide_non_waveform_layers(&mut self) {
-            // The waveform and the bars may still claim this frame with an overlay mask. Defer
-            // their visibility to end_frame so we don't restart a running animation.
-            let hide_levels = self.levels.as_ref().is_some_and(|l| l.visible);
-            let hide_sidebar_pill = self.pills[PillSlot::Sidebar as usize]
-                .as_ref()
-                .is_some_and(|p| p.visible);
-            if !hide_levels && !hide_sidebar_pill {
-                return;
+            // The waveform, the bars and the sidebar's selection may still show this frame with an
+            // overlay mask. Defer their visibility to end_frame so we don't restart a running animation.
+            if let Some(levels) = self.levels.as_mut().filter(|l| l.visible) {
+                with_no_actions(|| levels.hide());
             }
-            with_no_actions(|| {
-                if hide_levels {
-                    if let Some(levels) = self.levels.as_mut() {
-                        levels.hide();
-                    }
-                }
-                if hide_sidebar_pill {
-                    if let Some(p) = self.pills[PillSlot::Sidebar as usize].as_mut() {
-                        p.hide();
-                    }
-                }
-            });
         }
 
         pub fn end_frame(&mut self) {
@@ -1502,12 +1542,13 @@ mod mac {
                 .levels
                 .as_ref()
                 .is_some_and(|l| l.visible && (!allowed || self.levels_claimed_gen != self.frame_gen));
-            let sidebar_mounted = (self.mounted_scopes & HoverScope::Sidebar.bit()) != 0;
+            let sidebar_mounted = self.masked_selection
+                || (self.mounted_scopes & HoverScope::Sidebar.bit()) != 0;
             let sidebar_pill = self.pills[PillSlot::Sidebar as usize].as_ref();
             let sidebar_visible = sidebar_mounted
                 && sidebar_pill
                     .and_then(|p| p.row_bounds)
-                    .is_some_and(|bounds| self.allows_layer(bounds));
+                    .is_some_and(|bounds| self.allows_sidebar_pill(bounds));
             let show_sidebar_pill = sidebar_visible && sidebar_pill.is_some_and(|p| !p.visible);
             let hide_sidebar_pill = !sidebar_visible && sidebar_pill.is_some_and(|p| p.visible);
             let hide_settings_pill = self.pills[PillSlot::Settings as usize]
@@ -2162,23 +2203,7 @@ mod mac {
             if self.mask_key == key {
                 return;
             }
-            match key.as_ref().and_then(rasterize_mask_cgimage) {
-                Some(image) => {
-                    let mask = self.mask.get_or_insert_with(CALayer::new);
-                    let bounds = self.slot.bounds();
-                    mask.setFrame(CGRect::new(CGPoint::new(0.0, 0.0), bounds.size));
-                    unsafe {
-                        let image: &AnyObject =
-                            &*(CFRetained::as_ptr(&image).as_ptr().cast::<AnyObject>());
-                        mask.setContents(Some(image));
-                        self.slot.setMask(Some(mask));
-                    }
-                }
-                None => {
-                    unsafe { self.slot.setMask(None) };
-                    self.mask = None;
-                }
-            }
+            mask_layer(&self.slot, &mut self.mask, key.as_ref());
             self.mask_key = key;
         }
 
@@ -2580,6 +2605,30 @@ mod mac {
         })
     }
 
+    /// Puts the mask `key` describes over the whole of `layer`, or takes its mask away.
+    fn mask_layer(
+        layer: &CALayer,
+        mask: &mut Option<Retained<CALayer>>,
+        key: Option<&WaveformMaskKey>,
+    ) {
+        match key.and_then(rasterize_mask_cgimage) {
+            Some(image) => {
+                let mask = mask.get_or_insert_with(CALayer::new);
+                mask.setFrame(CGRect::new(CGPoint::new(0.0, 0.0), layer.bounds().size));
+                unsafe {
+                    let image: &AnyObject =
+                        &*(CFRetained::as_ptr(&image).as_ptr().cast::<AnyObject>());
+                    mask.setContents(Some(image));
+                    layer.setMask(Some(mask));
+                }
+            }
+            None => {
+                unsafe { layer.setMask(None) };
+                *mask = None;
+            }
+        }
+    }
+
     fn collect_local_cutouts(
         cutouts: &[WaveformCutout],
         strip: Bounds<Pixels>,
@@ -2960,6 +3009,53 @@ mod mac {
             host.clear_hover_scope(HoverScope::Sidebar);
             host.end_frame();
             assert!(host.pills[slot as usize].as_ref().unwrap().clip.isHidden());
+        }
+
+        /// Opening and closing Search used to hand the selection to Metal and back, which showed
+        /// it twice for a moment (#134).
+        #[test]
+        fn the_selection_stays_in_its_layer_from_a_dialog_opening_to_it_closing() {
+            let mut host = NativeLayerHost::new();
+            let parent = CALayer::new();
+            let clip = Bounds::new(point(px(0.), px(0.)), size(px(200.), px(300.)));
+            let row = Bounds::new(point(px(0.), px(10.)), size(px(200.), px(32.)));
+            let slot = PillSlot::Sidebar as usize;
+            host.begin_frame(true);
+            assert!(host.sync_pill_on_layer(PillSlot::Sidebar, "folder", row, clip, false, &parent));
+            host.cover_sidebar_pill(2.0);
+            host.end_frame();
+            let plain = host.pills[slot].as_ref().unwrap().color_bgra;
+
+            // The dialog dims the window and covers the right half of the row.
+            host.begin_frame(false);
+            host.set_mounted_scopes(0);
+            host.allow_masked_selection();
+            assert!(!host.pills[slot].as_ref().unwrap().clip.isHidden());
+            host.add_scrim(0.5);
+            host.add_waveform_cutout(WaveformCutout {
+                bounds: Bounds::new(point(px(100.), px(0.)), size(px(400.), px(300.))),
+                corner_radii: [0.0; 4],
+                opacity: 1.0,
+            });
+            assert_eq!(host.sidebar_fallback(), None);
+            host.cover_sidebar_pill(2.0);
+            host.end_frame();
+            let pill = host.pills[slot].as_ref().unwrap();
+            assert!(!pill.clip.isHidden());
+            assert_ne!(pill.color_bgra, plain);
+            let cutouts = &pill.mask_key.as_ref().unwrap().cutouts;
+            assert_eq!((cutouts[0].x0, cutouts[0].x1), (200, 400));
+
+            // Closed: the same layer, undimmed and whole, and nothing left for Metal to draw.
+            host.begin_frame(true);
+            host.set_mounted_scopes(HoverScope::Sidebar.bit());
+            assert_eq!(host.sidebar_fallback(), None);
+            host.cover_sidebar_pill(2.0);
+            host.end_frame();
+            let pill = host.pills[slot].as_ref().unwrap();
+            assert!(!pill.clip.isHidden());
+            assert_eq!(pill.color_bgra, plain);
+            assert!(pill.mask_key.is_none() && pill.pill.mask().is_none());
         }
 
         #[test]

@@ -7,7 +7,7 @@ use gpui_kit::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    IsIconic, SetForegroundWindow, ShowWindow, SW_HIDE, SW_RESTORE, SW_SHOW,
+    IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, SW_HIDE, SW_RESTORE, SW_SHOW,
 };
 
 /// The window's `HWND`, as the raw pointer souvlaki takes.
@@ -28,6 +28,16 @@ pub fn hide(window: &Window) {
             let _ = ShowWindow(HWND(hwnd), SW_HIDE);
         }
     }
+}
+
+/// Whether `hide` put the window away. A minimised one does not count: it cannot take a new size
+/// until it is restored.
+pub fn is_hidden(window: &Window) -> bool {
+    handle(window).is_some_and(|hwnd| {
+        let hwnd = HWND(hwnd);
+        // SAFETY: as in `hide`.
+        unsafe { !IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
+    })
 }
 
 /// Shows the window again, restoring it when minimised, and brings it to the front

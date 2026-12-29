@@ -513,7 +513,7 @@ impl PlayheadApp {
                             |_, _, _| {},
                             move |_, _, window, cx| {
                                 #[cfg(target_os = "macos")]
-                                native_host.read(cx).paint_sidebar_selection(window);
+                                native_host.update(cx, |host, _| host.paint_sidebar_selection(window));
                                 let Some(geom) = queue_bars.get() else {
                                     return;
                                 };
@@ -738,16 +738,17 @@ impl Render for PlayheadApp {
         native_host.update(cx, |host, _cx| {
             host.begin_frame(overlays_clear && self.dialogs.is_empty());
             #[cfg(target_os = "macos")]
-            if !host.allowed()
-                && !self.mini_player
-                && self.onboarding.is_none()
-                && !_cx.has_active_drag()
-                && self.views.as_ref().is_ok_and(|views| {
-                    views.playback.read(_cx).is_playing()
-                        && !views.sound_dock.read(_cx).is_floating_open()
-                })
-            {
-                host.allow_masked_playback();
+            if let Some(views) = self.views.as_ref().ok().filter(|views| {
+                !host.allowed()
+                    && !self.mini_player
+                    && self.onboarding.is_none()
+                    && !_cx.has_active_drag()
+                    && !views.sound_dock.read(_cx).is_floating_open()
+            }) {
+                host.allow_masked_selection();
+                if views.playback.read(_cx).is_playing() {
+                    host.allow_masked_playback();
+                }
             }
             host.set_mounted_scopes(mounted_scopes);
             // Settings owns its own hoverable rows, pill and fade above the occluding backdrop.

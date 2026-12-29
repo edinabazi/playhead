@@ -64,6 +64,14 @@ pub enum PlaybackEvent {
     SleepStopped,
 }
 
+/// Tracks replaced sooner than this, in seconds, are being skipped past. Pressing Next at an
+/// easy pace is slower, and each of those tracks draws its waveform in (#135).
+const SKIP_PAST: f64 = 0.4;
+
+fn skipped_past(last_change: Option<f64>, now: f64) -> bool {
+    last_change.is_some_and(|last| now - last < SKIP_PAST)
+}
+
 pub struct PlaybackStore {
     library: Entity<LibraryStore>,
     integrations: Entity<IntegrationsStore>,
@@ -71,8 +79,8 @@ pub struct PlaybackStore {
     track: Option<LibraryTrack>,
     /// Motion-clock timestamp when `track` last switched to a different track id.
     track_changed_at: Option<f64>,
-    /// Another skip interrupted the last entrance. Show this track without
-    /// restarting the cover transition and 0.8 s waveform sweep (#119).
+    /// The last track had barely come in when this one replaced it (`skipped_past`). Show this
+    /// track without restarting the cover transition and 0.8 s waveform sweep (#119).
     rapid_skip: bool,
     play_id: u64,
     waveform: Option<Arc<Waveform>>,
@@ -460,9 +468,7 @@ impl PlaybackStore {
         self.track = track;
         if changed {
             let now = crate::widgets::motion::now();
-            self.rapid_skip = self.track.is_some() && self.track_changed_at.is_some_and(|last| {
-                now - last < playhead_model::motion::sweep::LENGTH
-            });
+            self.rapid_skip = self.track.is_some() && skipped_past(self.track_changed_at, now);
             self.track_changed_at = self.track.as_ref().map(|_| now);
         }
     }
@@ -1235,6 +1241,15 @@ impl WaveformSeek {
 #[cfg(test)]
 mod waveform_tests {
     use super::*;
+
+    #[test]
+    fn only_quick_skips_go_without_the_entrance() {
+        assert!(!skipped_past(None, 10.0));
+        assert!(skipped_past(Some(10.0), 10.2));
+        // Next, at an easy pace: the last waveform is still drawing in, and so is this one.
+        assert!(!skipped_past(Some(10.0), 10.5));
+        assert!(!skipped_past(Some(10.0), 12.0));
+    }
 
     #[test]
     fn seek_bridges_zero_rate_and_stale_callbacks_only_until_audio_catches_up() {
