@@ -397,6 +397,17 @@ jobs:
             Playhead-linux-amd64.deb \
             Playhead-linux-aarch64.AppImage \
             Playhead-linux-arm64.deb
+      # Files this run didn't build keep the checksum GitHub has for them on the release.
+      - name: Write SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '
+            .[] | select(.tag_name == env.TAG) | .assets[] | select(.digest != null)
+            | "\(.digest | ltrimstr("sha256:"))  \(.name)"
+          ' > published-sums.txt
+          bash scripts/packaging/write-checksums.sh artifacts published-sums.txt
       # A new release gets its tag from GitHub when the draft is published (see the top of this
       # file). Only a rebuild of a release whose tag already exists moves the tag to what was
       # built, so the tag and the files match.
