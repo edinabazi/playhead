@@ -17,10 +17,11 @@ pub enum TrackColumn {
     Bpm,
     Key,
     Duration,
+    DateCreated,
 }
 
 impl TrackColumn {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Title,
         Self::Artist,
         Self::Album,
@@ -32,6 +33,7 @@ impl TrackColumn {
         Self::Bpm,
         Self::Key,
         Self::Duration,
+        Self::DateCreated,
     ];
 
     pub fn id(self) -> &'static str {
@@ -47,6 +49,7 @@ impl TrackColumn {
             Self::Bpm => "bpm",
             Self::Key => "key",
             Self::Duration => "duration",
+            Self::DateCreated => "fileCreatedAt",
         }
     }
 
@@ -67,6 +70,7 @@ impl TrackColumn {
             Self::Bpm => "BPM",
             Self::Key => "Key",
             Self::Duration => "Time",
+            Self::DateCreated => "Date created",
         }
     }
 
@@ -77,6 +81,7 @@ impl TrackColumn {
             Self::Genre | Self::Key => 90.0,
             Self::Disc | Self::Year | Self::Bpm => 80.0,
             Self::Duration => 60.0,
+            Self::DateCreated => 130.0,
         }
     }
 
@@ -127,6 +132,7 @@ impl TrackColumn {
             Self::Bpm => number(track.bpm),
             Self::Key => text(musical_key.or(track.musical_key.as_deref())),
             Self::Duration => Some(format::duration(track.duration)),
+            Self::DateCreated => track.file_created_at.and_then(format::file_created),
         };
         value.unwrap_or_else(|| "—".into())
     }
@@ -324,6 +330,26 @@ mod tests {
         assert_eq!(column_width(&settings, TrackColumn::Title), Some(412.0));
         set_column_width(&mut settings, TrackColumn::Title, None, None);
         assert_eq!(column_width(&settings, TrackColumn::Title), None);
+    }
+
+    #[test]
+    fn file_created_column() {
+        use chrono::TimeZone;
+
+        let column = TrackColumn::from_id("fileCreatedAt").unwrap();
+        assert_eq!(column.label(), "Date created");
+        let mut settings = TrackListSettings::default();
+        assert!(!visible_columns(&settings).contains(&column));
+        toggle_column(&mut settings, column);
+        let saved = serde_json::to_string(&settings).unwrap();
+        let restored = serde_json::from_str(&saved).unwrap();
+        assert!(visible_columns(&restored).contains(&column));
+
+        let mut track = LibraryTrack::default();
+        assert_eq!(column.format(&track, None), "—");
+        let local = chrono::Local.with_ymd_and_hms(2026, 12, 9, 0, 1, 0).unwrap();
+        track.file_created_at = Some(local.timestamp_millis());
+        assert_eq!(column.format(&track, None), "9 Dec 2026");
     }
 
     #[test]

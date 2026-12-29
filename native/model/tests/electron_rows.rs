@@ -201,6 +201,7 @@ fn rescans_match_electron_tracks_when_available() {
                 let object = value.as_object_mut().unwrap();
                 object.remove("artwork");
                 object.remove("fileChangedAt");
+                object.remove("fileCreatedAt");
                 // Node rounds sub-millisecond mtimes differently; only whole milliseconds matter.
                 let mtime = object["fileModifiedAt"].as_f64().unwrap_or(0.0).trunc();
                 object.insert("fileModifiedAt".into(), Value::from(mtime));

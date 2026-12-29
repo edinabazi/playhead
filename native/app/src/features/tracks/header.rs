@@ -60,7 +60,7 @@ fn column_icon(column: TrackColumn) -> Icon {
         TrackColumn::AlbumArtist => Icon::Users,
         TrackColumn::Genre => Icon::Tag,
         TrackColumn::Disc => Icon::Disc3,
-        TrackColumn::Year => Icon::CalendarDays,
+        TrackColumn::Year | TrackColumn::DateCreated => Icon::CalendarDays,
         TrackColumn::Composer => Icon::Pencil,
         TrackColumn::Bpm => Icon::Gauge,
         TrackColumn::Key => Icon::AudioWaveform,
