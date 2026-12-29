@@ -23,6 +23,43 @@ struct Shown {
     sent_at: Option<Instant>,
 }
 
+/// Whether the system advances the time itself while a track plays. Now Playing and SMTC do.
+/// MPRIS doesn't: a desktop asks for `Position` whenever it likes, for example when its media
+/// panel opens, and gets the value sent last.
+const SYSTEM_KEEPS_TIME: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+
+/// The state last sent, as it matters to the next one.
+#[derive(Clone, Copy)]
+struct Sent {
+    playing: bool,
+    position: f64,
+    ago: Duration,
+}
+
+/// Whether the system needs telling about the same track again: it paused or resumed, it jumped (a
+/// seek), or, where the system doesn't keep the time, it is at another whole second. The
+/// playback store already wakes its observers for that second, so this adds no wake-up.
+fn needs_sending(last: Option<Sent>, playing: bool, position: f64, system_keeps_time: bool) -> bool {
+    // Nothing sent yet: the player is stopped at 0, as the system assumes.
+    let last = last.unwrap_or(Sent {
+        playing: false,
+        position: 0.0,
+        ago: Duration::ZERO,
+    });
+    if playing != last.playing {
+        return true;
+    }
+    if !system_keeps_time {
+        return position.floor() != last.position.floor();
+    }
+    let expected = if last.playing {
+        last.position + last.ago.as_secs_f64()
+    } else {
+        last.position
+    };
+    (position - expected).abs() > 1.5
+}
+
 pub struct NowPlaying {
     playback: Entity<PlaybackStore>,
     controls: MediaControls,
@@ -139,14 +176,12 @@ impl NowPlaying {
                 log::debug!("could not set Now Playing metadata: {error:?}");
             }
         }
-        // While playing, the system advances the time itself; send it again only after a
-        // jump (a seek), a pause or a new track.
-        let expected = match (self.shown.playing, self.shown.sent_at) {
-            (true, Some(at)) => self.shown.position + at.elapsed().as_secs_f64(),
-            _ => self.shown.position,
-        };
-        let jumped = (position - expected).abs() > 1.5;
-        if !changed_track && playing == self.shown.playing && !jumped {
+        let last = self.shown.sent_at.map(|at| Sent {
+            playing: self.shown.playing,
+            position: self.shown.position,
+            ago: at.elapsed(),
+        });
+        if !changed_track && !needs_sending(last, playing, position, SYSTEM_KEEPS_TIME) {
             return;
         }
         let progress = Some(MediaPosition(Duration::from_secs_f64(position.max(0.0))));
@@ -171,5 +206,46 @@ fn signed(direction: SeekDirection, seconds: f64) -> f64 {
     match direction {
         SeekDirection::Forward => seconds,
         SeekDirection::Backward => -seconds,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sent(playing: bool, position: f64, seconds_ago: f64) -> Option<Sent> {
+        Some(Sent {
+            playing,
+            position,
+            ago: Duration::from_secs_f64(seconds_ago),
+        })
+    }
+
+    #[test]
+    fn a_system_that_keeps_time_hears_only_of_jumps_and_pauses() {
+        assert!(!needs_sending(sent(true, 1.0, 30.0), true, 31.0, true));
+        assert!(needs_sending(sent(true, 1.0, 30.0), true, 60.0, true));
+        assert!(needs_sending(sent(true, 1.0, 30.0), false, 31.0, true));
+        assert!(!needs_sending(sent(false, 31.0, 90.0), false, 31.0, true));
+        assert!(needs_sending(sent(false, 31.0, 90.0), false, 45.0, true));
+    }
+
+    #[test]
+    fn a_system_that_does_not_keep_time_hears_every_second() {
+        assert!(needs_sending(sent(true, 1.02, 1.0), true, 2.01, false));
+        // Other changes of the player within the same second send nothing.
+        assert!(!needs_sending(sent(true, 1.02, 0.5), true, 1.52, false));
+        assert!(needs_sending(sent(true, 40.0, 0.2), true, 12.0, false));
+        assert!(needs_sending(sent(true, 1.0, 0.2), false, 1.2, false));
+        // A short seek while paused counts too.
+        assert!(needs_sending(sent(false, 31.0, 5.0), false, 32.0, false));
+    }
+
+    #[test]
+    fn a_paused_track_sends_nothing_on_any_system() {
+        for keeps_time in [true, false] {
+            assert!(!needs_sending(sent(false, 31.0, 600.0), false, 31.0, keeps_time));
+            assert!(!needs_sending(None, false, 0.0, keeps_time));
+        }
     }
 }
