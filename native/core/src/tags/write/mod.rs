@@ -235,7 +235,8 @@ fn rewrite(path: &Path, segments: &[Segment]) -> io::Result<()> {
     let temp = temp_path(path);
     let result = (|| {
         let mut source = File::open(path)?;
-        let permissions = source.metadata()?.permissions();
+        let metadata = source.metadata()?;
+        let permissions = metadata.permissions();
         let mut output = BufWriter::with_capacity(1 << 20, File::create(&temp)?);
         for segment in segments {
             match segment {
@@ -253,6 +254,7 @@ fn rewrite(path: &Path, segments: &[Segment]) -> io::Result<()> {
             }
         }
         let output = output.into_inner().map_err(|error| error.into_error())?;
+        keep_created(&output, &metadata);
         output.sync_all()?;
         drop(output);
         fs::set_permissions(&temp, permissions)?;
@@ -262,6 +264,20 @@ fn rewrite(path: &Path, segments: &[Segment]) -> io::Result<()> {
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+/// The new file takes the old one's creation date, where the system lets it be set.
+fn keep_created(file: &File, original: &fs::Metadata) {
+    #[cfg(target_os = "macos")]
+    use std::os::macos::fs::FileTimesExt;
+    #[cfg(windows)]
+    use std::os::windows::fs::FileTimesExt;
+    #[cfg(any(target_os = "macos", windows))]
+    if let Ok(created) = original.created() {
+        let _ = file.set_times(fs::FileTimes::new().set_created(created));
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let _ = (file, original);
 }
 
 fn read_exact_at(file: &mut File, offset: u64, length: usize) -> io::Result<Vec<u8>> {
@@ -414,5 +430,40 @@ mod tests {
             },
         ];
         assert!(in_place(&moved).is_none());
+    }
+
+    /// Linux has no way to set the date a file was created.
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn a_rewritten_file_keeps_the_date_it_was_created() {
+        #[cfg(target_os = "macos")]
+        use std::os::macos::fs::FileTimesExt;
+        #[cfg(windows)]
+        use std::os::windows::fs::FileTimesExt;
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let path =
+            std::env::temp_dir().join(format!("playhead-created-{}.mp3", std::process::id()));
+        fs::write(&path, [7; 100]).unwrap();
+        let created = UNIX_EPOCH + Duration::from_secs(1_500_000_000);
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_created(created))
+            .unwrap();
+        let segments = [
+            Segment::Bytes(vec![1; 20]),
+            Segment::Copy {
+                from: 0,
+                length: 100,
+            },
+        ];
+        rewrite(&path, &segments).unwrap();
+        let metadata = fs::metadata(&path).unwrap();
+        assert_eq!(metadata.len(), 120);
+        assert_eq!(metadata.created().unwrap(), created);
+        assert!(metadata.modified().unwrap() > created + Duration::from_secs(1));
+        fs::remove_file(&path).unwrap();
     }
 }
