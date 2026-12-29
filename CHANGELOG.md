@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.0.7
+
+### Player
+
+- The waveform can now take its color from the cover of whatever is playing. Choose **Match the cover** under **Settings → Appearance → Waveform color**. It works in the full player, Mini Player and macOS menu bar player. ([#136](https://github.com/edinabazi/playhead/issues/136), thanks @wex288)
+- The waveform draws itself in again when you press **Next** at an easy pace. Only rapid skipping leaves the animation out. ([#135](https://github.com/edinabazi/playhead/issues/135), thanks @wex288)
+
+### Library
+
+- Find your newest music with the optional **Date created** column. Turn it on from the track list's column menu, then click it to sort. To fill it in for music you already have, choose **Rebuild library index** in **Settings → Data**. ([#133](https://github.com/edinabazi/playhead/pull/133), thanks @taqyon)
+- On macOS and Windows, editing a track's tags or cover no longer resets the file's creation date.
+- On macOS, the selected folder, playlist or tag no longer flashes when Search closes. ([#134](https://github.com/edinabazi/playhead/issues/134), thanks @wex288)
+
+### Windows
+
+- Choosing **Mini Player** from the tray icon opens it directly, without showing the main window first. ([#137](https://github.com/edinabazi/playhead/issues/137), thanks @wex288)
+
+### Linux
+
+- Playhead can wear your desktop's own colors. On a desktop that shares them, such as [Mandara](https://mandara.sh), they appear next to the other themes in **Settings → Appearance** and follow the desktop live. ([#132](https://github.com/edinabazi/playhead/pull/132), thanks @theHamdiz)
+- Desktop media controls now show the right playback position while a song plays. ([#131](https://github.com/edinabazi/playhead/pull/131), thanks @theHamdiz)
+
+### Privacy and downloads
+
+- Copies of Playhead that come with a desktop share no usage data unless you turn it on, and importing a library backup never turns it on. ([#130](https://github.com/edinabazi/playhead/issues/130), thanks @theHamdiz)
+- Each release now includes a signed `SHA256SUMS` file, so you can check that a download is genuine. ([#130](https://github.com/edinabazi/playhead/issues/130), thanks @theHamdiz)
+
 ## 1.0.6
 
 ### Playback
