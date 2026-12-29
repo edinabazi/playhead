@@ -64,9 +64,19 @@ pub struct FoundFile {
     pub size: u64,
     /// Milliseconds since the Unix epoch, with the sub-millisecond part, like Node's `mtimeMs`.
     pub modified_ms: f64,
+    pub created_ms: Option<i64>,
     /// Status-change time (`ctime`, milliseconds since the Unix epoch) on Unix platforms, used to
     /// notice in-place tag edits made by tools that preserve `mtime`.
     pub changed_ms: Option<f64>,
+}
+
+/// Filesystem creation time, not Unix ctime or the time of the scan.
+pub fn file_created_ms(metadata: &fs::Metadata) -> Option<i64> {
+    let created = metadata.created().ok()?;
+    Some(match created.duration_since(UNIX_EPOCH) {
+        Ok(age) => age.as_millis() as i64,
+        Err(before) => -(before.duration().as_nanos().div_ceil(1_000_000) as i64),
+    })
 }
 
 /// Returns a file's status-change time (`ctime`) in milliseconds since the Unix epoch on Unix
@@ -388,6 +398,7 @@ fn read_directory(
                 // The same arithmetic as Node's `mtimeMs`, so unchanged files compare equal.
                 .map(|time| time.as_secs() as f64 * 1000.0 + f64::from(time.subsec_nanos()) / 1e6)
                 .unwrap_or(0.0),
+            created_ms: file_created_ms(&metadata),
             changed_ms: file_changed_ms(&metadata),
         });
     }

@@ -475,6 +475,29 @@ impl TrackListStore {
     }
 }
 
+#[test]
+fn file_created_sort() {
+    let mut tracks = [None, Some(1002), Some(1001)].map(|file_created_at| LibraryTrack {
+        file_created_at,
+        ..Default::default()
+    });
+    let mut sort = TrackListSort {
+        column: "fileCreatedAt".into(),
+        direction: SortDirection::Asc,
+    };
+    sort_in_memory(&mut tracks, &sort);
+    assert_eq!(
+        tracks.each_ref().map(|t| t.file_created_at),
+        [Some(1001), Some(1002), None]
+    );
+    sort.direction = SortDirection::Desc;
+    sort_in_memory(&mut tracks, &sort);
+    assert_eq!(
+        tracks.each_ref().map(|t| t.file_created_at),
+        [Some(1002), Some(1001), None]
+    );
+}
+
 fn sort_in_memory(tracks: &mut [LibraryTrack], sort: &TrackListSort) {
     tracks.sort_by(|a, b| {
         let ord = match sort.column.as_str() {
@@ -486,6 +509,10 @@ fn sort_in_memory(tracks: &mut [LibraryTrack], sort: &TrackListSort) {
                 .display_artist()
                 .to_lowercase()
                 .cmp(&b.display_artist().to_lowercase()),
+            "fileCreatedAt" => match (a.file_created_at, b.file_created_at) {
+                (Some(a), Some(b)) => a.cmp(&b),
+                (a, b) => return a.is_none().cmp(&b.is_none()),
+            },
             "duration" => a
                 .duration
                 .partial_cmp(&b.duration)
