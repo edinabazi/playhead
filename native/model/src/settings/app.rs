@@ -368,7 +368,7 @@ pub struct AppearanceSettings {
     /// setting; the value is kept so the file round-trips for Electron.
     #[serde(serialize_with = "crate::records::js_number::num")]
     pub window_corner_radius: f64,
-    /// Auto, Light or Dark. Native only: Electron keeps its own dark look.
+    /// Auto, Light, Dark or the desktop's own colours. Native only: Electron keeps its own dark look.
     #[serde(
         deserialize_with = "super::look::or_default",
         skip_serializing_if = "super::look::is_default"

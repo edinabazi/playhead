@@ -10,13 +10,7 @@ use super::upgrade_welcome::number;
 use super::{layout, mark, themes, Onboarding};
 use crate::theme::{self, TextStyle, TypeStyled};
 
-/// The theme picker's card for the saved preference.
-fn theme_index(theme: ThemePreference) -> usize {
-    ThemePreference::ALL.iter().position(|t| *t == theme).unwrap_or(0)
-}
-
-fn set_theme(this: &Onboarding, index: usize, cx: &mut App) {
-    let theme = ThemePreference::ALL[index];
+fn set_theme(this: &Onboarding, theme: ThemePreference, cx: &mut App) {
     this.set(cx, |s| s.appearance.theme = theme);
 }
 
@@ -60,22 +54,24 @@ fn status(this: &Onboarding, cx: &mut Context<Onboarding>) -> Option<AnyElement>
 
 pub fn screen(this: &Onboarding, cx: &mut Context<Onboarding>) -> AnyElement {
     let clock = this.clock(cx);
-    let selected = theme_index(this.settings(cx).appearance.theme);
+    let selected = this.settings(cx).appearance.theme;
     let entity = cx.entity().downgrade();
-    let picker = themes::picker(clock, 0.12, selected, move |index, _, cx| {
-        let _ = entity.update(cx, |this, cx| set_theme(this, index, cx));
+    let picker = themes::picker(clock, 0.12, selected, move |theme, _, cx| {
+        let _ = entity.update(cx, |this, cx| set_theme(this, theme, cx));
     });
-    let line = if cfg!(target_os = "macos") {
-        "Auto follows your Mac between light and dark. You can change this any time."
+    let line = if let Some(name) = theme::desktop::name() {
+        format!("Auto follows your system between light and dark. {name} uses your desktop's colors. You can change this any time.")
+    } else if cfg!(target_os = "macos") {
+        "Auto follows your Mac between light and dark. You can change this any time.".to_string()
     } else {
-        "Auto follows your system between light and dark. You can change this any time."
+        "Auto follows your system between light and dark. You can change this any time.".to_string()
     };
     let status = status(this, cx);
     layout::page()
         .child(layout::screen(
             clock,
             "Pick a look",
-            line,
+            &line,
             layout::WIDE,
             div()
                 .flex()

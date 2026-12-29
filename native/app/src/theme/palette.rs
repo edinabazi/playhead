@@ -1,15 +1,17 @@
 //! The design system's colours (`tokens.json` in the Playhead design system), dark and light.
 //! Views call the functions below; the palette they read follows the app's appearance, which
-//! [`set_appearance`] switches at run time. A global keeps the ~150 views free of a theme
-//! argument: GPUI re-renders every window when the appearance changes, so each read is current.
+//! [`show`] switches at run time, or is the desktop's own (`theme::desktop`). A global keeps the
+//! ~150 views free of a theme argument: GPUI re-renders every window when the appearance changes,
+//! so each read is current.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, PoisonError, RwLock};
 
 use gpui_kit::{rgb, rgba, Hsla};
 use playhead_model::records::MarkerColor;
 use playhead_model::settings::Appearance;
 
+#[derive(Clone, Copy, PartialEq)]
 pub struct Palette {
     /// The window, the sidebar column and a dialog's sidebar.
     pub frame: Hsla,
@@ -59,7 +61,7 @@ pub struct Palette {
     /// `shadow-floating` and `shadow-overlay`: their colour; offsets live in `metrics`.
     pub shadow_floating: Hsla,
     pub shadow_overlay: Hsla,
-    markers: [Hsla; 8],
+    pub(super) markers: [Hsla; 8],
 }
 
 fn hex(value: u32) -> Hsla {
@@ -139,9 +141,22 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
 
 static LIGHT_ACTIVE: AtomicBool = AtomicBool::new(false);
 
-/// Switches every colour read after this call. The caller refreshes the windows.
-pub fn set_appearance(appearance: Appearance) {
-    LIGHT_ACTIVE.store(appearance == Appearance::Light, Ordering::Relaxed);
+/// The desktop's palette while the app wears it. The flag keeps every other theme off the lock.
+static DESKTOP: RwLock<Option<Palette>> = RwLock::new(None);
+static DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Switches every colour read after this call to `appearance`, in the desktop's palette if one is
+/// given. Returns whether anything changed, so the caller refreshes the windows only then.
+pub fn show(appearance: Appearance, desktop: Option<Palette>) -> bool {
+    let light = appearance == Appearance::Light;
+    let mut changed = LIGHT_ACTIVE.swap(light, Ordering::Relaxed) != light;
+    if desktop.is_some() || DESKTOP_ACTIVE.load(Ordering::Relaxed) {
+        let mut worn = DESKTOP.write().unwrap_or_else(PoisonError::into_inner);
+        changed |= *worn != desktop;
+        DESKTOP_ACTIVE.store(desktop.is_some(), Ordering::Relaxed);
+        *worn = desktop;
+    }
+    changed
 }
 
 pub fn appearance() -> Appearance {
@@ -152,11 +167,22 @@ pub fn appearance() -> Appearance {
     }
 }
 
-pub fn palette() -> &'static Palette {
-    palette_for(appearance())
+fn read<T>(pick: impl FnOnce(&Palette) -> T) -> T {
+    if DESKTOP_ACTIVE.load(Ordering::Relaxed) {
+        let desktop = DESKTOP.read().unwrap_or_else(PoisonError::into_inner);
+        if let Some(palette) = desktop.as_ref() {
+            return pick(palette);
+        }
+    }
+    pick(palette_for(appearance()))
 }
 
-/// One appearance's palette whatever the app is showing, for previews of the other theme.
+/// Every colour at once; for one, call its function.
+pub fn palette() -> Palette {
+    read(|palette| *palette)
+}
+
+/// One of Playhead's own palettes whatever the app is showing, for previews of the other theme.
 pub fn palette_for(appearance: Appearance) -> &'static Palette {
     match appearance {
         Appearance::Dark => &DARK,
@@ -165,77 +191,77 @@ pub fn palette_for(appearance: Appearance) -> &'static Palette {
 }
 
 pub fn frame() -> Hsla {
-    palette().frame
+    read(|p| p.frame)
 }
 pub fn ground() -> Hsla {
-    palette().ground
+    read(|p| p.ground)
 }
 pub fn ink() -> Hsla {
-    palette().ink
+    read(|p| p.ink)
 }
 pub fn waveform_ink(color: Option<MarkerColor>) -> Hsla {
     color.map_or_else(ink, |c| marker_color(Some(c)))
 }
 
 pub fn on_ink() -> Hsla {
-    palette().on_ink
+    read(|p| p.on_ink)
 }
 pub fn muted() -> Hsla {
-    palette().muted
+    read(|p| p.muted)
 }
 pub fn faint() -> Hsla {
-    palette().faint
+    read(|p| p.faint)
 }
 pub fn line_strong() -> Hsla {
-    palette().line_strong
+    read(|p| p.line_strong)
 }
 pub fn hairline() -> Hsla {
-    palette().hairline
+    read(|p| p.hairline)
 }
 pub fn wash() -> Hsla {
-    palette().wash
+    read(|p| p.wash)
 }
 pub fn wash_tint() -> Hsla {
-    palette().wash_tint
+    read(|p| p.wash_tint)
 }
 pub fn hover_tint() -> Hsla {
-    palette().hover_tint
+    read(|p| p.hover_tint)
 }
 pub fn card() -> Hsla {
-    palette().card
+    read(|p| p.card)
 }
 pub fn segment_track() -> Hsla {
-    palette().segment_track
+    read(|p| p.segment_track)
 }
 pub fn segment_thumb() -> Hsla {
-    palette().segment_thumb
+    read(|p| p.segment_thumb)
 }
 pub fn shadow_floating() -> Hsla {
-    palette().shadow_floating
+    read(|p| p.shadow_floating)
 }
 pub fn shadow_overlay() -> Hsla {
-    palette().shadow_overlay
+    read(|p| p.shadow_overlay)
 }
 pub fn shadow_raised() -> Hsla {
-    palette().shadow_raised
+    read(|p| p.shadow_raised)
 }
 pub fn glass() -> Hsla {
-    palette().glass
+    read(|p| p.glass)
 }
 pub fn scrim() -> Hsla {
-    palette().scrim
+    read(|p| p.scrim)
 }
 pub fn danger() -> Hsla {
-    palette().danger
+    read(|p| p.danger)
 }
 pub fn brand() -> Hsla {
-    palette().brand
+    read(|p| p.brand)
 }
 pub fn on_brand() -> Hsla {
-    palette().on_brand
+    read(|p| p.on_brand)
 }
 pub fn soundcloud() -> Hsla {
-    palette().soundcloud
+    read(|p| p.soundcloud)
 }
 
 /// A marker the person coloured, as a flag over the waveform.
@@ -250,7 +276,7 @@ pub fn marker_color(color: Option<MarkerColor>) -> Hsla {
         MarkerColor::Cyan => 6,
         MarkerColor::Green => 7,
     };
-    palette().markers[index]
+    read(|p| p.markers[index])
 }
 
 /// `color` at `alpha` of its own opacity, for fades and scrims built on a token.
@@ -265,9 +291,9 @@ mod tests {
 
     #[test]
     fn appearance_switches_the_palette() {
-        set_appearance(Appearance::Light);
+        show(Appearance::Light, None);
         assert_eq!(ink(), hex(0x171717));
-        set_appearance(Appearance::Dark);
+        show(Appearance::Dark, None);
         assert_eq!(ink(), hex(0xededed));
     }
 }

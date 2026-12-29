@@ -8,6 +8,7 @@ pub mod cast;
 pub mod coreaudio_hal;
 pub mod cue;
 pub mod decode;
+pub mod desktop_colors;
 pub mod discord;
 pub mod djay;
 pub mod dsd;

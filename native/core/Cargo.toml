@@ -30,6 +30,7 @@ roxmltree = "0.20"
 socket2 = "0.6"
 base64 = "0.22"
 encoding_rs = "0.8"
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.61", features = [

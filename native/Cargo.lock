@@ -6090,6 +6090,7 @@ dependencies = [
  "socket2",
  "symphonia",
  "symphonia-opus",
+ "toml 1.2.3+spec-1.1.0",
  "url",
  "windows 0.61.3",
 ]

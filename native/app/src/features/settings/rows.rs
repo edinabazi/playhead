@@ -198,7 +198,7 @@ pub fn segmented(
     id: &'static str,
     title: &str,
     description: &str,
-    options: impl IntoIterator<Item = &'static str>,
+    options: impl IntoIterator<Item = impl Into<SharedString>>,
     selected: usize,
     width: f32,
     on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
