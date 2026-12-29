@@ -104,6 +104,11 @@ pub(crate) fn parse_value(mut value: Value) -> Result<ImportedBackup> {
 }
 
 impl ImportedBackup {
+    /// A backup, maybe from another computer, never turns usage data on where it is off.
+    pub fn keep_usage_data_off(&mut self, current: &LibraryShell) {
+        self.shell.settings.telemetry.enabled &= current.settings.telemetry.enabled;
+    }
+
     /// `(key, JSON)` for every state key, to replace what the database holds.
     pub fn state(&self) -> Result<Vec<(String, String)>> {
         SHELL_KEYS
@@ -122,6 +127,23 @@ mod tests {
         let compact = r#"{"tracks":{},"a":[1,2.50,{"b":"x\"y,{:}"}],"e":[],"n":null}"#;
         let expected = "{\n  \"tracks\": {},\n  \"a\": [\n    1,\n    2.50,\n    {\n      \"b\": \"x\\\"y,{:}\"\n    }\n  ],\n  \"e\": [],\n  \"n\": null\n}\n";
         assert_eq!(pretty(compact), expected);
+    }
+
+    #[test]
+    fn a_backup_never_turns_usage_data_on() {
+        for (saved, current, expected) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, false),
+            (true, true, true),
+        ] {
+            let mut backup = parse("{}").unwrap();
+            backup.shell.settings.telemetry.enabled = saved;
+            let mut shell = LibraryShell::default();
+            shell.settings.telemetry.enabled = current;
+            backup.keep_usage_data_off(&shell);
+            assert_eq!(backup.shell.settings.telemetry.enabled, expected);
+        }
     }
 
     #[test]

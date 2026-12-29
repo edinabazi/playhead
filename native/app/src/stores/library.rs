@@ -8,6 +8,7 @@ use playhead_core::library::LibrarySummary;
 use playhead_model::actions::{self, Change, Toast, Tone};
 use playhead_model::analysis;
 use playhead_model::backup::ImportedBackup;
+use playhead_model::bundled;
 use playhead_model::library_runtime;
 use playhead_model::network::{NetworkServer, NetworkServerList};
 use playhead_model::paths::DataPaths;
@@ -65,6 +66,7 @@ impl LibraryStore {
         let mut store = Store::open_with_cache(&paths.library_db(), PAGE_CACHE_KIB)?;
         store.import_legacy_library(&paths.root)?;
         let mut shell = store.load_shell()?;
+        bundled::start(&mut store, &mut shell, bundled::is_bundled())?;
         // Electron keeps the session beside the database and prefers that copy.
         library_runtime::apply(&paths.library_runtime(), &mut shell);
         let mut dirty_keys = Vec::new();
@@ -440,9 +442,10 @@ impl LibraryStore {
     /// Replaces the whole library with a backup, as Electron's import does.
     pub fn import_backup(
         &mut self,
-        backup: ImportedBackup,
+        mut backup: ImportedBackup,
         cx: &mut Context<Self>,
     ) -> playhead_model::Result<()> {
+        backup.keep_usage_data_off(&self.shell);
         self.session_save = None;
         self.session_dirty = false;
         self.store.replace_all(&backup)?;

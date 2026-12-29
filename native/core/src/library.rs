@@ -555,6 +555,13 @@ impl LibraryDb {
         Ok(json)
     }
 
+    pub fn has_state(&self, key: &str) -> Result<bool> {
+        self.connection
+            .prepare_cached("SELECT 1 FROM state WHERE key = ?1")?
+            .exists([key])
+            .map_err(Into::into)
+    }
+
     pub fn apply(&mut self, patch: &LibraryPatch) -> Result<()> {
         let bulk_fts_rebuild = patch.replace_tracks && patch.upserts.len() > 1_000;
         let transaction = self.connection.transaction()?;

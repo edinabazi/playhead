@@ -13,6 +13,15 @@ The app must not send file paths, track names, artist names, album names, artwor
 server URLs, usernames, audio device names, library contents, or any other metadata that can
 identify a user or their local collection.
 
+## Bundled copies
+
+Copies that come with something else, such as the Mandara desktop, are opt-in. Whatever starts
+Playhead sets `PLAYHEAD_BUNDLED=1`. On the first launch with it, sharing is turned off and saved
+before anything is sent, so it stays off when Playhead is later started without the variable.
+Settings already saved by an earlier Playhead on that computer are left as they are.
+
+Importing a library backup never turns sharing on.
+
 ## Events
 
 Every event automatically includes `app_version` and `platform` (`darwin`, `win32`, `linux`).

@@ -57,6 +57,11 @@ impl Store {
         Ok(LibraryShell::parse(&self.db.load_shell_json()?)?)
     }
 
+    /// Whether `key` was ever saved. What was not has its default in the shell.
+    pub fn has(&self, key: ShellKey) -> Result<bool> {
+        Ok(self.db.has_state(key.as_str())?)
+    }
+
     /// Writes the given keys of `shell` in one transaction.
     pub fn save(&mut self, shell: &LibraryShell, keys: &[ShellKey]) -> Result<()> {
         if keys.is_empty() {

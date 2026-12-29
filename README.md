@@ -87,6 +87,7 @@ custom servers, separate Now Playing and scrobbling controls, and automatic retr
 Playhead stores your library locally in SQLite. You can listen without a Playhead account,
 subscription or ads. Official builds collect anonymous usage events by default. Turn them off in
 **Settings → General → Share anonymous usage** or review the [event list](docs/tracking.md).
+Copies that come with a desktop, such as Mandara, share nothing unless you turn it on there.
 
 ## Development
 
