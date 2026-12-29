@@ -30,6 +30,8 @@
 | Linux · x86_64 | [AppImage](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-x86_64.AppImage) · [Debian](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-amd64.deb) · [tar.gz](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-x64.tar.gz) |
 | Linux · ARM64 | [AppImage](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-aarch64.AppImage) · [Debian](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-arm64.deb) · [tar.gz](https://github.com/edinabazi/playhead/releases/latest/download/Playhead-linux-arm64.tar.gz) |
 
+Each release has a signed list of checksums, so you can [check a download](docs/releases.md#packages-and-update-manifests).
+
 On macOS you can also install Playhead with Homebrew.
 
 ```sh

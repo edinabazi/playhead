@@ -369,7 +369,8 @@ jobs:
       needs.meta.outputs.should_publish == 'true' &&
       !contains(needs.*.result, 'failure') &&
       !contains(needs.*.result, 'cancelled')
-    runs-on: ubuntu-22.04
+    # 22.04 has no minisign package.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v8
@@ -408,6 +409,15 @@ jobs:
             | "\(.digest | ltrimstr("sha256:"))  \(.name)"
           ' > published-sums.txt
           bash scripts/packaging/write-checksums.sh artifacts published-sums.txt
+      - name: Sign SHA256SUMS
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          bash scripts/packaging/sign-checksums.sh artifacts "$VERSION"
       # A new release gets its tag from GitHub when the draft is published (see the top of this
       # file). Only a rebuild of a release whose tag already exists moves the tag to what was
       # built, so the tag and the files match.

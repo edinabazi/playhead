@@ -16,11 +16,11 @@ hash_files() {
 
 sums="$(mktemp)"
 trap 'rm -f "$sums"' EXIT
-rm -f "$dir/SHA256SUMS"
+rm -f "$dir/SHA256SUMS" "$dir/SHA256SUMS.minisig"
 (cd "$dir" && hash_files *) > "$sums"
 awk -v built="$sums" '
   BEGIN { while ((getline line < built) > 0) { split(line, part, "  "); seen[part[2]] = 1; print line } }
   { split($0, part, "  ") }
-  part[2] != "SHA256SUMS" && !(part[2] in seen)
+  part[2] !~ /^SHA256SUMS(\.minisig)?$/ && !(part[2] in seen)
 ' "$published" | LC_ALL=C sort -k 2 > "$dir/SHA256SUMS"
 cat "$dir/SHA256SUMS"

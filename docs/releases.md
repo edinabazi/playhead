@@ -63,18 +63,27 @@ GitHub creates the tag when you publish the draft with all the files in place.
 | Windows x64 | NSIS installer and portable ZIP | `latest.yml` |
 | Linux x86_64 and aarch64 | AppImage (with a `.zsync` for AppImageUpdate), Debian package and tarball for each architecture | `latest-linux.yml` |
 
-A full stable draft has 12 packages, two `.zsync` files, three manifests and `SHA256SUMS`. A prerelease such as `1.1.0-beta.1`
+A full stable draft has 12 packages, two `.zsync` files, three manifests, `SHA256SUMS` and
+`SHA256SUMS.minisig`. A prerelease such as `1.1.0-beta.1`
 also includes channel copies (`beta-mac.yml`, `beta.yml`, `beta-linux.yml`). Keep the filenames,
 the Windows installer identity and the Linux x86_64 entries first in the Linux manifest for
 0.4 updater compatibility. The [manifest generator](../scripts/packaging/generate-manifest.mjs)
 uses only Node.js built-ins.
 
-`SHA256SUMS` lists every other file on the release. Mandara checks the Linux tarballs against it
+`SHA256SUMS` lists every other file on the release except its own signature. Mandara checks the Linux tarballs against it
 before installing Playhead, so keep its name and format. To check downloaded files, run this in
 their folder.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
+```
+
+`SHA256SUMS.minisig` is that list's [minisign](https://jedisct1.github.io/minisign/) signature. It
+shows the list came from Playhead's release workflow and names the version it belongs to. Check it
+with [Playhead's public key](../scripts/packaging/minisign.pub).
+
+```sh
+minisign -V -p minisign.pub -m SHA256SUMS -x SHA256SUMS.minisig
 ```
 
 ## Test builds
@@ -94,6 +103,11 @@ publishing enabled for an existing release can move its tag and overwrite packag
   exported as a password-protected `.p12` from Keychain Access. Store its password in
   `MACOS_CERTIFICATE_PASSWORD`.
 - Set `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` for Apple notarization and stapling.
+- Set `MINISIGN_SECRET_KEY` to the contents of the minisign secret key file and `MINISIGN_PASSWORD`
+  to its password. Publishing stops without them, or if they don't match
+  `scripts/packaging/minisign.pub`. Create the key with `minisign -G -E`: without `-E`, minisign 2
+  makes a newer kind that 0.12 and earlier can't check. Keep a backup, because a new key has to
+  reach everyone who checks the signature.
 - Set `HOMEBREW_TAP_DEPLOY_KEY` to the private half of a write deploy key for `edinabazi/homebrew-tap`.
 - Set the `PLAYHEAD_INTEGRATIONS_BROKER_URL` variable for the [integrations broker](integrations-broker.md).
   Last.fm and SoundCloud provider secrets stay on the Worker.
