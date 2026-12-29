@@ -2,10 +2,13 @@
 //! transparency slider is held only it shows, so the window behind is seen.
 
 use crate::theme;
+use crate::widgets::icon::{icon, Icon};
 use crate::widgets::tooltip::component_tooltip;
 use gpui_kit::{div, prelude::*, px, Context, ParentElement, SharedString, Styled, Window};
 use playhead_model::records::MarkerColor;
-use playhead_model::settings::{AppSettings, PlayerTools, ThemePreference, TooltipDelay};
+use playhead_model::settings::{
+    AppSettings, PlayerTools, ThemePreference, TooltipDelay, WaveformColor,
+};
 
 use super::{choose, position, toggle};
 use crate::features::settings::dialog::SettingsDialog;
@@ -13,6 +16,8 @@ use crate::features::settings::rows::{row, section, segmented, switch, text, Ite
 use crate::features::settings::transparency;
 
 const OPTION_WIDTH: f32 = 60.0;
+/// The picture on the swatch that follows the cover.
+const COVER_ICON: f32 = 10.0;
 /// Room for a desktop's name.
 const NAMED_OPTION_WIDTH: f32 = 72.0;
 
@@ -124,14 +129,27 @@ pub fn sections(
     vec![section("Window", window_items), section("Player", player)]
 }
 
-fn waveform_colors(current: Option<MarkerColor>, cx: &mut Context<SettingsDialog>) -> Item {
-    let colors = std::iter::once(None).chain(MarkerColor::ALL.map(Some));
+fn waveform_colors(current: Option<WaveformColor>, cx: &mut Context<SettingsDialog>) -> Item {
+    let colors = [None, Some(WaveformColor::Cover)]
+        .into_iter()
+        .chain(MarkerColor::ALL.map(|color| Some(WaveformColor::Fixed(color))));
     let swatches = div()
         .flex()
         .items_center()
         .gap(px(theme::SPACE_1))
         .children(colors.enumerate().map(|(index, color)| {
-            let label = color.map_or_else(|| "Default".to_string(), |c| format!("{c:?}"));
+            let label = match color {
+                None => "Default".to_string(),
+                Some(WaveformColor::Cover) => "Match the cover".to_string(),
+                Some(WaveformColor::Fixed(color)) => format!("{color:?}"),
+            };
+            let cover = color == Some(WaveformColor::Cover);
+            // The cover's color is only looked for while it is the chosen one.
+            let fill = if cover && current != color {
+                theme::muted()
+            } else {
+                theme::palette::waveform_ink(color)
+            };
             let entity = cx.entity();
             let swatch = div()
                 .id(("waveform-color", index))
@@ -149,8 +167,14 @@ fn waveform_colors(current: Option<MarkerColor>, cx: &mut Context<SettingsDialog
                 .child(
                     div()
                         .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .rounded_full()
-                        .bg(theme::palette::waveform_ink(color)),
+                        .bg(fill)
+                        .when(cover, |swatch| {
+                            swatch.child(icon(Icon::Image, COVER_ICON, theme::ground()))
+                        }),
                 )
                 .on_click(move |_, _, cx| {
                     entity.update(cx, |this, cx| {
@@ -159,8 +183,8 @@ fn waveform_colors(current: Option<MarkerColor>, cx: &mut Context<SettingsDialog
                 });
             component_tooltip(swatch, label)
         }));
-    crate::features::settings::rows::control("Waveform color", "Color of the played bars", swatches)
-        .also("colour mini player")
+    crate::features::settings::rows::control("Waveform color", "Pick one, or match each cover", swatches)
+        .also("colour mini player album cover artwork")
 }
 
 /// A switch for one of the player's tools.

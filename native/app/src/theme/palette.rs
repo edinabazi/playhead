@@ -9,7 +9,7 @@ use std::sync::{LazyLock, PoisonError, RwLock};
 
 use gpui_kit::{rgb, rgba, Hsla};
 use playhead_model::records::MarkerColor;
-use playhead_model::settings::Appearance;
+use playhead_model::settings::{Appearance, WaveformColor};
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Palette {
@@ -199,8 +199,13 @@ pub fn ground() -> Hsla {
 pub fn ink() -> Hsla {
     read(|p| p.ink)
 }
-pub fn waveform_ink(color: Option<MarkerColor>) -> Hsla {
-    color.map_or_else(ink, |c| marker_color(Some(c)))
+/// The played bars: `ink` by default, and for a cover without a color of its own.
+pub fn waveform_ink(color: Option<WaveformColor>) -> Hsla {
+    match color {
+        Some(WaveformColor::Fixed(color)) => marker_color(Some(color)),
+        Some(WaveformColor::Cover) => super::cover::ink().unwrap_or_else(ink),
+        None => ink(),
+    }
 }
 
 pub fn on_ink() -> Hsla {

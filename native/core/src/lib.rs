@@ -6,6 +6,7 @@ pub mod broker;
 pub mod cache;
 pub mod cast;
 pub mod coreaudio_hal;
+pub mod cover_color;
 pub mod cue;
 pub mod decode;
 pub mod desktop_colors;

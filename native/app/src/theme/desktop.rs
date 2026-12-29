@@ -150,7 +150,7 @@ fn mix(from: Rgb, to: Rgb, amount: f32) -> Rgb {
     [channel(0), channel(1), channel(2)]
 }
 
-fn hsla([r, g, b]: Rgb) -> Hsla {
+pub(super) fn hsla([r, g, b]: Rgb) -> Hsla {
     let part = |channel: u8| f32::from(channel) / 255.0;
     Rgba {
         r: part(r),

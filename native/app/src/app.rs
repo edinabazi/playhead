@@ -43,7 +43,7 @@ use crate::platform::menu::{CheckForUpdates, ShowChangelog, ToggleMiniPlayer};
 use crate::platform::menubar::MenuBarController;
 use crate::platform::now_playing::NowPlaying;
 use crate::stores::{
-    AnalysisQueue, DesktopColorsStore, FolderWatcher, HealthStore, IntegrationsStore, LibraryStore,
+    AnalysisQueue, CoverColorStore, DesktopColorsStore, FolderWatcher, HealthStore, IntegrationsStore, LibraryStore,
     LyricsStore, PlaybackStore, ScanStore, ToastStore, TrackListStore, UpdaterStore,
 };
 use crate::theme::{self, TypeStyled};
@@ -92,6 +92,7 @@ struct Views {
     lyrics: Entity<LyricsStore>,
     lyrics_panel: Entity<LyricsPanel>,
     _desktop_colors: Entity<DesktopColorsStore>,
+    _cover_color: Entity<CoverColorStore>,
     _watcher: Entity<FolderWatcher>,
     _now_playing: Option<Entity<NowPlaying>>,
     /// The menu bar icon, while Settings › General shows it.
@@ -254,6 +255,10 @@ impl PlayheadApp {
                     // Settings and setup name the desktop, whichever theme is on.
                     cx.refresh_windows();
                 }));
+                let cover_color =
+                    cx.new(|cx| CoverColorStore::new(library.clone(), playback.clone(), cx));
+                // The full player, Mini Player and menu bar player all draw a waveform.
+                subscriptions.push(cx.observe(&cover_color, |_, _, cx| cx.refresh_windows()));
                 subscriptions.push(cx.observe(&library, move |this, library, cx| {
                     look(&library, cx);
                     if let Ok(views) = &this.views {
@@ -356,6 +361,7 @@ impl PlayheadApp {
                     lyrics_panel,
                     _watcher: watcher,
                     _desktop_colors: desktop_colors,
+                    _cover_color: cover_color,
                     _now_playing: now_playing,
                     menubar: menubar.flatten(),
                     toggle_mini: on_toggle_mini,

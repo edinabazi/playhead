@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::records::MarkerColor;
+
 /// Default keeps each control's original hover time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -33,6 +35,17 @@ impl TooltipDelay {
             Self::Long => Some(Duration::from_secs(1)),
         }
     }
+}
+
+/// What the played part of the waveform is drawn in, when it is not the theme's own color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WaveformColor {
+    /// The main color of the playing track's cover.
+    Cover,
+    /// Saved as the color's name alone, as 1.0.6 did.
+    #[serde(untagged)]
+    Fixed(MarkerColor),
 }
 
 /// The theme the person picked in Settings › Appearance.
@@ -113,18 +126,25 @@ mod tests {
 
     #[test]
     fn player_display_overrides_round_trip_without_changing_old_defaults() {
-        use crate::records::MarkerColor;
         use crate::settings::AppSettings;
         let mut settings = AppSettings::default();
         let original = serde_json::to_value(&settings).unwrap();
         assert!(original["appearance"].get("waveformColor").is_none());
         assert!(original["dj"].get("keepBitrateAndBpm").is_none());
-        settings.appearance.waveform_color = Some(MarkerColor::Cyan);
+        settings.appearance.waveform_color = Some(WaveformColor::Fixed(MarkerColor::Cyan));
         settings.dj.keep_bitrate_and_bpm = true;
         let mut saved = serde_json::to_value(&settings).unwrap();
         let loaded: AppSettings = serde_json::from_value(saved.clone()).unwrap();
-        assert_eq!(loaded.appearance.waveform_color, Some(MarkerColor::Cyan));
+        assert_eq!(saved["appearance"]["waveformColor"], "cyan");
+        assert_eq!(
+            loaded.appearance.waveform_color,
+            Some(WaveformColor::Fixed(MarkerColor::Cyan))
+        );
         assert!(loaded.dj.keep_bitrate_and_bpm);
+        saved["appearance"]["waveformColor"] = "cover".into();
+        let loaded: AppSettings = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(loaded.appearance.waveform_color, Some(WaveformColor::Cover));
+        assert_eq!(serde_json::to_value(&loaded).unwrap(), saved);
         saved["appearance"]["waveformColor"] = "unknown".into();
         let loaded: AppSettings = serde_json::from_value(saved).unwrap();
         assert_eq!(loaded.appearance.waveform_color, None);
